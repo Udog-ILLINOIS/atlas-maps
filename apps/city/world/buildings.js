@@ -61,6 +61,11 @@ export function wings(ring, c, s, A) {
   return cov > A * .85 && cov < A * 1.15 ? R : null;
 }
 /** One building into base geometry `b` and, when `d` is given, near-only detail. Walls: u = window bays, v = floors. */
+/** Where a long trading front falls into separate houses: between its shops, 6.5 to 17 m each. -> [from, to, kind] metres along the edge */
+export function rows(e, id) {
+  const U = (e.units || []).filter(u => u.name).sort((a, b) => a.c - b.c), cut = [0]; for (let i = 1; i < U.length; i++) { const m = (U[i - 1].c + U[i].c) / 2; if (m - cut[cut.length - 1] > 6.5 && e.l - m > 6.5) cut.push(m); } cut.push(e.l);
+  const out = []; for (let i = 0; i + 1 < cut.length; i++) { const a = cut[i], g = cut[i + 1] - a, n = Math.max(1, Math.round(g / 12.5)), k = n > 1 ? .12 * (hash1(id + i * 5) - .5) : 0; for (let j = 0; j < n; j++) { const p = a + g * (j ? j / n + k / n : 0), r = a + g * (j + 1 < n ? (j + 1) / n + k / n : 1); out.push([p, r, U.find(u => u.c >= p && u.c < r && /cinema|theatre/.test(u.t)) ? 'show' : '']); } } return out;
+}
 export function building(q, b, d, o) {
   const { dist, T, lamps } = o, use = q.use, rg = use && region();
   const id = q.fac?.id ?? q.id, r1 = hash1(id), r2 = hash1(id + 77), r3 = hash1(id + 991), st = styleOf(q, dist); let ring = q.shape?.outline || q.rings[0];
@@ -125,6 +130,13 @@ export function building(q, b, d, o) {
       for (let i = 0; i < ring.length; i += 2) { const j = (i + 2) % ring.length, l = Math.hypot(ring[j] - ring[i], ring[j + 1] - ring[i + 1]); if (l < .05) continue; const nx = (ring[j + 1] - ring[i + 1]) / l, nz = -(ring[j] - ring[i]) / l, k = b.n; for (const [x, y, z] of [[ring[i], h, ring[i + 1]], [ring[j], h, ring[j + 1]], [inn[j], h + 2.7, inn[j + 1]], [inn[i], h + 2.7, inn[i + 1]]]) b.v(x, y, z, nx * .86, .5, nz * .86, x, z, S.PLAIN, seed, 0, nfb, ...zc, ac); b.t[0].push(k, k + 2, k + 1, k, k + 3, k + 2); } cap(b, [inn], h + 2.7, S.FLATROOF, zc); } }
     if (!done) cap(b, [ring, ...q.rings.slice(1)], h, st === S.PLAIN ? S.PLAIN : S.FLATROOF, q.roof ? roofC : st === S.PLAIN ? col : r3 < .6 ? [214, 212, 206] : r3 < .8 ? [150, 146, 140] : [186, 176, 160]);
     if (par) for (const e of E) wall(b, e.cx, e.cz, e.ax, e.az, h - .05, h + par, 0, 0, nf, nf, S.PLAIN, col);
+  }
+  // a long low block with several businesses was built, or rebuilt, house by house: every stretch gets its own brick, window rhythm and roof line
+  if (lk && use && masonry && !lk.eu && nf > 1 && nf < 6 && q.mh < 1 && /^(flats|shop|apartments|cinema|theatre|restaurant|bar|cafe|office|)$/.test(use.type)) for (const [i, e] of E.entries()) if (e.face === 2 && e.l > 26 && e.units && e.units.filter(u => u.name).length > 1) {
+    const at = E.length * 2 === ring.length && ring === q.rings[0] ? q.shape?.tops?.[i] : 0, top = real && at > 5 ? at : h + (real ? 0 : par), y1 = Math.min(3.85, fh + .6), ux = (e.cx - e.ax) / e.l, uz = (e.cz - e.az) / e.l; if (top < y1 + 2.5) continue;
+    for (const [p, r, kind] of rows(e, id)) { const hh = hash1(id + p * 17 | 0), h2 = hash1(id + p * 29 + 7 | 0), cc = kind ? LIME[hh * LIME.length | 0] : hh < .34 ? col : hh < .5 ? LIME[h2 * LIME.length | 0] : BRICKS[h2 * BRICKS.length | 0], up = kind ? 1.7 : h2 * 1.1 + .1, g = r - p, nb = Math.max(1, Math.round(g / BAY[S.BRICK] * (.82 + .3 * h2))), sd = hh * 255 | 0, yt = top + up, m = b.n, off = .13;
+      for (const [t, y, u] of [[p, y1, 0], [r, y1, nb], [r, yt, nb], [p, yt, 0]]) b.v(e.ax + ux * t + e.nx * off, y, e.az + uz * t + e.nz * off, e.nx, 0, e.nz, u, (y - q.mh) / fh, S.BRICK, sd, 0, nfb, cc[0], cc[1], cc[2], ac); b.t[0].push(m, m + 2, m + 1, m, m + 3, m + 2);
+      const mx = e.ax + ux * (p + r) / 2, mz = e.az + uz * (p + r) / 2; bx(b, mx - e.nx * .06, mz - e.nz * .06, g / 2, .18, ux, uz, top - .1, yt, S.PLAIN, cc); if (d) bx(d, mx + e.nx * .2, mz + e.nz * .2, g / 2 - .05, .2, ux, uz, yt - (h2 < .5 ? .5 : .85), yt - .18, S.PLAIN, h2 < .6 ? [200, 190, 170] : [84, 62, 52]); }
   }
   // lift cores, crowns, masts: seen from far away, so part of the base mesh
   if (!real && flatTop && h > 15 && A > 160 && !q.fac?.bare) { const m = W2(cu, cv); if (inside(m[0], m[1])) {

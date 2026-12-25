@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { Kit } from './props.js';
 import { U, material, depthMaterial } from './glsl.js';
 import { MODELS, VF } from './vehicles.js';
-import { body, pose, skin, HF, NB, NP } from './people.js';
+import { body, pose, skin, HF, NB, NP, I } from './people.js';
 
 const V_CAR = /* glsl */`
 in vec3 position; in vec4 aN,aC; in vec2 aUV; in vec4 iA,iB,iC,iD; // iA xyz heading | iB pitch roll state wreck | iC dents f r b l | iD rgb seed
@@ -162,7 +162,7 @@ export class Entities {
   sandy(p, m) { if (m.sand === undefined || !m.w && this.frameNo % 30 === 0) m.sand = this.phys?.ground?.surface?.(p.x, p.z) === 'sand'; return m.sand; }
   lead(p) { const b = LEADS[p.id] || LEADS.marisol, o = p.outfit || {}, it = !p.weapon || p.weapon === 'fists' || p.anim === 'swim' ? 0 : p.weapon === 'bat' || /bat|bar|knife|machete/.test(p.weapon) ? 18 : /pistol|revolver/.test(p.weapon) ? 16 : 17; return { ...wardrobe(1, 'civ'), ...b, flags: b.flags | (p.mask ? 4 : 0), top: o.top ?? 0xf1ead9, bottom: o.bottom ?? 0x3b4a5c, bag: 0x2b2b2e, item: p.anim === 'phone' ? 19 : it }; }
   person(key, p, w, dt, clock) {
-    if (this.men >= MMAX) return; const sp = Math.abs(p.speed || 0), m = this.memory(key, () => ({ ph: hsh(key.length * 31 + (p.id | 0), 5) * 6.28, o: null })), o = m.o || (m.o = new Float32Array(NP)), t = this.tp, sw = sp > 3.1 ? 2.1 + sp * .16 : 1.32 + sp * .08; m.ph += dt * sp / sw * 6.28318; pose(t, p.anim || 'idle', sp, m.ph, clock, w.seed, p.aimPitch || 0); if (m.first === undefined) { m.first = 1; o.set(t); } const k = Math.min(1, dt * (p.anim === 'dead' ? 7 : 14)); for (let i = 0; i < NP; i++) o[i] += (t[i] - o[i]) * k;
+    if (this.men >= MMAX) return; const sp = Math.abs(p.speed || 0), m = this.memory(key, () => ({ ph: hsh(key.length * 31 + (p.id | 0), 5) * 6.28, o: null })), o = m.o || (m.o = new Float32Array(NP)), t = this.tp, sw = sp > 3.1 ? 2.1 + sp * .16 : 1.32 + sp * .08; m.ph += dt * sp / sw * 6.28318; const an = p.anim || 'idle'; if (m.an !== an) { if (m.an === 'dodge') o[I.hp] += 6.2832; m.an = an; m.at = clock; } pose(t, an, sp, m.ph, an === 'vault' || an === 'dodge' || an === 'hit' ? clock - m.at : clock, w.seed, p.aimPitch || 0); if (m.first === undefined) { m.first = 1; o.set(t); } const k = Math.min(1, dt * (an === 'dead' ? 7 : an === 'dodge' ? 60 : 14)); for (let i = 0; i < NP; i++) o[i] += (t[i] - o[i]) * k;
     const r = this.men++; skin(o, p.x, p.y, p.z, p.heading, w.scale, this.boneTex.image.data, r * NB * 12); const i = r * 4, A = this.man.a.array, B = this.man.b.array, C = this.man.c.array, D = this.man.d.array; A[i] = r; A[i + 1] = w.hair; A[i + 2] = w.item; A[i + 3] = w.flags; B[i] = w.top; B[i + 1] = w.hat; B[i + 2] = 0; B[i + 3] = w.sleeve; C[i] = w.bottom; C[i + 1] = w.shoe; C[i + 2] = w.bag; C[i + 3] = w.leg; D[i] = w.skin; D[i + 1] = w.hairC; D[i + 2] = w.fem; D[i + 3] = w.seed;
     if (this.blob.n < 298 && p.anim !== 'swim' && p.anim !== 'ride' && p.anim !== 'jump') { const j = this.blob.n++ * 4, d = p.anim === 'dead' ? 1 : 0; this.blob.a.array.set([p.x, p.y, p.z, p.heading], j); this.blob.b.array.set([.24, d ? .8 : .22, .42, 0], j); }
   }

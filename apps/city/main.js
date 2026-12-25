@@ -23,6 +23,7 @@ import { Governor, GpuTimer, START, ratioOf } from './ui/governor.js';
 import { Bot } from './ui/bot.js';
 import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
 import { openLive, LIVE_CREDIT } from '../../core/source.js';
+import { wardrobe } from './world/entities.js';
 import { Finder } from './live/find.js';
 import { parseAt, frameOf, mapHref, explain, pack, unpack, Drop, REFRAME } from './live/session.js';
 
@@ -246,7 +247,7 @@ onSetting((k, v) => { if (k === 'resScale') resize(); if (k === 'quality') { G.w
 document.body.classList.toggle('reduced', settings.reducedMotion); touch.onchange = () => hud.resize();
 
 // ------------------------------------------------------------------ what the interface needs to know
-const BL = { mission: ['flag', 'mission', 'Jobs'], job: ['jobs', 'mission', 'Jobs'], race: ['flag', 'friend', 'Races'], gun: ['pistol', 'shop', 'Weapons'], clothes: ['shirt', 'shop', 'Clothes'], respray: ['spray', 'spray', 'Respray'], store: ['cart', 'shop', 'Corner stores'], safehouse: ['house', 'home', 'Safehouses'], hospital: ['heart', 'home', 'Hospitals'], police: ['cctv', 'enemy', 'Police stations'], collectible: ['star', 'shop', 'Found items'], partner: ['person', 'friend', 'Partner'], target: ['flag', 'target', 'Objective'] };
+const BL = { event: ['flag', 'mission', 'Happening now'], mission: ['flag', 'mission', 'Jobs'], job: ['jobs', 'mission', 'Jobs'], race: ['flag', 'friend', 'Races'], gun: ['pistol', 'shop', 'Weapons'], clothes: ['shirt', 'shop', 'Clothes'], respray: ['spray', 'spray', 'Respray'], store: ['cart', 'shop', 'Corner stores'], safehouse: ['house', 'home', 'Safehouses'], hospital: ['heart', 'home', 'Hospitals'], police: ['cctv', 'enemy', 'Police stations'], collectible: ['star', 'shop', 'Found items'], partner: ['person', 'friend', 'Partner'], target: ['flag', 'target', 'Objective'] };
 function blips(full) {
   const s = S(), out = []; if (!s) return out;
   for (const b of s.blips || []) { const d = BL[b.kind] || BL.mission; if (!full && b.kind === 'collectible' && dist(b, s.player) > 250) continue; out.push({ x: b.x, z: b.z, icon: d[0], kind: d[1], group: d[2], label: b.name, pin: b.kind === 'target', big: b.kind === 'target' || b.kind === 'mission' }); }
@@ -269,7 +270,7 @@ function model(v, dt) {
     health: p.health / (p.maxHealth || 100), armor: (p.armor || 0) / 100, money: p.money, weapon: wp && { name: wp.kind === 'melee' && !/bat|knife/i.test(wp.id) ? 'Hands' : wp.name, icon: iconOf(wp), mag: wp.magSize ? wp.mag : null, ammo: wp.ammo },
     inCar, speed: car?.speed || 0, rpm: car?.rpm || 0, carLine: car ? G.names?.[car.type] || '' : '', dev: input.device, street: pl.st, hood: pl.hd, nav: nav.dest ? nav.info : null,
     wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: w.state === 'grey' && Object.values(w.known).some(Boolean) ? 'Police called. They have a description.' : st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
-    objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : null,
+    objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : s.encounter ? { title: 'Close by', text: s.encounter.text, timer: '' } : null,
     prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || G.carAim, spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
     map: { x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) },
   };
@@ -293,6 +294,7 @@ function listen(sim) { G.crimes = []; const f = sim.phone?.crime; if (!f || sim.
 /** Police radio: one line at a time, only what the police know. A more important line may cut the wait short. */
 const pol = { until: 0, rank: 0, n: 0 };
 function police(kind, rank, text) {
+  if (AT && !text && kind !== 'roadblock' && kind !== 'clear') return; // in free roam the sim sends its own lines for these
   const t = S().t, s = S(), p = s.player, v = p.vehicle != null ? s.vehicles.find(q => q.id === p.vehicle) : null; if (t < pol.until && rank <= pol.rank || t < pol.until - 6) return; const pl = where(p, 0);
   text ??= dispatchLine(kind, { street: pl.st, hood: pl.hd, known: s.wanted.known, car: v && { type: v.type, color: v.color }, on: v ? 'car' : 'foot', stars: s.wanted.stars, heli: !!s.heli, crime: G.crimes?.at(-1)?.type, n: pol.n++ }); if (!text) return;
   let d = 0; const sp = settings.spokenDispatch && !settings.muted && typeof speechSynthesis !== 'undefined' && speechSynthesis.getVoices().find(q => q.localService && /^en/i.test(q.lang)); if (sp) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.voice = sp; u.rate = 1.15; u.pitch = 0.8; u.volume = settings.volMaster * settings.volFx; speechSynthesis.speak(u); } catch {} } else d = audio.murmur(text); d = Math.max(d, 1.6 + text.length * 0.05);
@@ -312,7 +314,7 @@ function events() {
     case 'report': hud.toast('A witness called the police.'); police('report', 1); break;
     case 'smash': audio.impact(near(e), 0.6, 'metal'); audio.uiSound('shutter'); break; case 'carAlarm': audio.alarm(near(e)); break; case 'owner': audio.voice(near(e), 'shout', e.female); break; case 'ejected': rig.kick(1); audio.voice(null, 'grunt'); break;
     case 'playerHurt': hud.hurt(Math.min(1, 0.25 + (e.dv || 6) / 40)); break; case 'dodge': case 'vault': audio.step('hard', true); break; case 'combo': rig.kick(0.12 + 0.05 * (e.n || 1)); if (e.counter) hud.toast('Countered', 900); break; case 'cover': audio.step('soft'); break;
-    case 'scream': audio.voice(near(e) || e, 'scream', e.female); break; case 'roadRage': audio.voice(near(e), 'shout'); break; case 'spotted': police('spotted', 2); break; case 'lost': police('lost', 2); break; case 'roadblock': police('roadblock', 3); break; case 'dispatch': police(null, 3, e.text); break; case 'witnessStopped': hud.toast('The witness will not call.'); break;
+    case 'scream': audio.voice(near(e) || e, 'scream', e.look == null ? undefined : !!wardrobe(e.look).fem); break; case 'armed': audio.voice(near(e), 'shout'); break; case 'ownCarStolen': hud.toast('Somebody is driving off in your car.'); audio.uiSound('star'); break; case 'roadRage': audio.voice(near(e), 'shout'); break; case 'spotted': police('spotted', 2); break; case 'lost': police('lost', 2); break; case 'roadblock': police('roadblock', 3); break; case 'dispatch': police(null, e.why === 'call' ? 2 : 3, e.text); break; case 'witnessStopped': hud.toast('The witness will not call.'); break;
     case 'stars': if (e.to > e.from) { audio.uiSound('star'); police('stars', 2 + e.to / 10); } break; case 'wantedClear': hud.toast('The police gave up.'); police('clear', 2); audio.uiSound('ok'); save(); break; case 'recognised': hud.toast('They recognised you.'); audio.uiSound('star'); break;
     case 'busted': card('bad', 'Booked', `Bail and fines: $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'wasted': card('bad', 'Lights out', `The clinic took $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'respawn': rig.snap(p); if (!G.fastRun) arrive(p.x, p.z); break;
     case 'money': phone.money(e.amount, e.why); if (e.amount > 0) audio.uiSound('cash'); break; case 'pickup': hud.toast(e.name ? `Picked up: ${e.name}` : 'Picked up', 1600); audio.uiSound('ok'); break; case 'alarm': if (e.on) audio.alarm(near(e)); G.alarm = e.on ? e : null; break; case 'till': audio.uiSound('cash'); break;

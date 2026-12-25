@@ -40,7 +40,7 @@ export function body() {
 }
 // ---------- poses
 export const NP = 27; // hipY pitch roll yaw | spineX spineY chestX | headX headY | aL: x z y elbow | aR: x z y elbow | tL kL aL | tR kR aR | tLz tRz | hipZ wristR lean
-const I = { hy: 0, hp: 1, hr: 2, hw: 3, sx: 4, sy: 5, cx: 6, nx: 7, ny: 8, lx: 9, lz: 10, ly: 11, le: 12, rx: 13, rz: 14, ry: 15, re: 16, tl: 17, kl: 18, fl: 19, tr: 20, kr: 21, fr: 22, zl: 23, zr: 24, hz: 25, wr: 26 };
+export const I = { hy: 0, hp: 1, hr: 2, hw: 3, sx: 4, sy: 5, cx: 6, nx: 7, ny: 8, lx: 9, lz: 10, ly: 11, le: 12, rx: 13, rz: 14, ry: 15, re: 16, tl: 17, kl: 18, fl: 19, tr: 20, kr: 21, fr: 22, zl: 23, zr: 24, hz: 25, wr: 26 };
 const sin = Math.sin, cos = Math.cos, max = Math.max;
 /** Fill o with target joint angles. ph = stride phase, t = time, s = per-person constant 0..1 */
 export function pose(o, anim, sp, ph, t, s, aim = 0) {
@@ -63,6 +63,10 @@ export function pose(o, anim, sp, ph, t, s, aim = 0) {
     case 'cower': case 'crouch': { const c = anim === 'cower'; o[I.hy] = c ? -.48 : -.30; o[I.tl] = c ? 1.55 : 1.1 + .3 * sin(ph) * Math.min(1, sp); o[I.tr] = c ? 1.35 : .8 - .3 * sin(ph) * Math.min(1, sp); o[I.kl] = c ? -2.25 : -1.5; o[I.kr] = c ? -2.2 : -1.45; o[I.fl] = o[I.fr] = .5; o[I.sx] = c ? -.75 : -.42; o[I.cx] = c ? -.35 + .02 * sin(t * 19) : 0; o[I.nx] = c ? -.35 : .35; o[I.lx] = o[I.rx] = c ? 2.35 : .6; o[I.le] = o[I.re] = c ? 2.15 : 1; o[I.lz] = c ? .15 : -.1; o[I.rz] = c ? -.15 : .1; break; }
     case 'phone': case 'film': gait(); o[I.rx] = anim === 'film' ? 1.35 : .75; o[I.re] = anim === 'film' ? .55 : 1.45; o[I.rz] = -.25; o[I.nx] = anim === 'film' ? 0 : -.35; if (anim === 'film') { o[I.lx] = 1.25; o[I.le] = .7; o[I.lz] = .35; } break;
     case 'handsup': gait(); o[I.lx] = o[I.rx] = 2.75; o[I.lz] = -.28; o[I.rz] = .28; o[I.le] = o[I.re] = .55 + .04 * sin(t * 13); break;
+    // t is the time since the move began for these three
+    case 'vault': { const u = Math.min(1, t / .7), k = sin(Math.PI * u); o[I.hp] = -.55 * k; o[I.hy] = -.12 * k; o[I.sx] = -.35 * k; o[I.lx] = .5 + .5 * k; o[I.le] = .15; o[I.lz] = -.15; o[I.rx] = .9 * k; o[I.rz] = .5 * k; o[I.re] = .5; o[I.tl] = 1.35 * k; o[I.kl] = -1.5 * k; o[I.tr] = .2 + .9 * sin(Math.PI * Math.max(0, u - .2)); o[I.kr] = -1.1 * k; break; }
+    case 'dodge': { const u = Math.min(1, t / .42), k = sin(Math.PI * u); o[I.hp] = -6.2832 * u; o[I.hy] = -.5 * k; o[I.tl] = o[I.tr] = 1.9 * k; o[I.kl] = o[I.kr] = -2.1 * k; o[I.sx] = -.8 * k; o[I.nx] = -.5 * k; o[I.lx] = o[I.rx] = 1.5 * k; o[I.le] = o[I.re] = 1.5 * k; break; }
+    case 'hit': { const k = Math.exp(-t * 4); o[I.sx] = .35 * k; o[I.nx] = .4 * k; o[I.sy] = (s > .5 ? .4 : -.4) * k; o[I.lx] = .5 * k; o[I.rx] = .7 * k; o[I.le] = o[I.re] = .3 + .9 * k; o[I.tl] = -.25; o[I.tr] = .25; o[I.kl] = -.3; o[I.kr] = -.15; break; }
     case 'jump': o[I.tl] = .9; o[I.tr] = .1; o[I.kl] = -1.2; o[I.kr] = -.7; o[I.lx] = -.5; o[I.rx] = 1.2; o[I.lz] = -.7; o[I.rz] = .7; o[I.sx] = -.12; break;
     case 'swim': o[I.hp] = -1.32; o[I.hy] = -.55; o[I.nx] = .75; o[I.lx] = 1.5 + 1.4 * sin(t * 4); o[I.rx] = 1.5 - 1.4 * sin(t * 4); o[I.tl] = .25 * sin(t * 9); o[I.tr] = -.25 * sin(t * 9); o[I.kl] = o[I.kr] = -.2; break;
     case 'enter': gait(); o[I.rx] = 1.1; o[I.re] = .3; o[I.sx] = -.3; break;
