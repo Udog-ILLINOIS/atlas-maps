@@ -2,3 +2,4 @@ data/raw/
 node_modules/
 *.tmp
 dist/
+data/cache/

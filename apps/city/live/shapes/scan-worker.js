@@ -2,7 +2,7 @@
 import './worker.js';
 import { setOrigin, fromLocal } from '../../../../core/geo.js';
 import { LiveSource } from '../tiles.js';
-import { cellAt, tileBox } from '../../world/worlddata.js';
+import { cellAt, tileBox, inPoly } from '../../world/worlddata.js';
 import { sources } from './providers.js';
 import { localise, gather, mercBox } from './points.js';
 import { measure } from './measure.js';
@@ -12,7 +12,7 @@ const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */
 let S = null, focus = null, moved = 0, started = 0, spent = 0, busy = false, store = null, src = null, srcAt = null, abort = null, target = null; const tiles = new Map(), done = new Map();
 const stats = { bytes: 0, cells: 0, shapes: 0, rejected: 0, cached: 0, ms: 0, tris: 0, source: '', why: '' }, key = (x, y) => x + '/' + y;
 const big = q => q.A > 1800 || q.h > 32;
-async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.mh > 1 || q.A < 30) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c), l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
+async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.A < 30) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c), l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
 const dist = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
 const budget = () => FIRST + moved * PER_M + Math.max(0, (Date.now() - started) / 1000 - 60) * IDLE - spent;
 
@@ -38,10 +38,14 @@ async function work({ i, j, lvl, D, todo }) {
     for (const c of src) { const e = c.ept; try { await e.init(); } catch { continue; } const depth = e.depthFor(1.25, lat), N = (await e.find(part.map(q => ({ box: mercBox(q.want), depth })))).filter(n => n.d > depth - 2); if (N.length) { res = { e, N, depth }; break; } }
     if (!res) continue; const { e, N, depth } = res, b0 = e.bytes, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * BPP), 0); if (cost > budget()) { stats.why = 'budget'; return false; }
     const L = await Promise.all(limit(N, 6, async n => { const p = await e.load(n.key, abort.signal, 48); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
-    for (const q of part) { const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(depth, lat) }); } catch (err) { console.warn('shape', q.id, err); } if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++; } stats.ms += performance.now() - t0;
+    part.sort((a, b) => b.A - a.A); for (const q of part) { if (inner(q, todo, got)) { got[q.id] = { ...NONE, h: q.h }; continue; } const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(depth, lat) }); } catch (err) { console.warn('shape', q.id, err); } if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++; } stats.ms += performance.now() - t0;
   }
   for (const q of todo) { D.seen.add(q.id); if (got[q.id]) D.shapes[q.id] = got[q.id]; } D.lvl = lvl; stats.cells++; store.put(id, got); emit(i, j, D, todo); return true;
 }
+/** The map draws many towers as a stack of overlapping parts. The scan sees the finished stack, so what lies on a measured outline is not drawn again. */
+const NONE = { v: new Float32Array(0), faces: [], edges: new Float32Array(0), colliders: [], open: 0, inner: true };
+const inner = (q, all, got) => all.some(p => p !== q && p.A >= q.A && got[p.id] && !got[p.id].inner && q.box[0] > p.box[0] - 1 && q.box[1] > p.box[1] - 1 && q.box[2] < p.box[2] + 1 && q.box[3] < p.box[3] + 1 && share(q, p) > .8);
+const share = (q, p) => { const b = q.box; let n = 0, k = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const x = b[0] + (b[2] - b[0]) * (i + .5) / 8, z = b[1] + (b[3] - b[1]) * (j + .5) / 8; if (inPoly(q.rings, x, z)) { n++; if (inPoly(p.rings, x, z)) k++; } } return n ? k / n : 0; };
 const limit = (L, n, f) => { let k = 0; const out = L.map(() => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); p.catch(() => {}); return { p, ok, no }; }), go = async () => { while (k < L.length) { const i = k++; try { out[i].ok(await f(L[i])); } catch (e) { out[i].no(e); } } }; for (let i = 0; i < n; i++) go(); return out.map(o => o.p); };
 /** A cell gets its own shapes; neighbours only those with open ground that reach into them (they change where one can walk). */
 function emit(i, j, D, todo) {

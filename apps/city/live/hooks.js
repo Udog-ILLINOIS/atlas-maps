@@ -1,3 +1,12 @@
-// Optional suppliers, filled in by live/shapes when it is loaded. Everything works without them.
-/** buildings(x, y) -> features of the building layer of one z14 tile, or null; draw(q, b, d, k) -> walls and roof of a building that has q.shape. */
-export const hooks = { buildings: null, draw: null };
+// Suppliers of measured data. All optional: with none set the world is drawn from map tiles alone. Contract: "Real data" in world/API.md.
+// These run inside the mesh workers (and in Node); what arrives later goes through world.setCell on the main thread.
+export const hooks = {
+  /** async (x, y) -> building features of one z14 tile (tile units 0..4096, props as in OpenMapTiles + props.o), or null */
+  buildings: null,
+  /** (q, b, d, k) -> draws walls and roof of a building that has q.shape */
+  draw: null,
+  /** { load: async box -> void, at: (x, z) -> metres above the local datum }. load is awaited before anything in that box is built */
+  terrain: null,
+  /** async (x, y) -> ((road) => width in metres between kerbs, or 0 for unknown), or null. road: { pts, kind, name, oneway, lanes, w } */
+  streets: null,
+};

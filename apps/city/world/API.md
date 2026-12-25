@@ -29,3 +29,19 @@
 - `world.options`: `cheap` (no reflection, shadows, or trees and props beyond 150 m), `budgetMs` (upload time per frame, 2.5), `sliceMs` (mesh building per frame without workers, 4), `farRadius`.
 - `world.pool.mode`: 'worker', 'blob worker' (opaque iframes) or 'main thread'. `stats.latency`: last 100 cell build times in ms.
 - `entities.hide(id | 'player' | null)` hides one person (first-person view); `entities.marker(x, y, z, r, on)` draws the mission ring.
+
+## Real data (what live/shapes and live/ground may supply)
+Local metres everywhere: x east, z SOUTH, y up. Cell = z17 tile, `tileBox(17, cx, cy)` in worlddata.js. A building is known by `q.id` (parse the same tile and you get the same id). Every supplier is optional, may be late, must never throw.
+
+**In the mesh workers** (`live/hooks.js`; set by a module that jobs.js imports with `import { something } from`; relative imports only, no three.js):
+- `hooks.buildings(x, y)`: async, features of a z14 tile, replaces the tile's buildings. `props.o = { class, subtype, name, ... }` arrives as `q.o`.
+- `hooks.draw(q, b, d, k)`: walls and roof of a building with `q.shape`; shop fronts, signs, doors are added by the world.
+- `hooks.terrain = { load(box): Promise, at(x, z) }`: metres above the local datum (big water near the start = 0 at its shore). Must give the same number in every worker. The world samples it on a fixed 8 x 8 grid per cell (about 28-38 m, two triangles per square, split from north-east to south-west) and uses that one surface for drawing, colliders and `ground.height`; buildings stand level on the lowest corner. Do not add terrain height to anything you supply: shapes, trees and colliders stay relative to the ground (y = 0).
+- `hooks.streets(x, y)`: async, returns `road => metres between kerbs` (0 = unknown) for a z14 tile.
+
+**On the main thread**, any time, also for cells not loaded yet: `world.setCell(cx, cy, patch) -> Promise<boolean>` merges `patch` into what is known for that cell. `null` removes a field. Rebuilding happens in a worker, one cell at a time; the old cell stays until the new one is uploaded.
+- `patch.shapes`: `{ [q.id]: shape }`, shape may hold `outline`, `h`, `colliders: [{ ring, h, mh }]` and whatever `hooks.draw` needs. (`world.refresh(cx, cy, shapes)` is the same thing.)
+- `patch.roofs`: `{ [q.id]: 0xrrggbb }` roof colour as seen from above, already corrected for light (plain daylight sRGB).
+- `patch.types`: `{ [q.id]: { type, name } }` overrides the classifier (types: live/identity.js).
+- `patch.trees`: Float32Array of `x, z, height, crown radius, kind` per tree (kind 0 broad-leaved, 1 conifer, 2 palm). Replaces all guessed trees of the cell.
+- `patch.tint`: `{ n, data }`, n = 128, data = Uint8Array n*n*4, row 0 = north, column 0 = west. RGB = ground colour in plain daylight sRGB with cars, shade and roofs filled in; A = how far to trust it (0 keeps ours). Does not rebuild the cell: uploaded at once. Colours soil, grass, paving and yards; asphalt and paint keep their own material and take a part of it.

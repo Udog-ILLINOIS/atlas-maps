@@ -90,7 +90,7 @@ export class Traffic {
   }
 
   think(n) {
-    const sim = this.sim, net = this.net, v = n.spd, panic = n.mood === 'panic', p = n.path, lim = (p.kind ? p.speed : p.speed * n.v0) * (panic ? 1.5 : 1) * (1 - 0.15 * sim.env.wet), look = 14 + v * 2 + (v * v) / 4, v0 = Math.max(lim, v); let a = n.a * (1 - (v / lim) ** 4); if (v > lim * 1.05) a = Math.max(a, -2.2);
+    const sim = this.sim, net = this.net, v = n.spd, panic = n.mood === 'panic', p = n.path, lim = (p.kind ? p.speed : p.speed * n.v0) * (panic ? 1.5 : 1) * (1 - 0.15 * sim.env.wet) * (n.siren > sim.t ? 0.45 : 1), look = 14 + v * 2 + (v * v) / 4, v0 = Math.max(lim, v); let a = n.a * (1 - (v / lim) ** 4); if (v > lim * 1.05) a = Math.max(a, -2.2);
     this.extend(n);
     if (this.leader(n, look)) a = Math.min(a, _lead.gap < 0.6 ? -8 : this.idm(n, v, _lead.gap, v - _lead.v, v0));
     // stop lines and corner speeds along the plan
@@ -116,6 +116,11 @@ export class Traffic {
     if (v < 0.35 && !red) n.wait += n.dtT; else if (v > 1.5) n.wait = 0;
     if (n.moodT > 0 && (n.moodT -= n.dtT) <= 0) n.mood = 'calm';
     if ((n.lcT -= n.dtT) <= 0) { n.lcT = 1.2 + (n.id % 5) * 0.2; if (v > 3 || n.block > 1.2) this.mobil(n, lim); }
+  }
+  /** A siren behind or coming the other way: moving cars edge to their own kerb and slow down until it is past. */
+  giveWay(v) {
+    const sh = Math.sin(v.heading), ch = Math.cos(v.heading); for (const n of this.cars) { if (n.state !== 'rail' || n.path.kind !== 0 || n.spd < 1.5 || n.mood === 'panic' || (n.dodge > 0 && !(n.siren > this.sim.t))) continue; const dx = n.px - v.x, dz = n.pz - v.z, f = dx * sh - dz * ch; if (f < 3 || f > 48 || Math.abs(dx * ch + dz * sh) > 7 || Math.abs(n.v.y - v.y) > 2.5) continue; if (Math.abs(Math.sin(n.ph - v.heading)) > 0.4) continue;
+      n.siren = this.sim.t + 1; if (n.path.lane === this.net.lanes(n.path.edge) - 1 && n.path.len - n.s > 14) { n.latT = 0.9 * this.net.sd; n.dodge = 1; } }
   }
   honk(n, next, dur) { if (n.hornT > 0) return; n.hornT = next; n.v.horn = dur; this.sim.emit('horn', { x: n.v.x, y: n.v.y, z: n.v.z, vehicle: n.id }); }
   /** Rigid bodies, people and the player in our way. */

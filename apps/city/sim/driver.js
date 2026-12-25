@@ -21,6 +21,10 @@ export function drivePath(sim, v, d, vmax, dt, opt = NOOPT) {
   }
   let left = Math.hypot(P[i1 * 2] - v.x, P[i1 * 2 + 1] - v.z); for (let k = i1; k < last; k++) left += Math.hypot(P[k * 2 + 2] - P[k * 2], P[k * 2 + 3] - P[k * 2 + 1]); d.left = left;
   if (!opt.through) lim = Math.min(lim, Math.sqrt(2 * dec * 0.7 * Math.max(0, left - 2)));
+  if (opt.siren) { // with a siren: past slower traffic on the centre side, as long as nothing comes the other way
+    const H = sim.vehicles.hash, out = H.out, c = H.query(v.x, v.z, 24 + asp * 3), sh = Math.sin(v.heading), ch = Math.cos(v.heading), side = -sim.net.sd, W = t.width / 2; let block = false, clear = lim > 6; for (let k = 0; k < c; k++) { const o = out[k]; if (o === v || o === opt.ignore || Math.abs(o.y - v.y) > 2.5) continue; const dx = o.x - v.x, dz = o.z - v.z, f = dx * sh - dz * ch, r = dx * ch + dz * sh - (d.pass ?? 0), vo = o.vx * sh - o.vz * ch, w = W + o._t.width / 2 + 0.3; if (f > 1 && f < 10 + asp * 1.6 && Math.abs(r + (d.pass ?? 0)) < w && vo < asp + 3 && vo > -1) block = true; const rs = dx * ch + dz * sh - side * 3; if (Math.abs(rs) < w && f > -3 && (vo < -1 ? f < 22 + asp * 2.6 : f < 14 && Math.abs(vo - asp) < 6 && Math.abs(dx * ch + dz * sh) > 1.6)) clear = false; }
+    if (block && clear) d.passT = 1.6; else if (!clear) d.passT = 0; d.passT = Math.max(0, (d.passT ?? 0) - dt); const want = d.passT > 0 ? side * 3 : 0; d.pass = (d.pass ?? 0) + clamp(want - (d.pass ?? 0), -3.5 * dt, 3.5 * dt); if (d.pass) { const h = headingOf(tx - x, tz - z), q = got ? headingOf(P[i1 * 2] - P[i * 2], P[i1 * 2 + 1] - P[i * 2 + 1]) : h; tx += Math.cos(q) * d.pass; tz += Math.sin(q) * d.pass; }
+  }
   let e = wrap(headingOf(tx - v.x, tz - v.z) - v.heading);
   if (opt.avoid !== false) { // brake for, or edge round, vehicles ahead
     const H = sim.vehicles.hash, out = H.out, c = H.query(v.x, v.z, 12 + asp * 1.1), sh = Math.sin(v.heading), ch = Math.cos(v.heading); let push = 0; const w0 = d.wait = asp < 0.6 && d.held ? (d.wait ?? 0) + dt : Math.max(0, (d.wait ?? 0) - dt * (asp > 3 ? 1 : 0.2)); d.held = false; // patience runs out behind something that will not move

@@ -56,7 +56,7 @@ export class Police {
   /** Turn points into stars. */
   raise(why) {
     const W = this.W, sim = this.sim; let s = 0; while (s < this.maxStars && this.points >= NEED[s + 1]) s++;
-    W.heat = s >= 6 ? 1 : clamp((this.points - NEED[s]) / (NEED[s + 1] - NEED[s]), 0, 1); if (s > W.stars) { const f = W.stars; W.stars = s; sim.stats.maxStars = Math.max(sim.stats.maxStars, s); sim.emit('stars', { from: f, to: s, why }); if (f === 0) { this.sightT = 99; this.reach = 0; this.spawnT = s >= 3 ? 3 : 5; this.petty = 0; this.blockT = 22; this.setState('grey'); this.lkp.x = sim.state.player.x; this.lkp.z = sim.state.player.z; } this.area(); this.resetTimer(); }
+    W.heat = s >= 6 ? 1 : clamp((this.points - NEED[s]) / (NEED[s + 1] - NEED[s]), 0, 1); if (s > W.stars) { const f = W.stars; W.stars = s; sim.stats.maxStars = Math.max(sim.stats.maxStars, s); sim.emit('stars', { from: f, to: s, why }); if (f === 0) { this.sightT = 99; this.reach = 0; this.spawnT = s >= 3 ? 1.5 : 5; this.petty = 0; this.blockT = 22; this.setState('grey'); this.lkp.x = sim.state.player.x; this.lkp.z = sim.state.player.z; } this.area(); this.resetTimer(); }
   }
   setStars(n, known = true) { if (n <= 0) return this.clearAll(); this.points = NEED[n]; if (this.W.stars > n) this.W.stars = 0; if (known) this.learn(this.observe(10, {})); this.raise('script'); }
   area() { const W = this.W, r = AREA[W.stars]; W.searchArea ??= { x: 0, z: 0, r: 0, inner: 0 }; W.searchArea.x = this.lkp.x; W.searchArea.z = this.lkp.z; W.searchArea.r = r; W.searchArea.inner = r * 0.5; }
@@ -101,10 +101,13 @@ export class Police {
     if (eye && (this.sightT < 3 || this.matches() || W.stars >= 6 || (p.speed > 14 && p.vehicle !== null && this.nearCop < 30) || (this.nearCop < 7 && !p.mask))) { this.learn(this.observe(this.nearCop, {})); this.seen(); } else this.sightT += dt;
     if (this.sightT < 1.6) { const D = this.desc; this.setState(D.face || D.outfit ? 'identified' : 'unknown'); this.area(); this.resetTimer(); if (W.stars === 1 && p.vehicle !== null && p.speed > 7) { this.petty += dt; if (this.petty > 55) this.escape(); } } // nobody chases a dented bumper across town
     else {
+      if (W.stars >= 3 && W.state === 'grey' && !this.reach && this.tick % 120 === 0 && this.sighted()) { this.lkp.x = p.x; this.lkp.z = p.z; for (const u of this.units) if (u.state === 'go') u.rt = 0; this.area(); this.resetTimer(); }
       if (W.state !== 'grey' || this.reach) this.setState('search'); const a = W.searchArea, out = dist(p.x, p.z, a.x, a.z) > a.r; W.outside = out; W.timer -= dt * (out ? 1 : 0.35) * (this.anyKnown() && !this.descFits() ? 1.6 : 1);
       if (W.stars >= 6) W.timer = Math.max(W.timer, 1); if (W.timer <= 0) this.escape();
     }
   }
+  /** Before the first patrol has arrived: does anyone on the street see the suspect go by (and phone it in)? */
+  sighted() { const sim = this.sim, p = sim.state.player, H = sim.peds.hash, c = H.query(p.x, p.z, 45); for (let i = 0; i < c; i++) { const o = H.out[i]; if (o.kind === 'civ' && o._st !== 'dead' && o._st !== 'down' && sim.env.los(o.x, o.z, p.x, p.z)) return true; } return false; }
   descFits() { const K = this.W.known, v = this.sim.playerVehicle; return v ? K.vehicle || K.face : K.face || K.outfit; }
   calm(eye, dt) { // no stars: heat zones
     const W = this.W, p = this.sim.state.player, me = this.sim.state.protagonists.indexOf(p); let z = null; for (const q of W.zones) if (q.who === me && dist(q.x, q.z, p.x, p.z) < q.r) z = q; this.zone = z; if (!z) { this.setState('clear'); this.recog = 0; return; }
@@ -128,7 +131,7 @@ export class Police {
     for (let i = this.units.length - 1; i >= 0; i--) { const u = this.units[i], v = u.v, d = dist(v.x, v.z, p.x, p.z), vis = sim.visible(v.x, v.z, d, 260); if (v._gone) { removeAt(this.units, i); continue; } if (v.wreck || v._sunk || u.crew + u.out <= 0) { u.dead = true; v.siren = false; if (!v.wreck && v.driver === 'cop') v.driver = null; removeAt(this.units, i); this.husks ??= []; this.husks.push(v); continue; } if (d > 420 || (!vis && ((u.state === 'leave' && d > 70) || (d > 250 && s > 0) || (u.stuck > 9 && d > 60)))) { if (s >= 3 && u.state !== 'leave') this.spawnT = Math.min(this.spawnT, 0.8); this.recall(u); sim.vehicles.remove(v); removeAt(this.units, i); } }
     if (this.husks) for (let i = this.husks.length - 1; i >= 0; i--) { const v = this.husks[i], d = dist(v.x, v.z, p.x, p.z); if (v._gone || v.driver === 'player') { this.husks.splice(i, 1); continue; } if (d > 150 && !sim.visible(v.x, v.z, d, 260)) { sim.vehicles.remove(v); this.husks.splice(i, 1); } }
     if (s > 0 && this.spawnT <= 0) {
-      const act = this.active(); let want = UNITS[s] - (this.maxStars < 6 && s > 1 ? 1 : 0); /* the first missions go easy */ if (s === 1 && this.sightT > 90) want = 1; if (act < want) { const arm = s >= 4 && !this.units.some((u) => u.v.type === 'armored' && u.state !== 'leave'); const u = this.spawnUnit(arm ? 'armored' : 'police', this.lkp.x, this.lkp.z, s >= 3 ? 100 : 140, 290); this.spawnT = u ? [0, 8, 6, 5, 4, 3, 2][s] / sim.diff.police : 0.4; } else this.spawnT = 1;
+      const act = this.active(); let want = UNITS[s] - (this.maxStars < 6 && s > 1 ? 1 : 0); /* the first missions go easy */ if (s === 1 && this.sightT > 90) want = 1; if (act < want) { const arm = s >= 4 && !this.units.some((u) => u.v.type === 'armored' && u.state !== 'leave'); const u = this.spawnUnit(arm ? 'armored' : 'police', this.lkp.x, this.lkp.z, s >= 3 ? 90 : 140, s >= 3 ? 210 : 290); this.spawnT = u ? (s >= 3 && act < 2 ? 1.5 : [0, 8, 6, 5, 4, 3, 2][s]) / sim.diff.police : 0.4; } else this.spawnT = 1;
     }
     // ambient patrols drive in ordinary traffic and become units when needed
     if ((this.patrolT -= dt) <= 0) { this.patrolT = 1; const L = this.patrols; for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || !v._npc) removeAt(L, i); } const want = this.zone ? 2 : 1; if (L.length < want && s === 0 && !sim.noPatrol) { for (const n of sim.traffic.cars) { const v = n.v, d = dist(v.x, v.z, p.x, p.z); if (v._mission || n.state !== 'rail' || !['sedan', 'suv', 'taxi'].includes(v.type) || d < 110 || sim.visible(v.x, v.z, d, 220)) continue; v.type = 'police'; v._t = sim.vehicles.types.police; v.color = 0xf4f6f8; v._patrol = true; L.push(v); break; } }
@@ -155,6 +158,7 @@ export class Police {
       const u = this.units[i], v = u.v; if (u.crew <= 0 || v.driver !== 'cop' || u.state === 'block') { v._thr = 0; v._str = 0; v._brk = v.driver === 'cop' || !v.driver ? 1 : v._brk; if (v.driver !== 'player') v._stay = true; if (u.state === 'block' && W.stars === 0) { u.state = 'leave'; } continue; }
       const d = dist(v.x, v.z, p.x, p.z); if (Math.abs(v.speed) < 0.8 && u.state === 'go') u.stuck = (u.stuck ?? 0) + dt; else u.stuck = Math.max(0, (u.stuck ?? 0) - dt * 2);
       if (u.state === 'leave') { v.siren = false; if ((u.rt -= dt) < 0 || u.drv.left < 12) { u.rt = 8; this.wander(u); } drivePath(sim, v, u.drv, 12, dt); continue; }
+      if ((sim.tick + i * 5) % 15 === 0) sim.traffic.giveWay(v);
       v.siren = true; const slow = Math.abs(p.speed) < 2.2, direct = spot && u.sees && d < 45;
       if (spot && slow && d < 17 + i * 2.5 && Math.abs(p.y - v.y) < 3) { v._thr = 0; v._brk = 1; v._stay = true; v._str *= 0.9; if (Math.abs(v.speed) < 3 && this.officers.length < 12) this.deploy(u, u.crew); continue; }
       if (direct && car) { // close pursuit: alternate ramming the rear quarter with drawing alongside to box in
@@ -168,7 +172,7 @@ export class Police {
         u.gx = gx; u.gz = gz; this.path(u, gx, gz);
       }
       const dl = dist(v.x, v.z, this.lkp.x, this.lkp.z); if (dl < 14 && !spot) { u.arrived = true; this.reach = 1; } if (spot) { u.arrived = false; this.reach = 1; } if (!spot && u.arrived && u.drv.left < 8) u.rt = Math.min(u.rt, 0.5);
-      const at = drivePath(sim, v, u.drv, spot ? 22 + W.stars * 3 : u.arrived ? 11 : 30, dt, u.ropt ??= { grip: 0.75, brake: 0.65, pushy: true }); if (at < 5 && !spot && !u.arrived) u.arrived = true;
+      const at = drivePath(sim, v, u.drv, spot ? 22 + W.stars * 3 : u.arrived ? 11 : 30, dt, u.ropt ??= { grip: 0.75, brake: 0.65, pushy: true, siren: true }); if (at < 5 && !spot && !u.arrived) u.arrived = true;
       if (!spot && u.arrived && u.crew > 1 && this.officers.length < 6 && dl < 16 && Math.abs(v.speed) < 4 && (u.dep ?? 0) < sim.t) { u.dep = sim.t + 40; this.deploy(u, 1); }
     }
   }
