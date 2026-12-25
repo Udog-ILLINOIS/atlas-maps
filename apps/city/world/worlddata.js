@@ -176,7 +176,7 @@ function* headroom(net, around, X, Z, fl, line, g, ends) {
     const a = r.ids[i], w = wet(X[a], Z[a]); if (w) W[a] = Math.max(W[a], Math.min(pondOf(w) + WATER_Y + 5.2 - line(a), Math.min(...ends(a)) * .03)); // over water a gentle arch that leaves the banks alone
     if (!i) continue; const b = r.ids[i - 1], ax = X[a], az = Z[a], bx = X[b] - ax, bz = Z[b] - az, la = Math.hypot(bx, bz); if (la < .5) continue; const seen = new Set();
     for (const [qx, qz] of [[ax, az], [X[b], Z[b]], [ax + bx / 2, az + bz / 2]]) for (const n of m.get(key(qx, qz)) || []) { if (seen.has(n)) continue; seen.add(n); const q = segs[n]; if (q[4] >= lev || q[5] >= 0 && (q[5] === a || q[5] === b || q[6] === a || q[6] === b)) continue;
-      const dx = q[2] - q[0], dz = q[3] - q[1], lb = Math.hypot(dx, dz), det = bx * dz - bz * dx; if (Math.abs(det) < .3 * la * lb) continue; const t = ((q[0] - ax) * dz - (q[1] - az) * dx) / det, s = ((q[0] - ax) * bz - (q[1] - az) * bx) / det; if (t < 0 || t > 1 || s < 0 || s > 1) continue; const [e0, e1] = ends(a), de = Math.min(e0, e1); if (q[8] && q[8] === r.name || de < 16 && de < (e0 + e1) * .3) continue; // a slip lane at the head of the bridge does not pass under it
+      const dx = q[2] - q[0], dz = q[3] - q[1], lb = Math.hypot(dx, dz), det = bx * dz - bz * dx; if (Math.abs(det) < .3 * la * lb) continue; const t = ((q[0] - ax) * dz - (q[1] - az) * dx) / det, s = ((q[0] - ax) * bz - (q[1] - az) * bx) / det; if (t < 0 || t > 1 || s < 0 || s > 1) continue; const [a0, a1] = ends(a), [b0, b1] = ends(b), e0 = a0 + (b0 - a0) * t, e1 = a1 + (b1 - a1) * t, de = Math.min(e0, e1); /* at the crossing itself */ if (de < 16 && de < (e0 + e1) * .3 && lb < 40 && q[8] === r.name) continue; // a slip lane at the head of the bridge does not pass under it
       const x = q[0] + dx * s, z = q[1] + dz * s, under = q[4] && q[5] >= 0 ? (line(q[5]) + W[q[5]]) * (1 - s) + (line(q[6]) + W[q[6]]) * s : hooks.terrain ? surf(x, z) : 0; for (const e of [a, b]) W[e] = Math.max(W[e], under + q[7] - line(e)); }
   } }
   return W;
@@ -193,21 +193,21 @@ export function* solveRoadsG(tile, around) {
   yield; for (const t of around) for (const r of t.roads) if (hit(r.box, R)) roads.push(r);
   yield* weldG(roads);
   const X = [], Z = [], grid = new Map(), adj = [], EPS = 0.75;
-  const node = (x, z) => { // merge vertices closer than EPS (tile cuts are quantised separately on each side)
+  const pass = []; const node = (x, z, lev = null) => { // merge vertices closer than EPS (tile cuts are quantised separately on each side). lev: level of a road that runs on through this vertex; two such on different levels cross, they do not meet
     const gx = Math.floor(x), gz = Math.floor(z);
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = grid.get((gx + i) * 65536 + gz + j); if (c) for (const n of c) if (Math.abs(X[n] - x) < EPS && Math.abs(Z[n] - z) < EPS) return n; }
-    const n = X.length; X.push(x); Z.push(z); adj.push([]); const k = gx * 65536 + gz, c = grid.get(k); if (c) c.push(n); else grid.set(k, [n]); return n;
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = grid.get((gx + i) * 65536 + gz + j); if (c) for (const n of c) if (Math.abs(X[n] - x) < EPS && Math.abs(Z[n] - z) < EPS && (lev === null || pass[n] === null || pass[n] === lev)) { if (lev !== null) pass[n] = lev; return n; } }
+    const n = X.length; X.push(x); Z.push(z); adj.push([]); pass[n] = lev; const k = gx * 65536 + gz, c = grid.get(k); if (c) c.push(n); else grid.set(k, [n]); return n;
   };
-  const fl = [], street = [], net = [], sAdj = new Map(), sDeck = [], sLink = (a, b, l) => { const c = sAdj.get(a); if (c) c.push(b, l); else sAdj.set(a, [b, l]); };
+  const main = [], fl = [], street = [], net = [], sAdj = new Map(), sDeck = [], sLink = (a, b, l) => { const c = sAdj.get(a); if (c) c.push(b, l); else sAdj.set(a, [b, l]); };
   yield; for (const r of roads) { yield;
     const p = r.pts, ids = [], q = [];
     const lev = r.tunnel ? -1 : r.bridge;
     for (let i = 0; i < p.length; i += 2) {
       if (i) { const ax = p[i - 2], az = p[i - 1], l = Math.hypot(p[i] - ax, p[i + 1] - az), n = Math.ceil(l / SUB); for (let k = 1; k < n; k++) { const x = ax + (p[i] - ax) * k / n, z = az + (p[i + 1] - az) * k / n, id = X.length; X.push(x); Z.push(z); adj.push([]); ids.push(id); } }
-      const id = node(p[i], p[i + 1]); if (ids[ids.length - 1] !== id) ids.push(id);
+      const id = node(p[i], p[i + 1], i && i < p.length - 2 ? lev : null); if (ids[ids.length - 1] !== id) ids.push(id);
     }
     if (ids.length < 2) continue;
-    for (let i = 0; i < ids.length; i++) { const a = ids[i]; q.push(X[a], Z[a]); if (lev) fl[a] = Math.abs(lev) > Math.abs(fl[a] || 0) ? lev : fl[a]; if (i) { const b = ids[i - 1], l = Math.hypot(X[a] - X[b], Z[a] - Z[b]); adj[a].push(b, l); adj[b].push(a, l); if (STREET.has(r.kind) && !r.link) { sLink(a, b, l); sLink(b, a, l); if (lev) sDeck.push(a, b); } if (!lev && STREET.has(r.kind) && !r.link) { street[a] = (street[a] || 0) + 1; street[b] = (street[b] || 0) + 1; } } }
+    for (let i = 0; i < ids.length; i++) { const a = ids[i]; q.push(X[a], Z[a]); if (lev) fl[a] = Math.abs(lev) > Math.abs(fl[a] || 0) ? lev : fl[a]; if (i) { const b = ids[i - 1], l = Math.hypot(X[a] - X[b], Z[a] - Z[b]); adj[a].push(b, l); adj[b].push(a, l); if ((STREET.has(r.kind) || r.kind === 'motorway') && !r.link) { if (!lev) main[a] = main[b] = 1; sLink(a, b, l); sLink(b, a, l); if (lev) sDeck.push(a, b); } if (!lev && STREET.has(r.kind) && !r.link) { street[a] = (street[a] || 0) + 1; street[b] = (street[b] || 0) + 1; } } }
     net.push({ ...r, pts: q, ids, box: ringBox(q), lev, y: null });
   }
   const N = X.length, inf = 1e9, /* 64 bit: compared with the heap's keys, and a rounded copy would drop the node from the search */ U = new Float64Array(N).fill(inf), H = new Float64Array(N), near = new Float64Array(N).fill(inf), h = new Heap();
@@ -228,7 +228,7 @@ export function* solveRoadsG(tile, around) {
   const lineOf = i => L.get(i) ?? g(i), wants = yield* headroom(net, around, X, Z, fl, lineOf, g, i => [s1.get(i)?.[0] ?? LB, s2.get(i)?.[0] ?? LB]), long = i => fl[i] > 0 && (!s2.has(i) || s1.get(i)[0] + s2.get(i)[0] > 380);
   // streets first, along streets only: they rise towards a bridge that carries a street, and then stay as they are. A service way, a slip road or a station passage which comes down to a street has to fit it, not lift it
   const fixed = new Uint8Array(N); { const q = new Heap(), Hs = new Map(), up = (i, v) => { if (v > (Hs.get(i) || 0) + 1e-6) { Hs.set(i, v); q.push(-v, i); } }; for (const i of sDeck) if (fl[i] > 0) up(i, wants[i]); /* the full headroom, even if a junction close by has to rise with the ramp: a deck too low would close the road below */ while (q.size) { const [d, i] = q.pop(); if (-d < Hs.get(i) - 1e-6) continue; const a = sAdj.get(i); for (let k = 0; k < a.length; k += 2) if (!(fl[a[k]] < 0)) up(a[k], -d - a[k + 1] * (long(i) && long(a[k]) ? .012 : SLOPE)); }
-    yield; U.fill(inf); for (const [i, v] of Hs) if (fl[i]) H[i] = v; for (const i of reach) if (street[i] && !fl[i]) { fixed[i] = 1; H[i] = U[i] = Hs.get(i) || 0; q.push(U[i], i); } while (q.size) { const [d, i] = q.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; q.push(e, a[k]); } } } }
+    yield; U.fill(inf); for (const [i, v] of Hs) if (fl[i]) H[i] = v; for (const i of reach) if (main[i] && !fl[i]) { fixed[i] = 1; H[i] = U[i] = Hs.get(i) || 0; q.push(U[i], i); } while (q.size) { const [d, i] = q.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; q.push(e, a[k]); } } } }
   yield; for (const s of [1, -1]) { yield;
     for (const i of reach) if (fl[i] && Math.sign(fl[i]) === s) { const want = s > 0 ? wants[i] : 7; const v = Math.min(want, U[i]); if (v > Math.abs(H[i])) { H[i] = v; } h.push(-Math.abs(H[i]), i); }
     while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { if (fixed[a[k]] && s > 0) continue; const e = Math.min(U[a[k]], -d - a[k + 1] * (s > 0 && long(i) && long(a[k]) ? .012 : SLOPE)); /* a long viaduct stays up between its crossings */ if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
@@ -395,7 +395,7 @@ export class PhysIndex {
     let e = false; for (const r of p.land) if (inPoly(r, x, z)) { e = true; break; } if (!e) return true;
     for (const r of p.wat) if (inPoly(r, x, z)) return true; return false;
   }
-  /** Height of the surface on a road level (0 = ground). With y given, the highest surface not more than 1.3 m above y wins (use this for free movement). */
+  /** Height of the surface on a road level (0 = ground). With y given, the highest surface not more than 1.3 m (a deck: 0.5 m) above y wins (use this for free movement). */
   height(x, z, level = 0, y) {
     const p = this.cell(x, z); if (!p) return 0;
     const R = this.rel(p, x, z); let base = this.land(p, x, z); if (base === null) base = this.isWater(x, z) ? WATER_Y - 2.5 + (p.rel ? this.pond(p, x, z) || 0 : 0) : R; else base += R;
@@ -406,7 +406,7 @@ export class PhysIndex {
       let t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; if (ty === 2) { if (t < 0 || t > 1) continue; } else t = t < 0 ? 0 : t > 1 ? 1 : t;
       const ex = x - ax - dx * t, ez = z - az - dz * t, d = Math.sqrt(ex * ex + ez * ez); if (d > w) continue;
       const h = s[i + 1] + (s[i + 4] - s[i + 1]) * t + (ty === 1 ? 0 : R);
-      if (y !== undefined) { if (h <= y + 1.3 && h > best) best = h; if (h < R && y < h + 1.3 && y < R - 1) best = h; continue; }
+      if (y !== undefined) { if (h <= y + (ty === 1 ? .5 : 1.3) && h > best) best = h; /* below a low deck the car stays below */ if (h < R && y < h + 1.3 && y < R - 1) best = h; continue; }
       if (ty === 1) { const v = s[i + 7]; any = any === null ? h : Math.max(any, h); if (v === level ? bl !== level || d < bd : bl !== level && v < level && v > bl) { br = h; bl = v; bd = d; } }
       else if (ty === 2) { if (h > g) g = h; } else if (d < gd) { gd = d; if (h > g || g === base) g = Math.max(h, base < WATER_Y ? h : base); }
     }
