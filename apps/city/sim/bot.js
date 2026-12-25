@@ -25,7 +25,15 @@ export class Bot {
     if (v <= 0.5) { i.brake = 1; i.throttle = 0; i.steer = 0; return; }
     if (this.back > 0) { this.back -= 1 / 60; i.throttle = 0; i.brake = 1; i.steer = this.side * (this.back > 1 ? 0.9 : 0); i.aimYaw = car.heading; if (this.back <= 0) this.rt = -1; return; } // wedged: a long reverse, then a new route
     if ((this.wedge = (this.wedge ?? 0) + 1 / 60) > 9) { this.wedge = 0; if (dist(car.x, car.z, this.wx ?? 1e9, this.wz) < 7) { this.back = 2.6; this.side = -this.side; } this.wx = car.x; this.wz = car.z; } this.opt.grip = sim.state.wanted.stars ? 0.72 : 0.6; this.opt.through = this.through(sim.state.mission); this.opt.ram = sim.state.wanted.stars >= 2; // boxed in: push out
+    if (this.careful) v = Math.min(v, this.look(car)); if (v <= 0.5) { i.brake = 1; i.throttle = 0; this.wedge = 0; return; }
     drivePath(sim, car, d, v, 1 / 60, this.opt); i.throttle = car._thr; i.brake = car._brk; i.steer = car._str; if (d.off > 6) i.steer = clamp(i.steer, -1, 1); i.aimYaw = car.heading;
+  }
+  /** A considerate driver: the speed that still allows stopping for a red light, or for whoever is about to be in the way. */
+  look(car) {
+    const sim = this.sim, h = Math.sin(car.heading), c = Math.cos(car.heading), sp = Math.max(0, car.speed), W = car._t.width / 2, F = car._t.length / 2; let v = 99; const stop = (g) => { v = Math.min(v, g < 0.4 ? 0 : Math.sqrt(2 * 3.5 * g)); };
+    for (const s of sim.state.signals) { if (s.state === 'g') continue; const dx = s.x - car.x, dz = s.z - car.z, f = dx * h - dz * c, r = dx * c + dz * h; if (f > F && f < 60 && Math.abs(r) < 9 && Math.abs(wrap(s.heading - car.heading)) < 0.5) { const g = f - F - 2; if (s.state === 'r' || (sp * sp) / 8 < g) stop(Math.max(0, g)); } }
+    const near = (o, wide) => { const dx = o.x - car.x, dz = o.z - car.z, f = dx * h - dz * c, r = dx * c + dz * h, vf = (o.vx || 0) * h - (o.vz || 0) * c, vr = (o.vx || 0) * c + (o.vz || 0) * h; if (f < 0.5 || f > 45) return; const t = clamp((f - F) / Math.max(sp, 3), 0, 2.2), a = r + vr * t, k = Math.abs(a) < wide || Math.abs(r) < wide || r * a < 0; if (k && vf < sp + 0.5) v = Math.min(v, Math.sqrt(2 * 3.5 * Math.max(0, f + Math.min(0, vf) * t - F - 2.5)) + Math.max(0, vf)); };
+    for (const p of sim.state.peds) if (p._st !== 'dead' && Math.abs(p.y - car.y) < 2) near(p, W + 0.7); for (const o of sim.state.vehicles) if (o !== car && Math.abs(o.y - car.y) < 2) near(o, W + o._t.width / 2 + 0.2); this.held = v < 0.5 ? (this.held ?? 0) + 1 / 60 : 0; if (this.held > 25) { v = 2; if (this.held > 28) this.held = 0; } return v; // nobody waits for ever
   }
   walk(x, z, run) {
     const sim = this.sim, p = sim.state.player, i = this.inp; if (sim.tick % 40 === 0) { if (dist(p.x, p.z, this.lx, this.lz) < 0.7) { this.sideT = 1.4; this.side = sim.rng.chance(0.5) ? 1 : -1; } this.lx = p.x; this.lz = p.z; } this.sideT -= 1 / 60; let h = headingOf(x - p.x, z - p.z); if (this.sideT > 0) h += this.side * 1.4; i.aimYaw = h; i.moveY = run ? 1 : 0.5; i.sprint = run;

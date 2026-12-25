@@ -127,7 +127,7 @@ const drop = new Drop(ui), mapLink = document.getElementById('map-link');
 function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return L.flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
 const crd = AT && h('p', { class: 'arrcredit', hidden: true }); if (crd) ui.append(crd);
 /** Shown for 10 s of play after arriving, and again when a new source comes in while driving. */
-function showCredit() { if (!crd || G.hold) return; const n = credit(), k = n.map(x => x.textContent ?? x).join(''); if (k === G.creditKey) return; G.creditKey = k; crd.replaceChildren(...n); crd.hidden = false; clearTimeout(G.creditT); G.creditT = setTimeout(() => { crd.hidden = true; }, 10000); }
+function showCredit() { if (!crd || G.hold) return; const n = credit(), k = n.map(x => x.textContent ?? x).join(''); if (k === G.creditKey) return; G.creditKey = k; crd.replaceChildren(...n); crd.hidden = false; ui.classList.add('credits'); ui.style.setProperty('--cr', crd.offsetHeight + 'px'); clearTimeout(G.creditT); G.creditT = setTimeout(() => { crd.hidden = true; ui.classList.remove('credits'); }, 10000); }
 const here = () => { const p = S()?.player, l = p ? fromLocal(p.x, -p.z) : [AT.lon, AT.lat]; return { lon: l[0], lat: l[1], heading: p ? p.heading : AT.heading }; };
 const backHref = () => { const l = here(); return mapHref(mapLink?.getAttribute('href') || '../maps/index.html', l.lon, l.lat, l.heading); };
 function toMap() { save(); location.assign(backHref()); }

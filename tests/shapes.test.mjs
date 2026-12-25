@@ -116,3 +116,13 @@ test('poles and single high echoes do not become walls', () => {
   const s = measure(q, { n: x.length, x: Float64Array.from(x), z: Float64Array.from(z), y: Float64Array.from(y), cls: Uint8Array.from(cls), ret: Uint8Array.from(ret) }, { spacing: .8 });
   assert.ok(s); for (const f of s.faces) if (f.p) for (const i of f.t) assert.ok(height(f, s.v, i) < 7.5, `a corner at ${height(f, s.v, i).toFixed(1)} m on a 6 m roof`);
 });
+
+test('what tapers becomes a stack of sections; legs stay apart; stepped towers and churches do not', async () => {
+  const { loft } = await import('../apps/city/live/shapes/loft.js'); let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, sq = r => [-r, -r, r, -r, r, r, -r, r];
+  const cloud = f => { const P = []; for (let a = -70; a < 70; a += 1.5) for (let b = -70; b < 70; b += 1.5) P.push([a, b, 0, 2]); f((x, y, z) => P.push([x, z, y, 1])); return { n: P.length, x: Float64Array.from(P, p => p[0]), z: Float64Array.from(P, p => p[1]), y: Float64Array.from(P, p => p[2] + 100), cls: Uint8Array.from(P, p => p[3]), ret: new Uint8Array(P.length).fill(17) }; };
+  const box = r => ({ rings: [sq(r)], A: 4 * r * r, box: [-r, -r, r, r], h: 100, mapH: true }), at = (s, y) => { let w = 0; for (const t of s.loft) for (let i = 1; i < t.y.length; i++) if (t.y[i - 1] <= y && t.y[i] >= y) { const f = (y - t.y[i - 1]) / (t.y[i] - t.y[i - 1]); for (let k = 0; k < t.r[i].length; k += 2) w = Math.max(w, Math.abs(t.r[i - 1][k] * (1 - f) + t.r[i][k] * f)); } return w; };
+  const half = y => 40 * (1 - y / 200) ** 3 + 1, frame = loft(box(40), [sq(40)], cloud(put => { for (let i = 0; i < 24000; i++) { const y = rnd() * 200, r = half(y), leg = y < 50 ? 7 : r; put((rnd() < .5 ? -1 : 1) * (r - rnd() * leg), y, (rnd() < .5 ? -1 : 1) * (r - rnd() * leg)); } }), { spacing: 1 });
+  assert.ok(frame && frame.loft.length === 5 && frame.bare, 'four legs and a shaft'); for (const y of [20, 60, 100, 150]) assert.ok(Math.abs(at(frame, y) - half(y)) < 2.5, `${at(frame, y).toFixed(1)} wide at ${y}, not ${half(y).toFixed(1)}`);
+  const cone = loft(box(30), [sq(30)], cloud(put => { for (let i = 0; i < 9000; i++) { const y = rnd() * 90, a = rnd() * 6.283, r = 25 * (1 - y / 100); put(r * Math.cos(a), y, r * Math.sin(a)); } }), { spacing: 1, used: true }); assert.ok(cone && !cone.box && !cone.bare && cone.loft.length === 1);
+  const steps = put => { for (let a = -30; a < 30; a += .8) for (let b = -30; b < 30; b += .8) { const m = Math.max(Math.abs(a), Math.abs(b)); put(a, m < 10 ? 150 : m < 20 ? 90 : 40, b); } for (let i = 0; i < 4000; i++) { const y = rnd() * 150, r = y > 90 ? 10 : y > 40 ? 20 : 30; put(r, y, (rnd() - .5) * 2 * r); } }; assert.equal(loft(box(30), [sq(30)], cloud(steps), { spacing: .8 }), null);
+});

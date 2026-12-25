@@ -174,8 +174,8 @@ export class Traffic {
     const v = n.v, t = v._t; n.path.at(n.s, n); if (n.lat !== 0) { n.px += Math.cos(n.ph) * n.lat; n.pz += Math.sin(n.ph) * n.lat; }
     // the rear axle trails the front one, so long vehicles cut corners as real ones do
     let dx = n.px - n.rx, dz = n.pz - n.rz, d = Math.sqrt(dx * dx + dz * dz); if (d < 0.01) { dx = Math.sin(n.ph); dz = -Math.cos(n.ph); d = 1; } dx /= d; dz /= d; n.rx = n.px - dx * t.L; n.rz = n.pz - dz * t.L; const h = headingOf(dx, dz), rate = 9 * dt * (1 + n.spd / 5); v.x = n.px - dx * t.a; v.z = n.pz - dz * t.a;
-    v.y = dt ? v.y + clamp(n.py - v.y, -rate, rate) : n.py; v.w = dt ? wrap(h - v.heading) / dt : 0; v.heading = h; v.speed = n.spd; v.vx = dx * n.spd; v.vz = dz * n.spd; if (!dt) return;
-    v.steer += (clamp(wrap(n.ph - h) * 1.2, -0.6, 0.6) - v.steer) * 0.3; v.pitch += (clamp(n.acc * 0.007, -0.05, 0.04) - v.pitch) * Math.min(1, dt * 7); const lat = n.spd * v.w; v.roll += ((t.two ? clamp(lat / 9.81, -0.7, 0.7) : clamp(-lat * 0.009, -0.06, 0.06)) - v.roll) * Math.min(1, dt * 6); v.wheelSpin = (v.wheelSpin + (n.spd * dt) / 0.33) % 6.2831853; v.rpm = clamp(0.2 + ((n.spd / t.top) * 5 % 1) * 0.4 + (n.acc > 0 ? 0.15 : 0), 0, 1);
+    if (!dt || (this.sim.tick + v.id) % 8 === 0) { const y = n.py, q = this.sim.env.floor(v.x, v.z, y + 0.7) - y; n.dyT = q > -2.5 && q < 0.7 ? q : 0; if (!dt) n.dy = n.dyT; } /* the street bends between the points of the path */ n.dy = (n.dy ?? 0) + (n.dyT - (n.dy ?? 0)) * Math.min(1, dt * 9); const Y = n.py + n.dy; v.y = dt ? v.y + clamp(Y - v.y, -rate, rate) : Y; v.w = dt ? wrap(h - v.heading) / dt : 0; v.heading = h; v.speed = n.spd; v.vx = dx * n.spd; v.vz = dz * n.spd; if (!dt) { this.sim.vehicles.lean(v); v.pitch = v._gp; v.roll = v._gq; return; } if ((this.sim.tick + v.id) % 8 === 0) this.sim.vehicles.lean(v);
+    v.steer += (clamp(wrap(n.ph - h) * 1.2, -0.6, 0.6) - v.steer) * 0.3; v.pitch += (clamp(n.acc * 0.007, -0.05, 0.04) + v._gp - v.pitch) * Math.min(1, dt * 7); const lat = n.spd * v.w; v.roll += ((t.two ? clamp(lat / 9.81, -0.7, 0.7) : clamp(-lat * 0.009, -0.06, 0.06)) + v._gq - v.roll) * Math.min(1, dt * 6); v.wheelSpin = (v.wheelSpin + (n.spd * dt) / 0.33) % 6.2831853; v.rpm = clamp(0.2 + ((n.spd / t.top) * 5 % 1) * 0.4 + (n.acc > 0 ? 0.15 : 0), 0, 1);
   }
   move(n, dt) {
     const v = n.v, net = this.net; n.acc = approach(n.acc, n.thinkA, dt * (n.thinkA < n.acc ? 28 : 7)); let ns = n.spd + n.acc * dt; if (ns < 0) { ns = 0; if (n.acc < 0) n.acc = 0; } const ds = (n.spd + ns) * 0.5 * dt; n.spd = ns; n.s += ds; n.odo += ds; v.brake = n.acc < -0.6 || (ns < 0.1 && n.thinkA <= 0.1);
@@ -250,7 +250,7 @@ export class Traffic {
       for (let j = 1; j < n && L.length < CAP; j++) {
         const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > (strip ? 48 : 13) || this.spots.has(key)) continue; _p.seg = 0; p.at(j * 8, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
         const inn = strip ? 1.5 + strip / 2 : 0.75, X = _p.px - Math.cos(_p.ph) * inn * net.sd, Z = _p.pz - Math.sin(_p.ph) * inn * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
-        const v = V.create(PARK_TYPES[(h >>> 8) % 10], X, Z, _p.ph, _p.py); v._mode = PARKED; v._sleep = 99; v._spot = key; v._stay = true; this.spots.add(key); L.push(v); if (++made > (warp ? 99 : 3)) return;
+        const v = V.create(PARK_TYPES[(h >>> 8) % 10], X, Z, _p.ph, this.sim.env.floor(X, Z, _p.py + 0.7)); v._mode = PARKED; v._sleep = 99; v._spot = key; v._stay = true; this.spots.add(key); L.push(v); if (++made > (warp ? 99 : 3)) return;
       }
     }
   }

@@ -37,18 +37,23 @@ export class VehicleSys {
     const t = TYPES[type], s = this.sim, v = {
       id: this.nid++, type, x, y: 0, z, heading, pitch: 0, roll: 0, steer: 0, wheelSpin: 0, speed: 0, health: t.hp, maxHealth: t.hp, color: s.rng.pick(COLORS), siren: false, driver: null, brake: false, reversing: false, indicator: 0, horn: 0, smoke: 0, fire: 0, wreck: false, lights: false, rpm: 0, gear: 1, slip: 0, surface: 'road', occupants: 0, dents: [0, 0, 0, 0],
       // internals (underscored fields are private to the sim)
-      _t: t, _mode: LOOSE, vx: 0, vz: 0, vy: 0, w: 0, _ax: 0, _ay: 0, _thr: 0, _brk: 0, _str: 0, _hb: false, _rev: false, _cx: 1e9, _cz: 1e9, _polys: null, _sleep: 0, _level: 0, _npc: null, _cop: null, _hitT: -99, _stolen: false, _plate: s.rng.int(1e6), _own: null, _surfT: 0, _mu: 1, _lastHitBy: null, _air: false, _mission: false, _rollv: 0, _pitchv: 0,
+      _t: t, _mode: LOOSE, vx: 0, vz: 0, vy: 0, w: 0, _ax: 0, _ay: 0, _thr: 0, _brk: 0, _str: 0, _hb: false, _rev: false, _cx: 1e9, _cz: 1e9, _polys: null, _sleep: 0, _level: 0, _npc: null, _cop: null, _hitT: -99, _stolen: false, _plate: s.rng.int(1e6), _own: null, _surfT: 0, _mu: 1, _lastHitBy: null, _air: false, _mission: false, _rollv: 0, _pitchv: 0, _gf: 0, _gr: 0, _gp: 0, _gq: 0,
     };
-    v.y = y ?? s.env.height(x, z, 0); this.list.push(v); return v;
+    v.y = y ?? s.env.height(x, z, 0); if (!t.boat) { this.lean(v); v.pitch = v._gp; v.roll = v._gq; } this.list.push(v); return v;
   }
   remove(v) { const i = this.list.indexOf(v); if (i >= 0) removeAt(this.list, i); if (v._npc) this.sim.traffic.detach(v); v._gone = true; }
   rebuild() { this.hash.build(this.list); this.loose.length = 0; for (let i = 0; i < this.list.length; i++) if (this.list[i]._mode !== RAIL) this.loose.push(this.list[i]); }
 
+  /** How the ground under the car leans: v._gf rise per metre forward, v._gr to the right; _gp and _gq the same as body angles. */
+  lean(v) {
+    const E = this.sim.env, t = v._t, a = t.length * 0.32, b = t.width * 0.45, s = Math.sin(v.heading), c = Math.cos(v.heading), y = v.y + 0.3, F = E.floor(v.x + s * a, v.z - c * a, y), B = E.floor(v.x - s * a, v.z + c * a, y), R = E.floor(v.x + c * b, v.z + s * b, y), L = E.floor(v.x - c * b, v.z - s * b, y); let f = (F - B) / (2 * a), r = (R - L) / (2 * b);
+    if (f > 0.5 || f < -0.5) f = 0; if (r > 0.45 || r < -0.45) r = 0; /* the edge of a bridge, not a slope */ v._gf = f; v._gr = r; v._gp = Math.atan(f); v._gq = -Math.atan(r) * (t.two ? 0 : 1);
+  }
   /** Integrate one free vehicle. Controls are in v._thr/_brk (0..1), v._str (-1..1), v._hb. */
   step(v, dt) {
     if (v._t.boat) return this.stepBoat(v, dt);
     const idle = v._thr === 0 && v._str === 0 && v.w * v.w + v.vx * v.vx + v.vz * v.vz < 0.004;
-    if (idle && !v._air) { if (++v._sleep > 20) { v.vx = v.vz = v.w = 0; v.speed = 0; v.brake = v._brk > 0; v.roll *= 0.9; v.pitch *= 0.9; this.burn(v, dt); return; } } else v._sleep = 0;
+    if (idle && !v._air) { if (++v._sleep > 20) { v.vx = v.vz = v.w = 0; v.speed = 0; v.brake = v._brk > 0; v.roll += (v._gq - v.roll) * 0.1; v.pitch += (v._gp - v.pitch) * 0.1; this.burn(v, dt); return; } } else v._sleep = 0;
     const N = v.speed > 18 || v.speed < -8 ? 2 : 1, h = dt / N; for (let i = 0; i < N; i++) this.sub(v, h);
     this.burn(v, dt);
   }
@@ -56,7 +61,7 @@ export class VehicleSys {
     const t = v._t, sim = this.sim, m = t.mass; let sh = Math.sin(v.heading), ch = Math.cos(v.heading);
     let u = v.vx * sh - v.vz * ch, s = v.vx * ch + v.vz * sh; // forward, right
     // surface sampled at 15 Hz
-    if ((v._surfT -= dt) <= 0) { v._surfT = 0.06; const mu = sim.env.surface(v.x, v.z, v.y, _s); v._mu = mu; v._gy = _s.h; if (_s.h < v.y - 0.6 && !v._air) this.lip(v); v._level = _s.level; v.surface = _s.kind; v._edge = _s.edge; }
+    if ((v._surfT -= dt) <= 0) { v._surfT = 0.06; const mu = sim.env.surface(v.x, v.z, v.y, _s); v._mu = mu; v._gy = _s.h; if (_s.h < v.y - 0.6 && !v._air) this.lip(v); v._level = _s.level; v.surface = _s.kind; v._edge = _s.edge; this.lean(v); } else if (!v._air && v._gf) v._gy += u * v._gf * dt;
     const off = v.surface === 'grass' || v.surface === 'sand', mu = off && t.off ? Math.max(v._mu, t.off * 0.8) : v._mu, wet = sim.env.wet;
     // steering: wheel angle limited so that the front tyres sit near their peak
     const au = Math.abs(u), lim = Math.min(t.steer, Math.atan((t.L * t.muF * mu * G * 1.05) / Math.max(1, u * u)) + 0.11);
@@ -81,7 +86,7 @@ export class VehicleSys {
       const mf = Math.sqrt(Math.max(0.04, 1 - (fF / cF) ** 2)), mr = v._hb && au > 2 ? 0.42 : Math.sqrt(Math.max(0.07, 1 - (fR / cR) ** 2));
       const yF = -cF * mf * Math.sin(1.45 * Math.atan(B * aF)), yR = -cR * mr * Math.sin(1.35 * Math.atan(B * (t.two ? 1.2 : 1) * aR)), cs = Math.cos(v.steer), ss = Math.sin(v.steer);
       const roll = (off ? 0.055 : 0.013) * m * G * Math.min(1, au), drag = t.drag * u * au;
-      const X = fF * cs - yF * ss * su + fR - su * roll - drag, Y = yF * cs + fF * ss + yR;
+      const X = fF * cs - yF * ss * su + fR - su * roll - drag - (au > 0.5 ? m * G * Math.sin(v._gp) : 0), Y = yF * cs + fF * ss + yR;
       ax = X / m; ay = Y / m; dw = (t.a * (yF * cs + fF * ss) - t.b * yR) / t.izz; if (!v._raw && u > 5) { const lim2 = v._hb ? 0.75 : thr > 0.5 ? 0.42 : 0.24, ex = Math.abs(beta) - lim2; if (ex > 0) dw += Math.sign(beta) * Math.min(6, ex * 16) - (v.w * beta < 0 ? v.w * Math.min(3, ex * 9) : 0); } // stability help: long drifts yes, spins no
       v.slip = clamp(Math.max(Math.abs(aR) * (au > 3 ? 1 : 0) - 0.1, spin && au < 12 ? 0.35 : 0, v._hb && au > 3 ? 0.5 : 0, brk > 0.9 && au > 8 ? 0.2 : 0) * 2, 0, 1);
     }
@@ -102,7 +107,7 @@ export class VehicleSys {
     sh = Math.sin(v.heading); ch = Math.cos(v.heading); v.speed = v.vx * sh - v.vz * ch;
     // body attitude: damped spring
     const rT = t.two ? clamp(Math.atan2(v.speed * v.w, G), -0.95, 0.95) : clamp(-v._ay * 0.0095 * (t.hcg / 0.52), -0.12, 0.12), pT = t.two ? clamp(v._ax * 0.012, -0.1, 0.25) : clamp(v._ax * 0.0075 * (t.hcg / 0.52), -0.08, 0.08);
-    v._rollv += ((rT - v.roll) * 70 - v._rollv * 10) * dt; v.roll += v._rollv * dt; v._pitchv += ((pT - v.pitch) * 80 - v._pitchv * 10) * dt; v.pitch += v._pitchv * dt;
+    v._rollv += ((rT + (v._air ? 0 : v._gq) - v.roll) * 70 - v._rollv * 10) * dt; v.roll += v._rollv * dt; v._pitchv += ((pT + (v._air ? 0 : v._gp) - v.pitch) * 80 - v._pitchv * 10) * dt; v.pitch += v._pitchv * dt;
     v.wheelSpin = (v.wheelSpin + (v.speed * dt) / 0.33) % TAU;
     const gr = clamp(Math.abs(v.speed) / (t.top / 5.2), 0, 4.99); v.gear = v._rev ? -1 : 1 + (gr | 0); v.rpm = clamp(0.18 + (gr % 1) * 0.55 + thr * 0.2 + (v._air ? 0.2 : 0), 0, 1);
     this.walls(v);

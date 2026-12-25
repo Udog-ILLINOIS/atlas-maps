@@ -17,3 +17,14 @@ for (const [name, lon, lat, min] of [['Washington', -77.0559, 38.8719, 60000], [
     console.log(name, (q.o?.name || q.use?.name || '').slice(0, 30), 'A', q.A | 0, 'courts', q.rings.length - 1, 'roofed', over + '/' + n, 'courts covered', court + '/' + nc); assert.ok(over / n > .97, `${over} of ${n}`); assert.ok(q.rings.length < 2 || court <= nc * .1 || T.around.some(t => t.buildings.some(o => o !== q && inside([q.rings[0]], o.cx, o.cz))), 'courts stay open');
   }
 });
+
+// Oracle: the raw tile. Whatever outline it holds, hidden "because it has parts" or not, must be built over (the Louvre is an outline of 7 ha with parts only for its pavilions).
+for (const [name, lon, lat] of [['Louvre', 2.3376, 48.8606], ['Westminster', -0.1246, 51.4995], ['Loop', -87.6298, 41.8819], ['Vienna', 16.3655, 48.2065]]) test('no outline of the map is lost: ' + name, async () => {
+  const { lonLatToTile } = await import('../core/geo.js'), { decodeTile } = await import('../core/mvt.js'), { LiveSource } = await import('../apps/city/live/tiles.js');
+  const [x, y] = lonLatToTile(lon, lat, 14), buf = await tile(14, x, y), F = decodeTile(new Uint8Array(buf), new Set(['building'])).building, s = await new LiveSource({ origin: [lon, lat], tpl: '{z}/{x}/{y}' }, u => tile(...u.split('/').map(Number))).init(), t = await s.tile(14, x, y), E = F.extent, W = t.box[2] - t.box[0], H = t.box[3] - t.box[1];
+  const area = r => { let a = 0; for (let i = 0, k = r.length - 2; i < r.length; k = i, i += 2) a += r[k] * r[i + 1] - r[i] * r[k + 1]; return Math.abs(a / 2); }; let seed = 5, big = 0, hidden = 0; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  for (const f of F.features) { const outer = Math.max(...f.geom.map(area)) * W * H / E / E; if (outer < 3000) continue; const R = f.geom; let n = 0, hit = 0; for (const r of R) { if (area(r) * W * H / E / E < 3000) continue; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); d = Math.max(d, r[i + 1]); } a = Math.max(a, 0); b = Math.max(b, 0); c = Math.min(c, E); d = Math.min(d, E);
+      for (let k = 0; k < 120; k++) { const u = a + (c - a) * rnd(), v = b + (d - b) * rnd(); if (!inside(R, u, v) || !inside([r], u, v)) continue; n++; const X = t.box[0] + u / E * W, Z = t.box[1] + v / E * H; if (t.buildings.some(q => X > q.box[0] && X < q.box[2] && Z > q.box[1] && Z < q.box[3] && inside(q.rings, X, Z))) hit++; } }
+    if (n < 20) continue; big++; if (f.props.hide_3d) hidden++; assert.ok(hit / n > (f.props.hide_3d ? .55 : .9), `outline of ${outer | 0} m2, hidden ${!!f.props.hide_3d}: ${hit} of ${n}`); }
+  console.log(name, 'large outlines', big, 'of them hidden', hidden); assert.ok(big);
+});

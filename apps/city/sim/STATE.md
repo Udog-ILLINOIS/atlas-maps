@@ -54,6 +54,7 @@ net.follow(sim);                                                   // about once
 ```
 - Starts in a sedan on the nearest drivable street. No story, no switching. One brass fox (collectible, $150) per 700 m square of the real world, the same for everybody. Give `createSim` `lat` and `month` (0..11): the weather follows the climate there; `setWeather` overrides.
 - Something happens every 1.5-4 minutes while cruising with no job and no stars: a bag thief, somebody who needs a lift, a crew that needs a driver; a car left alone can be stolen.
+- Hills: vehicle `pitch` and `roll` already include the slope of the street (nose up and right side down are positive); climbing costs speed.
 - About 3 % of the brave and one counter in three are armed. Parked cars are locked 7 times in 10. Everything else works as in Miami.
 - `net.graph` has the shape of R.graph plus `edgeHalf`, `alive`, `leftHand`, `nodeSignal`, `pois`, `version`. Growing: roads that did not change keep their ids; `alive[e] === 0` marks dead ones. The heavy part runs in the worker; `graph.adopt()` and `sim.growRoads(patch)` belong in one turn. `net.log` has the times, `net.error` the last failure (tried again after 4 s).
 - Traffic keeps left where the country does (`live/driving-side.js`, border accuracy about 5 km).
