@@ -3,6 +3,7 @@ import { clamp, inPoly, segHit } from './util.js';
 const NONE = [];
 const SURF = { road: 'road', bridge: 'road', walk: 'sidewalk', pier: 'sidewalk', sand: 'sand', water: 'water', land: 'grass' };
 export const MU = { road: 1, sidewalk: 0.98, grass: 0.74, sand: 0.5, water: 0.3, dirt: 0.7 };
+let rayId = 0; // global: polygons are shared by every sim of a world
 export class Env {
   constructor(sim, { colliders, water, ground }) {
     this.sim = sim; this.col = colliders ?? { query: () => NONE }; this.water = water ?? { isWater: () => false }; this.ground = ground ?? { height: () => 0 }; this.wet = 0; this.losQueries = 0;
@@ -85,14 +86,14 @@ export class Env {
   inside(x, z) { const l = this.cell(Math.floor(x / 32), Math.floor(z / 32)); for (let i = 0; i < l.length; i++) { const b = l[i]._bb; if (x > b[0] && x < b[2] && z > b[1] && z < b[3] && inPoly(l[i].poly, x, z)) return l[i]; } return null; }
   /** First hit parameter 0..1 of a ray against buildings, at height y (rising by dy over the ray). 2 = clear. */
   ray(ax, az, bx, bz, y = 1.5, dy = 0) {
-    this.losQueries++; const out = (this._ray ??= []); out.length = 0; let best = 2;
+    this.losQueries++; const id = ++rayId; const out = (this._ray ??= []); out.length = 0; let best = 2;
     // walk 32 m cells along the ray
     const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 16) + 1; let li = 1e9, lj = 1e9;
     for (let i = 0; i <= n; i++) {
       const t = i / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t, ix = Math.floor(x / 32), iz = Math.floor(z / 32); if (ix === li && iz === lj) continue; li = ix; lj = iz;
       const l = this.cell(ix, iz);
       for (let k = 0; k < l.length; k++) {
-        const q = l[k], b = q._bb; if (Math.max(ax, bx) < b[0] || Math.min(ax, bx) > b[2] || Math.max(az, bz) < b[1] || Math.min(az, bz) > b[3] || q._rs === this.losQueries) continue; q._rs = this.losQueries;
+        const q = l[k], b = q._bb; if (Math.max(ax, bx) < b[0] || Math.min(ax, bx) > b[2] || Math.max(az, bz) < b[1] || Math.min(az, bz) > b[3] || q._rs === id) continue; q._rs = id;
         const p = q.poly; for (let m = 0, j = p.length - 2; m < p.length; j = m, m += 2) { const h = segHit(ax, az, bx, bz, p[j], p[j + 1], p[m], p[m + 1]); if (h >= 0 && h < best) { const hy = y + dy * h; if (hy < q.h && hy >= (q.mh || 0)) best = h; } }
       }
       if (best < t) break;

@@ -32,7 +32,7 @@ export class Police {
 
   // ---- crimes and witnesses ----------------------------------------------------------------------
   crime(type, x, z, force = 1, victim = null) {
-    const sim = this.sim, t = sim.t, pl = sim.state.player; if (!this.enabled || sim.quiet) return; const gap = { gunfire: 1.2, copshot: 0.6, brandish: 6, ram: 1.5 }[type] ?? 0; if (gap && t - (this.last[type] ?? -99) < gap) return; this.last[type] = t; if (type === 'kill' && victim?.kind === 'cop') type = 'copkill';
+    const sim = this.sim, t = sim.t, pl = sim.state.player; if (!this.enabled || sim.quiet || (sim.lenient && (type === 'hitrun' || type === 'theft' || type === 'runover'))) return; const gap = { gunfire: 1.2, copshot: 0.6, brandish: 6, ram: 1.5 }[type] ?? 0; if (gap && t - (this.last[type] ?? -99) < gap) return; this.last[type] = t; if (type === 'kill' && victim?.kind === 'cop') type = 'copkill';
     const pts = POINTS[type] * (this.W.stars >= 2 && (type === 'hitrun' || type === 'runover' || type === 'theft' || type === 'assault' || type === 'carjack') ? 0.3 : 1); sim.stat('crimes'); pl.notoriety = Math.min(1, pl.notoriety + pts / 900); sim.phone.crime(type, x, z);
     // officers with line of sight need no phone call
     if (type === 'copshot' || type === 'copkill' || type === 'ram' || this.copSees()) { this.learn(this.observe(20, {})); this.add(pts, type); this.seen(); return; }

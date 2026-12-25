@@ -132,7 +132,7 @@ void main(){
       float mull=s==2?0.:box1(abs(f.x-.5),-.1,.012,w.x)*m*smoothstep(.3,.08,w.x); 
       float isLit=step(h,litP); float cur=step(.55,h2)*step(.1,float(s==0||s==3||s==18||s==1)); float dep=.5; vec3 in_; float close=smoothstep(.34,.12,max(w.x,w.y)); 
       vec3 avg=vec3(.35,.30,.25); if(close>0.&&d<220.) in_=mix(avg,room(f,sz,V,N,h2,dep),close); else in_=avg; if(cur>.5&&!shop) in_=mix(in_,mix(vec3(.75,.70,.62),vC,.3)*(.75+.25*cos(f.x*60.)*close),.85);
-      vec3 Ng=normalize(N+ (h23(hid)-.5)*.035); vec3 rf=envR(reflect(-V,Ng),.05); float F=.07+.93*pow(1.-clamp(dot(N,V),0.,1.),5.); F=min(1.,F*refl+(s==2?.22:s==3?.10:.03));
+      vec3 Ng=normalize(N+ (h23(hid)-.5)*.018); vec3 rf=envR(reflect(-V,Ng),.05); float F=.07+.93*pow(1.-clamp(dot(N,V),0.,1.),5.); F=min(1.,F*refl+(s==2?.22:s==3?.10:.03));
       vec3 gl=in_*glassT*7.*(uAmbSky*.38+uSunCol*.05)+rf*F; float fw1=smoothstep(.5,1.3,max(w.x,w.y)); float patchy=smoothstep(.25,.8,nz(hid*vec2(.031,.047)).r)*1.3; float amt=mix(isLit*step(.12,patchy),litP*patchy*1.35,fw1); float br=(shop?1.25:.38+.95*h2*h2)*(s==2||s==4?.8:1.);
       if(s==2||s==4) warm=mix(warm,vec3(.82,.92,1.),.65*step(.35,h2)); float late=shop?1.:.92; gl+=in_*warm*amt*br*on*late*2.0*iE; gl+=shop?in_*warm*.42*(1.-on)*uAmbSky:vec3(0.);
       gl=mix(gl,vec3(.10),mull*.8); float sh=shadow(P,N)*cloudShade(P); vec3 k=lit(c,N,P,rough,spec,1.,sh); vec3 H=normalize(V+uSunDir); gl+=uSunCol*sh*pow(max(dot(Ng,H),0.),420.)*6.*F*2.; put(fogIt(mix(k,gl,m*(1.-0.)),P),1.); return; }
