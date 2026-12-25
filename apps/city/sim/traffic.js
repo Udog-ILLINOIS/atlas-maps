@@ -120,7 +120,7 @@ export class Traffic {
   /** A siren behind or coming the other way: moving cars edge to their own kerb and slow down until it is past. */
   giveWay(v) {
     const sh = Math.sin(v.heading), ch = Math.cos(v.heading); for (const n of this.cars) { if (n.state !== 'rail' || n.path.kind !== 0 || n.spd < 1.5 || n.mood === 'panic' || (n.dodge > 0 && !(n.siren > this.sim.t))) continue; const dx = n.px - v.x, dz = n.pz - v.z, f = dx * sh - dz * ch; if (f < 3 || f > 48 || Math.abs(dx * ch + dz * sh) > 7 || Math.abs(n.v.y - v.y) > 2.5) continue; if (Math.abs(Math.sin(n.ph - v.heading)) > 0.4) continue;
-      n.siren = this.sim.t + 1; if (n.path.lane === this.net.lanes(n.path.edge) - 1 && n.path.len - n.s > 14) { n.latT = 0.9 * this.net.sd; n.dodge = 1; } }
+      n.siren = this.sim.t + 1; if (n.path.lane === this.net.lanes(n.path.edge) - 1 && n.path.len - n.s > 14) { n.latT = (this.net.park(n.path.edge) ? 0.45 : 0.9) * this.net.sd; n.dodge = 1; } }
   }
   honk(n, next, dur) { if (n.hornT > 0) return; n.hornT = next; n.v.horn = dur; this.sim.emit('horn', { x: n.v.x, y: n.v.y, z: n.v.z, vehicle: n.id }); }
   /** Rigid bodies, people and the player in our way. */
@@ -245,11 +245,11 @@ export class Traffic {
   parkedCars(x, z) {
     const net = this.net, sim = this.sim, L = this.parked, V = sim.vehicles, E = this.edges, warp = sim.warp;
     for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || v._mode !== PARKED) { L.splice(i, 1); continue; } if (dist(v.x, v.z, x, z) > 190) { this.spots.delete(v._spot); V.remove(v); L.splice(i, 1); } }
-    let made = 0; for (let k = 0; k < (warp ? E.length : Math.min(E.length, 40)) && L.length < 34; k++) {
-      const e = E[(k + this.tick) % E.length], c = net.cls[e]; if (c < 4 || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const w = net.walk(e); if (!w || w.path.stale) continue; const p = w.path, n = Math.floor(p.len / 8);
-      for (let j = 1; j < n && L.length < 34; j++) {
-        const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > 13 || this.spots.has(key)) continue; _p.seg = 0; p.at(j * 8, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
-        const X = _p.px - Math.cos(_p.ph) * 0.75 * net.sd, Z = _p.pz - Math.sin(_p.ph) * 0.75 * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
+    const G = net.g.edgePark, CAP = G ? 60 : 34; let made = 0; for (let k = 0; k < (warp ? E.length : Math.min(E.length, 40)) && L.length < CAP; k++) {
+      const e = E[(k + this.tick) % E.length], c = net.cls[e]; if ((c < 4 && !(G && G[e])) || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const strip = G ? G[e] : 0; if (G && !strip && net.g.edgeHalf[e] > 0 && c < 6) continue; /* measured, and no room to park */ const w = net.walk(e); if (!w || w.path.stale) continue; const p = w.path, n = Math.floor(p.len / 8);
+      for (let j = 1; j < n && L.length < CAP; j++) {
+        const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > (strip ? 48 : 13) || this.spots.has(key)) continue; _p.seg = 0; p.at(j * 8, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
+        const inn = strip ? 1.5 + strip / 2 : 0.75, X = _p.px - Math.cos(_p.ph) * inn * net.sd, Z = _p.pz - Math.sin(_p.ph) * inn * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
         const v = V.create(PARK_TYPES[(h >>> 8) % 10], X, Z, _p.ph, _p.py); v._mode = PARKED; v._sleep = 99; v._spot = key; v._stay = true; this.spots.add(key); L.push(v); if (++made > (warp ? 99 : 3)) return;
       }
     }

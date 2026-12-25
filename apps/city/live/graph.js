@@ -8,6 +8,7 @@ import { toLocal, fromLocal, setOrigin, LON0, LAT0 } from '../../../core/geo.js'
 import { C, CLASSES, FLAG } from '../../../core/roadgraph.js';
 import { roadsOf, network, tables } from '../../maps/localroute.js';
 import { roadStyle } from './roadstyle.js';
+import { measureStreets } from './ground/streets.js';
 import { drivesLeft } from './driving-side.js';
 import { indexRoads } from '../sim/roadindex.js';
 import { RoadNet } from '../sim/roadnet.js';
@@ -22,8 +23,8 @@ export function tilesAround(lon, lat, radius) {
 }
 const POI = { hospital: 'hospital', clinic: 'hospital', police: 'police', clothing_store: 'clothes', fuel: 'respray', car: 'respray', car_repair: 'respray', shop: 'store', grocery: 'store', convenience: 'store', supermarket: 'store', alcohol_shop: 'store', bakery: 'store', kiosk: 'store', lodging: 'stay', restaurant: 'food', fast_food: 'food', cafe: 'food', bar: 'food', railway: 'stop', bus: 'stop', park: 'park', attraction: 'sight', museum: 'sight', stadium: 'sight' };
 
-const NEED = new Set(['transportation', 'transportation_name', 'traffic_signals']);
-/** The same tile without the layers we never read (buildings, land, labels are most of its weight): they are cut out unopened. */
+const NEED = new Set(['transportation', 'transportation_name', 'traffic_signals', 'building']); // buildings: street widths are measured between them
+/** The same tile without the layers we never read (land, labels are most of its weight): they are cut out unopened. */
 function only(b) {
   const u = b instanceof Uint8Array ? b : new Uint8Array(b), keep = []; let p = 0, n = 0; const vi = () => { let v = 0, m = 1, c; do { c = u[p++]; v += (c & 127) * m; m *= 128; } while (c > 127); return v; };
   while (p < u.length) { const a = p; if (vi() !== 26) return u; const l = vi(), e = p + l; let name = null; while (p < e && name === null) { const t = vi(), w = t & 7; if (t === 10) { const k = vi(); name = String.fromCharCode(...u.subarray(p, p + k)); } else if (w === 0) vi(); else if (w === 2) { const k = vi(); p += k; } else if (w === 5) p += 4; else if (w === 1) p += 8; else return u; } p = e; if (NEED.has(name)) { keep.push(u.subarray(a, e)); n += e - a; } }
@@ -49,12 +50,20 @@ export class Roads {
     if (this.parts.size > 60) { const keep = new Set(tiles.map((t) => t[0] + '/' + t[1])); for (const k of this.parts.keys()) if (!keep.has(k) && this.parts.size > 40) this.parts.delete(k); }
   }
   part(b, x, y) {
-    const t0 = performance.now(); if (!b) return { lines: [], names: [], pois: [] }; const T = decodeTile(only(b)), p = roadsOf(T, x, y), pois = [];
+    const t0 = performance.now(); if (!b) return { lines: [], names: [], pois: [] }; const T = decodeTile(only(b)), p = roadsOf(T, x, y), pois = []; const t1 = performance.now(); p.streets = measureStreets(T, Z, x, y); this.ms.widths = (this.ms.widths ?? 0) + performance.now() - t1;
     p.lines = p.lines.filter((l) => l.c <= C.alley && !(l.fl & FLAG.TUNNEL && l.layer < 0)); // the game has no underground, nor needs every parking aisle
     for (const [c, sub, gx, gy] of poisOf(b)) { const kind = POI[c] ?? POI[sub]; if (kind && gx >= 0 && gy >= 0 && gx < E && gy < E) pois.push({ kind, sub: sub || c, x: x * E + gx, y: y * E + gy }); }
     this.ms.decode = (this.ms.decode ?? 0) + performance.now() - t0; return { ...p, pois };
   }
   async build(tiles) { this.ms = {}; await this.load(tiles); const L = await Promise.all(tiles.map((t) => this.parts.get(t[0] + '/' + t[1]))); return this.table(L, tiles); }
+  /** The drawn width of a chain: measured in the middle of every mapped piece of it, the narrowest counts (nobody drives on a pavement). */
+  width(o, L, at) {
+    let best = null; for (let k = 0; k < o.of.length; k += 2) {
+      const q = L[o.of[k]].xy; let len = 0; for (let i = 1; i < q.length; i++) len += Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); if (len < 5 && (best || k + 2 < o.of.length)) continue; let r = len / 2, i = 1, l = 0; for (; i < q.length; i++) { l = Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]); if (r <= l || i === q.length - 1) break; r -= l; } if (!l) continue;
+      const ux = (q[i][0] - q[i - 1][0]) / l, uy = (q[i][1] - q[i - 1][1]) / l, x = q[i - 1][0] + ux * r, y = q[i - 1][1] + uy * r, tx = Math.floor(x / E), ty = Math.floor(y / E), m = at.get(tx + '/' + ty)?.at(x - tx * E, y - ty * E, ux, uy); if (!m || (best && best.half <= m.half)) continue;
+      const s = o.of[k + 1] > 0; best = { half: m.half, lanes: m.lanes, pl: m.parking[s ? 0 : 1], pr: m.parking[s ? 1 : 0] };
+    } return best;
+  }
   table(parts, tiles) {
     const t0 = performance.now(), lat0 = latOf((tiles[0][1] + 0.5) * E), net = network(parts), t1 = performance.now(), { t, names } = tables(net, 'car', lat0), t2 = performance.now();
     // chains: a node with exactly two links of one kind is only a bend (tile edges, side paths that were left out)
@@ -62,13 +71,14 @@ export class Roads {
     const used = new Uint8Array(n), out = [], same = (a, b) => t.cls[a] === t.cls[b] && t.level[a] === t.level[b] && t.name[a] === t.name[b] && ((t.flags[a] ^ t.flags[b]) & (FLAG.LINK | FLAG.BRIDGE)) === 0;
     const join = (v, i) => { const d = deg[v]; if (d.length !== 2 || t.nodeSignal[v]) return -1; const j = d[0] === i ? d[1] : d[0]; if (j === i || used[j] || !same(i, j)) return -1; const inI = t.to[i] === v, inJ = t.to[j] === v; if (t.dirs[i] === 3 ? t.dirs[j] !== 3 : t.dirs[j] === 3 || (t.dirs[i] === 1) === inI === ((t.dirs[j] === 1) === inJ)) return -1; return j; };
     for (let s = 0; s < n; s++) {
-      if (used[s]) continue; used[s] = 1; let a = t.from[s], b = t.to[s], xy = L[s].xy.slice(), i = s, len = 0;
-      for (let j; len < 40 && b !== a && (j = join(b, i)) >= 0; len++) { used[j] = 1; const f = t.from[j] === b, q = L[j].xy; xy = xy.concat(f ? q.slice(1) : q.slice(0, -1).reverse()); b = f ? t.to[j] : t.from[j]; i = j; }
-      i = s; for (let j; len < 80 && b !== a && (j = join(a, i)) >= 0; len++) { used[j] = 1; const f = t.to[j] === a, q = L[j].xy; xy = (f ? q.slice(0, -1) : q.slice(1).reverse()).concat(xy); a = f ? t.from[j] : t.to[j]; i = j; }
-      out.push({ s, a, b, dirs: t.dirs[s], xy });
+      if (used[s]) continue; used[s] = 1; let a = t.from[s], b = t.to[s], xy = L[s].xy.slice(), i = s, len = 0; const of = [s, 1];
+      for (let j; len < 40 && b !== a && (j = join(b, i)) >= 0; len++) { used[j] = 1; const f = t.from[j] === b, q = L[j].xy; of.push(j, f ? 1 : -1); xy = xy.concat(f ? q.slice(1) : q.slice(0, -1).reverse()); b = f ? t.to[j] : t.from[j]; i = j; }
+      i = s; for (let j; len < 80 && b !== a && (j = join(a, i)) >= 0; len++) { used[j] = 1; const f = t.to[j] === a, q = L[j].xy; of.push(j, f ? 1 : -1); xy = (f ? q.slice(0, -1) : q.slice(1).reverse()).concat(xy); a = f ? t.from[j] : t.to[j]; i = j; }
+      out.push({ s, a, b, dirs: t.dirs[s], xy, of });
     }
     const m = out.length, ix = new Int32Array(net.pts.length).fill(-1), nodes = [], id = (v) => { if (ix[v] < 0) { ix[v] = nodes.length; nodes.push(v); } return ix[v]; };
-    const R = { links: m, a: new Uint32Array(m), b: new Uint32Array(m), dirs: new Uint8Array(m), cls: new Uint8Array(m), flags: new Uint8Array(m), level: new Int8Array(m), name: new Uint16Array(m), ref: new Uint16Array(m), mph: new Uint8Array(m), first: new Uint32Array(m + 1), names, tiles: tiles.map((q) => q[0] + '/' + q[1]) }, P = [], K = [];
+    const R = { links: m, a: new Uint32Array(m), b: new Uint32Array(m), dirs: new Uint8Array(m), cls: new Uint8Array(m), flags: new Uint8Array(m), level: new Int8Array(m), name: new Uint16Array(m), ref: new Uint16Array(m), mph: new Uint8Array(m), half: new Float32Array(m), lanes: new Uint8Array(m), pl: new Float32Array(m), pr: new Float32Array(m), first: new Uint32Array(m + 1), names, tiles: tiles.map((q) => q[0] + '/' + q[1]) }, P = [], K = [];
+    const at = new Map(tiles.map((q, i) => [q[0] + '/' + q[1], parts[i].streets])); out.forEach((o, i) => { const w = this.width(o, L, at); if (w) { R.half[i] = w.half; R.lanes[i] = w.lanes; R.pl[i] = w.pl; R.pr[i] = w.pr; } }); // 0: not measured
     out.forEach((o, i) => { R.a[i] = id(o.a); R.b[i] = id(o.b); R.dirs[i] = o.dirs; R.cls[i] = t.cls[o.s]; R.flags[i] = t.flags[o.s]; R.level[i] = t.level[o.s]; R.name[i] = t.name[o.s]; R.ref[i] = t.ref[o.s]; R.mph[i] = t.sf[o.s] || [62, 40, 35, 32, 28, 22][R.cls[i]] || 13; for (const p of o.xy) { const [e, nn] = toLocal(lonOf(p[0]), latOf(p[1])); P.push(e, nn); K.push(Math.round(p[0]), Math.round(p[1])); } R.first[i + 1] = P.length / 2; });
     R.pts = Float32Array.from(P); R.key = Int32Array.from(K); R.nodes = nodes.length; R.signal = Uint8Array.from(nodes, (v) => t.nodeSignal[v]); const nx = (R.nxy = new Float32Array(nodes.length * 2)), nk = (R.nkey = new Int32Array(nodes.length * 2)); nodes.forEach((v, i) => { const p = net.pts[v], q = toLocal(lonOf(p[0]), latOf(p[1])); nx[2 * i] = q[0]; nx[2 * i + 1] = q[1]; nk[2 * i] = Math.round(p[0]); nk[2 * i + 1] = Math.round(p[1]); });
     R.pois = parts.flatMap((p) => p.pois ?? []).map((p) => { const [e, nn] = toLocal(lonOf(p.x), latOf(p.y)); return { kind: p.kind, sub: p.sub, x: e, z: -nn }; });
@@ -78,7 +88,7 @@ export class Roads {
 /** Everything typed in a snapshot, for postMessage's transfer list. */
 export const buffers = (R) => [...Object.values(R), ...Object.values(R.index ?? {}), ...Object.values(R.net ?? {}), ...Object.values(R.poi ?? {})].filter((a) => ArrayBuffer.isView(a)).map((a) => a.buffer);
 
-const ARRAYS = ['nodeXY', 'nodeSignal', 'edgeFrom', 'edgeTo', 'edgeLen', 'edgeSpeed', 'edgeHalf', 'edgeClass', 'edgeLanes', 'edgeFlags', 'edgeLevel', 'edgeNameIdx', 'edgeReverse', 'alive', 'firstOut', 'outEdges', 'firstIn', 'inEdges'];
+const ARRAYS = ['nodeXY', 'nodeSignal', 'edgeFrom', 'edgeTo', 'edgeLen', 'edgeSpeed', 'edgeHalf', 'edgeClass', 'edgeLanes', 'edgeFlags', 'edgeLevel', 'edgeNameIdx', 'edgeReverse', 'edgePark', 'edgeParkOff', 'alive', 'firstOut', 'outEdges', 'firstIn', 'inEdges'];
 const FLAT = { height: () => 0 };
 /** A list of edges that can be asked about in no time. */
 class Marked { constructor(list, mask) { this.list = list; this.mask = mask; this.size = list.length; } has(e) { return this.mask[e] === 1; } [Symbol.iterator]() { return this.list[Symbol.iterator](); } }
@@ -125,12 +135,12 @@ export class LiveGraph {
     this.freeE.push(...freeE); this.freeN.push(...goneN); // numbers freed now are given out at the next growth at the earliest
     const n = this.nodeCount, m = this.edgeCount, more = (A, old, len, v = 0) => { const a = new A(len); if (v) a.fill(v); if (old) a.set(old); return a; };
     this.nodeXY = more(Float32Array, oldXY, n * 2); this.nodeSignal = new Uint8Array(n); for (let i = 0; i < R.nodes; i++) { const v = nodeOf[i]; this.nodeXY[2 * v] = R.nxy[2 * i]; this.nodeXY[2 * v + 1] = R.nxy[2 * i + 1]; this.nodeSignal[v] = R.signal[i]; }
-    this.edgeReverse = more(Int32Array, this.edgeReverse, m, -1); for (const [k, A] of [['edgeFrom', Uint32Array], ['edgeTo', Uint32Array], ['edgeLen', Float32Array], ['edgeSpeed', Float32Array], ['edgeHalf', Float32Array], ['alive', Uint8Array], ['edgeClass', Uint8Array], ['edgeLanes', Uint8Array], ['edgeFlags', Uint8Array], ['edgeLevel', Int8Array], ['edgeNameIdx', Uint16Array]]) this[k] = more(A, this[k], m);
+    this.edgeReverse = more(Int32Array, this.edgeReverse, m, -1); for (const [k, A] of [['edgeFrom', Uint32Array], ['edgeTo', Uint32Array], ['edgeLen', Float32Array], ['edgeSpeed', Float32Array], ['edgeHalf', Float32Array], ['edgePark', Float32Array], ['edgeParkOff', Float32Array], ['alive', Uint8Array], ['edgeClass', Uint8Array], ['edgeLanes', Uint8Array], ['edgeFlags', Uint8Array], ['edgeLevel', Int8Array], ['edgeNameIdx', Uint16Array]]) this[k] = more(A, this[k], m);
     const nm = R.names.map((s) => { let i = this.nameId.get(s); if (i === undefined) { i = this.names.push(s) - 1; this.nameId.set(s, i); } return i; });
     for (let i = 0; i < M; i++) for (let d = 0; d < 2; d++) {
       const e = d ? idB[i] : idF[i]; if (e < 0 || !dirty.has(e)) continue; this.alive[e] = 1; // an old road keeps its speed and name too
       const c = R.cls[i], one = R.dirs[i] !== 3, st = roadStyle(OMT[c], one, R.flags[i] & FLAG.LINK), s = R.first[i], q = R.first[i + 1] - s, g = new Float32Array(2 * q); let len = 0; for (let j = 0; j < q; j++) { const k = d ? s + q - 1 - j : s + j; g[2 * j] = R.pts[2 * k]; g[2 * j + 1] = R.pts[2 * k + 1]; if (j) len += Math.hypot(g[2 * j] - g[2 * j - 2], g[2 * j + 1] - g[2 * j - 1]); }
-      this._geom[e] = g; this.edgeFrom[e] = nodeOf[d ? R.b[i] : R.a[i]]; this.edgeTo[e] = nodeOf[d ? R.a[i] : R.b[i]]; this.edgeReverse[e] = one ? -1 : d ? idF[i] : idB[i]; this.edgeLen[e] = Math.max(0.1, len); this.edgeClass[e] = c; this.edgeFlags[e] = R.flags[i]; this.edgeLevel[e] = R.level[i]; this.edgeLanes[e] = st.lanes; this.edgeHalf[e] = st.half; this.edgeNameIdx[e] = nm[R.name[i]] || nm[R.ref[i]]; this.edgeSpeed[e] = R.mph[i] * MPH;
+      this._geom[e] = g; this.edgeFrom[e] = nodeOf[d ? R.b[i] : R.a[i]]; this.edgeTo[e] = nodeOf[d ? R.a[i] : R.b[i]]; this.edgeReverse[e] = one ? -1 : d ? idF[i] : idB[i]; this.edgeLen[e] = Math.max(0.1, len); this.edgeClass[e] = c; this.edgeFlags[e] = R.flags[i]; this.edgeLevel[e] = R.level[i]; this.edgeLanes[e] = R.half[i] ? R.lanes[i] : st.lanes; this.edgeHalf[e] = R.half[i] || st.half; { const near = !!d === !!this.leftHand; this.edgePark[e] = near ? R.pr[i] : R.pl[i]; this.edgeParkOff[e] = near ? R.pl[i] : R.pr[i]; } /* parked cars at the kerb one drives along, and at the other one */ this.edgeNameIdx[e] = nm[R.name[i]] || nm[R.ref[i]]; this.edgeSpeed[e] = R.mph[i] * MPH;
     }
     for (const e of dead) this.edgeReverse[e] = -1;
     const fo = (this.firstOut = new Uint32Array(n + 1)), fi = (this.firstIn = new Uint32Array(n + 1)); let A = 0; for (let e = 0; e < m; e++) if (this.alive[e]) { fo[this.edgeFrom[e] + 1]++; fi[this.edgeTo[e] + 1]++; A++; } for (let i = 0; i < n; i++) { fo[i + 1] += fo[i]; fi[i + 1] += fi[i]; }

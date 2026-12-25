@@ -19,12 +19,13 @@ class File {
 }
 /** find/load over a set of files. tiles(box in file units) -> one list of possible urls per map tile (the first that exists counts); proj: { fwd, inv } lon/lat <-> file units. */
 export class CopcSet {
-  constructor({ tiles, proj, range }) { Object.assign(this, { tiles, proj, range }); this.files = new Map(); this.found = new Map(); this.open = new Map(); this.gap = 0; }
+  constructor({ tiles, proj, range }) { Object.assign(this, { tiles, proj, range }); this.files = new Map(); this.found = new Map(); this.open = new Map(); this.gap = 0; this.big = .7 /* metres between points for large buildings */; this.least = 1 /* the level above holds next to nothing */; }
   get bytes() { let n = 0; for (const f of this.files.values()) n += f.bytes; return n; }
   async init() { return this; }
   file(u) { let f = this.files.get(u); if (!f) this.files.set(u, f = new File(u, this.range)); return f; }
-  spacing(d) { return (this.gap || 8) / 2 ** d; }
-  depthFor(m) { return Math.max(0, Math.ceil(Math.log2((this.gap || 8) / m) - .15)); }
+  // the header's spacing is per octree cell; the points of these files lie closer: about 1.4 m in level 1, 0.75 m with level 2
+  spacing(d) { return (this.gap || 6.8) * .4 / 2 ** d; }
+  depthFor(m) { return Math.max(1, Math.ceil(Math.log2(this.spacing(0) / m) - .5)); }
   /** First file of a list that exists; remembered by the list's first entry. */
   first(l) { const k = l[0]; let p = this.found.get(k); if (!p) { p = (async () => { for (const u of l) { const f = await this.file(u).init(); if (f) { this.gap ||= f.gap; return u; } this.files.delete(u); } return null; })(); p.catch(() => this.found.delete(k)); this.found.set(k, p); } return p; }
   /** Is there a scan at this place? */
@@ -33,7 +34,7 @@ export class CopcSet {
     const W = wants.map(w => { const p = [[0, 1], [2, 1], [0, 3], [2, 3]].map(([i, j]) => this.proj.fwd(...unmerc(w.box[i], w.box[j]))), x = p.map(q => q[0]), y = p.map(q => q[1]); return { b: [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)], depth: w.depth }; }), max = Math.max(...W.map(w => w.depth)), urls = new Set(), lists = new Map(); for (const w of W) for (const l of this.tiles(w.b)) lists.set(l[0], l); await Promise.all([...lists.values()].map(async l => { const u = await this.first(l); if (u) urls.add(u); }));
     const out = []; await Promise.all([...urls].map(async u => { const f = await this.file(u).init(); if (!f) return; let front = [[0, 0, 0, 0, W]];
       for (let d = 0; d <= max && front.length; d++) { const pg = front.map(q => f.nodes.get(q.slice(0, 4).join('-'))).filter(e => e && e.n === -1); await Promise.all(pg.map(e => f.page(e.at, e.size))); const next = [], s = f.size / 2 ** (d + 1);
-        for (const [, x, y, z, L] of front) { const k = `${d}-${x}-${y}-${z}`, e = f.nodes.get(k); if (!e || e.n < 0) continue; if (e.n > 0) out.push({ key: u + '#' + k, n: e.n, d }); for (let i = 0; i < 8; i++) { const cx = 2 * x + (i & 1), cy = 2 * y + (i >> 1 & 1), cz = 2 * z + (i >> 2); if (!f.nodes.has(`${d + 1}-${cx}-${cy}-${cz}`)) continue; const ax = f.b[0] + cx * s, ay = f.b[1] + cy * s, l = L.filter(w => w.depth > d && w.b[0] < ax + s && w.b[2] > ax && w.b[1] < ay + s && w.b[3] > ay); if (l.length) next.push([d + 1, cx, cy, cz, l]); } } front = next; }
+        for (const [, x, y, z, L] of front) { const k = `${d}-${x}-${y}-${z}`, e = f.nodes.get(k); if (!e || e.n < 0) continue; if (e.n > 0) out.push({ key: u + '#' + k, n: e.n, d, size: e.size }); for (let i = 0; i < 8; i++) { const cx = 2 * x + (i & 1), cy = 2 * y + (i >> 1 & 1), cz = 2 * z + (i >> 2); if (!f.nodes.has(`${d + 1}-${cx}-${cy}-${cz}`)) continue; const ax = f.b[0] + cx * s, ay = f.b[1] + cy * s, l = L.filter(w => w.depth > d && w.b[0] < ax + s && w.b[2] > ax && w.b[1] < ay + s && w.b[3] > ay); if (l.length) next.push([d + 1, cx, cy, cz, l]); } } front = next; }
     })); return out.sort((a, b) => a.d - b.d);
   }
   load(key, signal, keep = 60) {

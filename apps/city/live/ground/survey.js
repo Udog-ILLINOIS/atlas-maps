@@ -27,8 +27,9 @@ export const calibrateWindow = w => calibrate(w.rgb, w.mask);
 /** -> { tint: { n, data }, roofs: { id: 0xrrggbb }, trees? } for cell (cx, cy), or null without a photo; K from calibrateWindow */
 export function surveyCell(cx, cy, px, tiles, K) {
   const w = windowOf(cx * N - M, cy * N - M, N + 2 * M, N + 2 * M, px, tiles); if (w.share < .3) return null; correct(w.rgb, K); if (w.trust < .8) soften(w.rgb);
-  const trees = w.trust > .8 ? photoTrees(w, cx, cy) : null, tint = { n: N, data: groundTint({ ...w, m: M, n: N }, w.trust, K.under) }, roofs = {}, b = tileBox(17, cx, cy);
-  for (const t of tiles) for (const q of t.buildings) if (q.cx >= b[0] && q.cx < b[2] && q.cz >= b[1] && q.cz < b[3] && w.trust > .8) { const c = roof(q, px, K); if (c >= 0) roofs[q.id] = c; }
+  const trees = w.trust > .8 ? photoTrees(w, cx, cy) : null, tint = { n: N, data: groundTint({ ...w, m: M, n: N }, w.trust, K.under) }, roofs = {}, hid = [], b = tileBox(17, cx, cy);
+  for (const t of tiles) for (const q of t.buildings) if (q.cx >= b[0] && q.cx < b[2] && q.cz >= b[1] && q.cz < b[3] && w.trust > .8) { const c = roof(q, px, K); if (c >= 0) roofs[q.id] = c; else hid.push(q.id); }
+  const seen = Object.values(roofs); if (seen.length > 5) for (const id of hid) roofs[id] = seen[id % seen.length]; // under trees or in deep shade: like some other roof of the block
   const o = { tint, roofs, cover: coverOf(tint.data) }; if (trees) o.trees = trees; return o;
 }
 /** Trees as seen from above: position and crown width from the photo, height from the crown as is usual for its width. */
@@ -50,8 +51,11 @@ export function greenOnly(trees, px, K) {
 }
 /** The land out to the horizon from coarse tiles: colours only. w: Photos.wide() result -> Uint8Array RGBA, A = 0 where there is no photo */
 export function wideTint(w, K) {
-  const n = w.size * w.size, rgb = new Float32Array(n * 3), o = new Uint8Array(n * 4); for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) rgb[3 * i + c] = LIN[w.data[4 * i + c]]; correct(rgb, w.trust < .8 ? calibrate(rgb, new Uint8Array(n)) : { ...K, g: 1.15 }); if (w.trust < .8) soften(rgb);
-  for (let i = 0; i < n; i++) { for (let c = 0; c < 3; c++) o[4 * i + c] = srgb8(rgb[3 * i + c]); o[4 * i + 3] = w.data[4 * i + 3] ? 255 * (w.trust < .8 ? .8 : 1) : 0; } return o;
+  const n = w.size * w.size, rgb = new Float32Array(n * 3), o = new Uint8Array(n * 4), own = w.trust < .8; for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) rgb[3 * i + c] = LIN[w.data[4 * i + c]]; correct(rgb, own ? calibrate(rgb, new Uint8Array(n)) : { ...K, g: 1.15 }); if (own) soften(rgb);
+  // the coarse tiles are often another photo with another cast: what is built (neither green, dark nor water) is grey on the whole
+  const L = [[], []]; for (let i = 0; i < n; i += 7) { const r = rgb[3 * i], g = rgb[3 * i + 1], b = rgb[3 * i + 2], y = .2126 * r + .7152 * g + .0722 * b; if (w.data[4 * i + 3] && y > .05 && y < .5 && g < 1.06 * Math.max(r, b) && b < 2 * r) { L[0].push(r / (g + 1e-3)); L[1].push(b / (g + 1e-3)); } }
+  if (L[0].length > 500) { const [r, b] = L.map(l => l.sort((p, q) => p - q)[l.length >> 1]), kr = Math.min(1.6, Math.max(.6, 1.05 / r)), kb = Math.min(1.6, Math.max(.6, .92 / b)); for (let i = 0; i < n; i++) { rgb[3 * i] *= kr; rgb[3 * i + 2] *= kb; } }
+  for (let i = 0; i < n; i++) { for (let c = 0; c < 3; c++) o[4 * i + c] = srgb8(rgb[3 * i + c]); o[4 * i + 3] = w.data[4 * i + 3] ? 255 * (own ? .8 : 1) : 0; } return o;
 }
 /** What the open ground is, 64 x 64 spots a cell (3-4 m), row 0 = north: 0 unknown, 1 grass or plants, 2 paving, 3 soil or sand. Read off the cleaned tint. */
 export function coverOf(tint) {

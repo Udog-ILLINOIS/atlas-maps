@@ -7,6 +7,7 @@ import { D, WorldData, tileBox, clipLine, clipPoly, ringBox, ringArea, inPoly, h
 import { identify } from './identity.js';
 import { hooks } from './hooks.js';
 import { roadStyle } from './roadstyle.js';
+import { measureStreets } from './ground/streets.js';
 
 const WANT = new Set(['building', 'landcover', 'landuse', 'transportation', 'transportation_name', 'water', 'aeroway', 'poi']), DEC = new TextDecoder();
 /** Shop names and house numbers are most of a city tile: cut out layers we never read before decoding. */
@@ -79,7 +80,8 @@ const USE = { pitch: 'pitch', playground: 'playground', track: 'track', cemetery
 const KIND = { motorway: 'motorway', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', minor: 'residential', service: 'service', busway: 'service', track: 'track' };
 const hexOf = s => { const m = /^#([0-9a-f]{6})$/i.exec(s || ''); if (!m) return null; const v = parseInt(m[1], 16); return [v >> 16, v >> 8 & 255, v & 255]; };
 
-export function parseLive(buf, tx, ty, tz = 14, better = null) {
+/** lazy: names and types are worked out when out.identify() is called (a neighbour tile often never needs them) */
+export function parseLive(buf, tx, ty, tz = 14, better = null, lazy = false) {
   const box = tileBox(tz, tx, ty), out = { tx, ty, box, earth: [], water: [], landuse: [], roads: [], paths: [], buildings: [], trees: [], lamps: [], signals: [], pois: [], live: true };
   let L = {}; if (buf && buf.byteLength) try { L = decodeTile(strip(new Uint8Array(buf))); } catch (e) { console.warn('tile', tz, tx, ty, e.message); }
   const E = 4096, T = tileToLocal(tz, tx, ty, E), feats = n => L[n] ? L[n].features : [], loc = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { const q = T(r[i], r[i + 1]); o[i] = q[0]; o[i + 1] = -q[1]; } return o; };
@@ -93,20 +95,20 @@ export function parseLive(buf, tx, ty, tz = 14, better = null) {
   // names travel in their own layer: find the one lying on the line
   const G = 64, names = new Map(); if (tz === 14) for (const F of feats('transportation_name')) if (F.type === 2 && F.props.name && F.props.class !== 'path') for (const g of F.geom) for (let i = 2; i < g.length; i += 2) { const n = Math.max(1, Math.ceil(Math.hypot(g[i] - g[i - 2], g[i + 1] - g[i - 1]) / 24)); for (let k = 0; k <= n; k++) { const x = g[i - 2] + (g[i] - g[i - 2]) * k / n, y = g[i - 1] + (g[i + 1] - g[i - 1]) * k / n, q = Math.floor(x / G) * 1024 + Math.floor(y / G); let c = names.get(q); if (!c) names.set(q, c = []); c.push(x, y, F.props.name); } }
   const nameAt = (x, y) => { let b = 900, s = ''; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = names.get((Math.floor(x / G) + i) * 1024 + Math.floor(y / G) + j); if (c) for (let k = 0; k < c.length; k += 3) { const d = (c[k] - x) ** 2 + (c[k + 1] - y) ** 2; if (d < b) { b = d; s = c[k + 2]; } } } return s; };
-  let id = 0; for (const F of feats('transportation')) {
-    const p = F.props, c = p.class; if (F.type === 3) { if (c === 'pier' || p.subclass === 'pier') lu(F, 'pier'); else if (c === 'path' && !p.brunnel) lu(F, 'plaza'); continue; }
+  const SW = tz === 14 ? measureStreets(L, tz, tx, ty) : null; let id = 0, fi = -1; for (const F of feats('transportation')) {
+    fi++; const p = F.props, c = p.class; if (F.type === 3) { if (c === 'pier' || p.subclass === 'pier') lu(F, 'pier'); else if (c === 'path' && !p.brunnel) lu(F, 'plaza'); continue; }
     if (F.type !== 2 || p.indoor || p.subclass === 'corridor' || p.subclass === 'platform') continue; const rail = c === 'rail' || c === 'transit', kind = KIND[c] || (rail ? 'rail' : c === 'path' ? p.subclass || 'footway' : c === 'pier' ? 'pier' : null); if (!kind) continue;
     if (rail && (p.brunnel === 'tunnel' || p.service === 'yard') || kind === 'pier') continue; const lev = p.brunnel === 'bridge' ? clamp(p.layer || 1, 1, 4) : 0;
-    for (const g of F.geom) for (const s of clipLine(g, [0, 0, E, E])) {
+    let gi = -1; for (const g of F.geom) { const m0 = SW?.get(fi, ++gi); for (const s of clipLine(g, [0, 0, E, E])) {
       const m = Math.max(2, s.length >> 2 << 1), pts = loc(s), r = { pts, box: ringBox(pts), kind, link: !!p.ramp, bridge: lev, tunnel: p.brunnel === 'tunnel', oneway: +p.oneway || 0, lanes: 0, w: 0, name: KIND[c] ? nameAt((s[m] + s[m - 2]) / 2, (s[m + 1] + s[m - 1]) / 2) : '', id: tx * 7919 + ty * 104729 + id++ };
-      if (KIND[c]) { const st = roadStyle(c, r.oneway, r.link); r.w = st.half * 2; r.lanes = r.oneway || r.link ? st.lanes : st.lanes * 2; if (c === 'service' && r.tunnel) continue; out.roads.push(r); } else { r.steel = rail && lev && c === 'transit'; out.paths.push(r); }
-    }
+      if (KIND[c]) { const st = roadStyle(c, r.oneway, r.link); r.w = st.half * 2; r.lanes = r.oneway || r.link ? st.lanes : st.lanes * 2; if (m0) { r.w = m0.w; r.lanes = r.oneway ? m0.lanes : m0.lanes * 2; r.parking = m0.parking; r.walk = m0.walk; r.verge = m0.verge; } if (c === 'service' && r.tunnel) continue; out.roads.push(r); } else { r.steel = rail && lev && c === 'transit'; if (SW && kind === 'footway' && !lev) { const a = s[m - 2], b = s[m - 1], x = s[m] - a, y = s[m + 1] - b, l = Math.hypot(x, y); if (l && SW.beside(a + x / 2, b + y / 2, x / l, y / l)) { r.side = true; r.w = 1.8; } } out.paths.push(r); }
+    } }
   }
   if (tz === 14) {
     buildings(better || feats('building'), out, zone, loc, E); const lands = [];
     for (const F of feats('landuse')) if (F.type === 3) for (const w of rings(F.geom)) { const R = w.map(loc); lands.push({ rings: R, box: ringBox(R[0]), A: Math.abs(ringArea(R[0])), c: F.props.class, name: F.props.name }); }
     for (const F of feats('poi')) for (const g of F.geom) { if (g[0] < -200 || g[1] < -200 || g[0] > E + 200 || g[1] > E + 200) continue; const q = T(g[0], g[1]), a = F.props; out.pois.push({ x: q[0], z: -q[1], c: a.class, s: a.subclass, name: a.name || '' }); }
-    const r = identify(out.buildings, out.pois, lands); out.rich = r.rich; out.rest = r.rest;
+    out.identify = () => { out.identify = null; const r = identify(out.buildings, out.pois, lands); out.rich = r.rich; out.rest = r.rest; }; if (lazy) { out.rich = 0; out.rest = []; } else out.identify();
   } return out;
 }
 function buildings(fs, out, zone, loc, E) {
@@ -118,15 +120,15 @@ function buildings(fs, out, zone, loc, E) {
       // a house on the tile edge is in both tiles: the one holding its middle draws it; if either tile holds only a part, both draw their own side
       const ox = b[0] < 0 || b[2] > E, oy = b[1] < 0 || b[3] > E; if (ox || oy) { let whole = ox !== oy, mine = true; if (whole) { const a = ox ? 0 : 1, lo = b[a], hi = b[a + 2], inn = lo < 0 ? hi : E - lo, over = lo < 0 ? -lo : hi - E; if (over >= B - 1) whole = false; else mine = lo < 0 ? inn > over : inn >= over; } if (!whole) { w = clipPoly(w, [0, 0, E, E]); if (!w) continue; } else if (!mine) continue; }
       const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, h = +p.render_height || 0, mh = +p.render_min_height || 0;
-      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (!o.unk && A > 45) known.push(o); L.push(o);
+      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh && !p.o?.mapH; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (!o.unk && A > 45) known.push(o); L.push(o);
     }
   }
   // height unknown (more than half of all houses): borrow one from the six nearest houses of similar size that have one
-  const S = 180, g = new Map(), k = (x, z) => Math.floor(x / S) * 65536 + Math.floor(z / S); for (const o of known) if (!o.mh && o.h < 26) { const q = k(o.cx, o.cz), c = g.get(q); if (c) c.push(o); else g.set(q, [o]); }
+  const S = 80, g = new Map(), k = (x, z) => Math.floor(x / S) * 65536 + Math.floor(z / S); for (const o of known) if (!o.mh && o.h < 26) { const q = k(o.cx, o.cz), c = g.get(q); if (c) c.push(o); else g.set(q, [o]); }
   const cell = new Float64Array(64 * 5), ci = o => clamp((o.cz - out.box[1]) / H * 8 | 0, 0, 7) * 8 + clamp((o.cx - out.box[0]) / W * 8 | 0, 0, 7); for (const o of L) cell[ci(o) * 5] += o.A;
   const cA = W * H / 64; for (const o of L) if (o.unk) {
     const r = hash1(o.id ^ 0x2f1), near = []; if (o.A < 62) { o.h = 3 + r * .6; continue; }
-    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const q of g.get(k(o.cx + i * S, o.cz + j * S)) || []) if (q.A > o.A * .55 && q.A < o.A * 1.8) near.push([(q.cx - o.cx) ** 2 + (q.cz - o.cz) ** 2, q.h]); near.sort((a, b) => a[0] - b[0]);
+    for (let R = 0; R < 4 && (near.length < 6 || R < 2); R++) for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) if (Math.max(Math.abs(i), Math.abs(j)) === R) for (const q of g.get(k(o.cx + i * S, o.cz + j * S)) || []) if (q.A > o.A * .55 && q.A < o.A * 1.8) near.push([(q.cx - o.cx) ** 2 + (q.cz - o.cz) ** 2, q.h]); near.sort((a, b) => a[0] - b[0]);
     const cov = cell[ci(o) * 5] / cA; o.h = o.kind === 'industrial' ? 6 + r * 3 : near.length > 2 ? near[Math.min(near.length, 6) * r | 0][1] : cov > .3 ? LOOK.wall === 'stone' ? 15 + r * 6 : LOOK.wall === 'tile' ? 6.5 + r * 7 : 7 + r * 5 : cov > .16 && o.A > 90 ? 6 + r * 2 : 4 + r * 2.4;
   }
   for (const o of L) { const c = ci(o) * 5; if (o.A > 45) { cell[c + 1] += o.A * o.h; cell[c + 2] += o.A; } if (o.h > 45 && !o.mh) cell[c + 3]++; if (o.kind === 'industrial') cell[c + 4] += o.A; delete o.unk; }
@@ -155,7 +157,7 @@ export class LiveSource {
     const n = 2 ** z; if (y < 0 || y >= n) return null; const u = this.live.tpl.replace('{z}', z).replace('{x}', (x % n + n) % n).replace('{y}', y), max = this.live.parallel || 6; while (this.q >= max) await new Promise(r => this.wq.push(r)); this.q++;
     try { let err; for (let i = 0; i < 4; i++) { try { const b = await this.get(u); this.ok++; return b; } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 << i)); } } this.failed++; throw Object.assign(new Error(`map tile ${z}/${x}/${y}: ${err.message}`), { code: 'TILES' }); } finally { this.q--; this.wq.shift()?.(); }
   }
-  async tile(z, x, y) { const [b, f] = await Promise.all([this.raw(z, x, y), z === 14 && hooks.buildings ? hooks.buildings(x, y) : null]); return parseLive(b, x, y, z, f); }
+  async tile(z, x, y) { const [b, f] = await Promise.all([this.raw(z, x, y), z === 14 && hooks.buildings ? hooks.buildings(x, y) : null]); return parseLive(b, x, y, z, f, this.lazy); }
   /** Moves the frame, chooses the look, finds the big water. Call before anything else, in every worker. */
   async init() {
     const [lon, lat] = this.live.origin; setOrigin(lon, lat); LOOK = lookOf(lon, lat); grid = new Map(); big = null; setLook({ ...LOOK, district });

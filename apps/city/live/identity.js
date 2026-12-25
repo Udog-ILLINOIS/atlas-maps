@@ -50,6 +50,10 @@ export function identify(buildings, pois, lands, roads) {
     use.land = l?.c;
   }
   for (const l of lands) if (l.b) { let b = null; for (const q of l.b) if (!b || q.A * q.h > b.A * b.h) b = q; const has = rest.find(p => p.t === LAND[l.c] && inPoly(l.rings, p.x, p.z)); if (has && !b.use.name) b.use.name = clean(has.name); for (const q of l.b) if (q !== b) q.use.name = ''; if (b.A > 60) b.use.main = true; }
+  // ... and one facade: material, colour and height are voted by volume over its parts, masts and pavilions do not count
+  { const F = new Map(); for (const q of buildings) if (q.o?.parent && q.A > 60) { const l = F.get(q.o.parent); if (l) l.push(q); else F.set(q.o.parent, [q]); }
+    const vote = (l, f) => { const m = new Map(); let b = null; for (const q of l) { const v = f(q); if (!v) continue; const k = String(v), e = m.get(k) || [0, v]; e[0] += q.A * (q.h - q.mh); m.set(k, e); if (!b || e[0] > b[0]) b = e; } return b?.[1]; };
+    for (const l of F.values()) { const big = l.reduce((a, q) => q.A * (q.h - q.mh) > a.A * (a.h - a.mh) ? q : a), H = Math.max(...l.filter(q => q.A > big.A * .15).map(q => q.h)), tall = l.filter(q => q.h > H * .3), f = { id: big.id, H, bare: H > 60 && !l.some(q => q.o.class || q.o.subtype || q.o.floors), material: vote(tall, q => q.o.material), col: vote(tall, q => q.col), big }; for (const q of l) q.fac = f; } }
   // a building drawn as several parts is one place: only its largest street-level part carries the name
   const P = new Map(); for (const q of buildings) if (q.o?.parent && q.use.name) { const b = P.get(q.o.parent), v = q.A / (1 + q.mh * 9); if (!b || v > b.A / (1 + b.mh * 9)) { if (b) b.use.name = ''; P.set(q.o.parent, q); } else q.use.name = ''; } for (const q of P.values()) q.use.main = true;
   // homes and offices: attached or free-standing, how high, how large
@@ -58,6 +62,7 @@ export function identify(buildings, pois, lands, roads) {
     u.att = tot ? run / tot : 0; const biz = u.land === 'commercial' || u.land === 'retail';
     u.type = A < 62 && h < 5.5 ? 'garage' : h > 70 ? hash1(q.id) < .5 || biz ? 'office' : 'apartments' : biz && !u.shops.length && !rich ? 'shop' : biz && (h > 18 || A > 900) && u.why !== 'place' ? 'office' : h < 9 && A > 1100 ? 'warehouse' : h > 15 || A > 420 ? 'apartments' : u.att > .16 ? h > 8.5 ? 'flats' : 'row' : h > 8.8 || A > 260 ? 'flats' : 'house'; if (!u.why) u.why = u.land ? 'land + size' : 'size'; if (u.shops.length) u.above = true; else if (u.land && u.type !== 'garage') u.source = 'data';
   }
+  for (const q of buildings) if (q.fac?.big) { q.fac.type = q.fac.big.use.type; q.fac.big = null; }
   return { rich, rest, solid: solid.length };
 }
 /** Counts for reports: how many buildings of 40 m2 and more are known from data. */

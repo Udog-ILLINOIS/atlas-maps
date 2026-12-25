@@ -59,8 +59,11 @@ test('PMTiles: reads one tile by ranges, and says null for a missing one', async
 });
 const sq = (x, s) => [[x, 0, x + s, 0, x + s, s, x, s]], bl = (props, geom) => ({ type: 3, props, geom });
 test('Overture: storeys give a height, nonsense heights give way to storeys, parts replace a covered whole', () => {
-  const f = p => features({ building: { extent: 4096, features: [bl(p, sq(0, 100))] } })[0].props; assert.ok(Math.abs(f({ id: 'a', num_floors: 5 }).render_height - 17.1) < .5); assert.ok(f({ id: 'a', num_floors: 7, height: 7.5 }).render_height > 20); assert.equal(f({ id: 'a', num_floors: 3, height: 11 }).render_height, 11); assert.equal(f({ id: 'a' }).render_height, undefined);
+  const f = p => features({ building: { extent: 4096, features: [bl(p, sq(0, 100))] } })[0].props; assert.ok(Math.abs(f({ id: 'a', num_floors: 5 }).render_height - 17.1) < .5); assert.ok(f({ id: 'a', num_floors: 7, height: 7.5 }).render_height > 20); assert.equal(f({ id: 'a', num_floors: 3, height: 11 }).render_height, 11); assert.equal(f({ id: 'a' }).render_height, undefined); assert.ok(f({ id: 'a', num_floors: 1, height: 152.4 }).render_height < 5);
   const o = features({ building: { extent: 4096, features: [bl({ id: 'a', height: 50 }, sq(0, 100))] }, building_part: { extent: 4096, features: [bl({ id: 'p', building_id: 'a', height: 50 }, sq(0, 95))] } }); assert.equal(o.length, 1); assert.equal(o[0].props.o.parent, 'a');
+});
+test('Overture: a part hanging in the air comes down to what is below it, a supported one stays up', () => {
+  const o = features({ building: { extent: 4096, features: [bl({ id: 'a', height: 45 }, sq(0, 100))] }, building_part: { extent: 4096, features: [bl({ id: 'p', building_id: 'a', height: 10 }, sq(0, 100)), bl({ id: 'q', building_id: 'a', height: 45, min_height: 33 }, sq(20, 40)), bl({ id: 'r', building_id: 'a', height: 14, min_height: 10 }, sq(70, 20))] } }), m = Object.fromEntries(o.map(f => [f.props.o.uid, f.props])); assert.equal(o.length, 3); assert.equal(m.q.render_min_height, 10); assert.equal(m.r.render_min_height, 10); assert.ok(m.q.o.loose && !m.r.o.loose);
 });
 test('Overture: newest release first, a known one when the listing fails, null when nothing answers', async () => {
   const L = await release(async () => '<Prefix>tiles/2026-10-21.0/</Prefix><Prefix>tiles/2026-11-18.10/</Prefix><Prefix>tiles/2026-11-18.2/</Prefix>'); assert.deepEqual(L, ['2026-11-18.10', '2026-11-18.2', '2026-10-21.0']); assert.equal((await release(async () => { throw new Error('off'); })).length, 1);
@@ -73,4 +76,30 @@ test('EPT: only the nodes over the wanted box are listed', async () => {
 test('COPC: the first file of a list that exists is used, no file means no scan', async () => { const asked = [], s = new CopcSet({ tiles: () => [['a', 'b']], proj: lambert93, range: async u => { asked.push(u); return null; } }); assert.equal(await s.at(2, 48), false); assert.deepEqual(asked, ['a', 'b']); });
 test('who has scans where', async () => {
   const keep = { ...net }; net.json = async u => JSON.parse(fs.readFileSync(u)); net.bytes = async () => null; assert.ok((await usgs.cover(-87.6359, 41.8789)).length); assert.equal((await usgs.cover(-30, 35)).length, 0); assert.equal(usgs.near(139.7, 35.7), false); assert.ok(ign.near(2.35, 48.85)); assert.deepEqual(await sources(139.7, 35.7), []); assert.deepEqual(await sources(2.35, 48.85), []); Object.assign(net, keep);
+});
+
+test('a slow building tile falls back in time, then arrives late', async () => {
+  const O = await import('../apps/city/live/shapes/overture.js?late'), before = O.source.range; let go; const gate = new Promise(r => { go = r; });
+  O.source.range = async () => { await gate; throw new Error('HTTP 503'); }; O.source.release = async () => []; O.retry.waits = [5, 5];
+  try {
+    const t0 = Date.now(), a = await O.overtureTile(1, 1, 60); assert.equal(a, null); assert.ok(Date.now() - t0 < 1000); assert.equal(O.stats.fallback, 1);
+    const l = O.late(1, 1); go(); assert.equal(await l, false); assert.equal(O.stats.lost, 1); // gave up: nothing changes
+    assert.equal(await O.late(9, 9), false);
+  } finally { O.source.range = before; }
+});
+
+test('walls keep their windows when the same building comes with another outline', async () => {
+  const { refit, mark } = await import('../apps/city/live/shapes/refit.js'), R = [0, 0, 20, 0, 20, 8, 0, 8], v = new Float32Array(R), faces = [{ p: null, h: 0 }, { p: [0, 0], c: 9, t: [0, 1, 2, 0, 2, 3] }];
+  const make = () => ({ v, h: 9, faces, mark: mark([R]), tops: new Float32Array(4), edges: new Float32Array([0, 1, 0, 1, 0, 0, 1, 1, 2, 0, 1, 1, 0, 1, 2, 3, 0, 1, 2, 0, 1, 3, 0, 0, 1, 3, 0, 1]) });
+  const a = make(), was = Array.from(a.edges); refit(a, [R]); assert.deepEqual(Array.from(a.edges), was);
+  for (const r of [[20, 0, 20, 8, 0, 8, 0, 0], [0, 8, 20, 8, 20, 0, 0, 0], [0, 0, 10, 0, 20, 0, 20, 8, 0, 8]]) { // another start, the other way round, one more corner
+    const s = refit(make(), [r]); for (let i = 0; i < 28; i += 7) { const [p, q, , , k, t0, t1] = s.edges.slice(i, i + 7), j = (2 * k + 2) % r.length, wall = Math.hypot(r[j] - r[2 * k], r[j + 1] - r[2 * k + 1]), len = Math.hypot(v[2 * q] - v[2 * p], v[2 * q + 1] - v[2 * p + 1]); assert.ok(Math.abs(Math.abs(t1 - t0) * wall - len) < .01, `edge ${i / 7} of ${r}`); }
+  }
+});
+
+test('shapes of a cell travel as one block and come back the same', async () => {
+  const { pack, unpack } = await import('../apps/city/live/shapes/pack.js'), all = {}; for (let i = 0; i < 300; i++) all[i * 7919] = { h: 5.25 + i, name: 'é', inner: i % 9 === 0, faces: [{ p: null, h: 0 }, { p: [.1, .2, 3], lo: -Infinity, hi: 2, t: [0, 1, 2] }], edges: new Float32Array([1, 2, 3.5, i]), v: new Float32Array(0), colliders: [{ ring: new Float32Array(8), h: i }] };
+  const p = pack(all), sent = structuredClone(p); assert.deepEqual(unpack(sent), all); assert.equal(unpack(all), all); assert.equal(unpack(null), null);
+  const s = unpack(sent)[7919]; assert.notEqual(s.edges.buffer, s.colliders[0].ring.buffer);
+  let t = performance.now(); structuredClone(all); const plain = performance.now() - t; t = performance.now(); structuredClone(p); assert.ok(performance.now() - t < Math.max(4, plain));
 });

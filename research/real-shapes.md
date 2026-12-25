@@ -28,5 +28,6 @@ From general knowledge only, to be verified before use: Netherlands AHN point cl
 ## Limits
 
 - A scan is as old as its flight (Chicago: 2017). A building site, or a scan that contradicts the map strongly, is dropped and the map's footprint and height are used.
-- Scans look down: undersides (arches, canopies) are closed, facades are not in the data, thin spires are cut short (Eiffel Tower: 224 m of 330 m).
+- Scans look down: undersides (arches, canopies) are closed, facades are not in the data, thin spires are cut short (the scan alone gives the Eiffel Tower 224 m of 330 m). Where the map itself describes a building in parts with their own heights, those parts are drawn instead of the scan.
+- Overture has no building year. The scans have intensity but no colour that we use.
 - Sources in feet are not converted; the surveys listed are in metres in the EPT copies tried here.

@@ -48,7 +48,7 @@ const phone = new Phone(ui, {
   call: w => { phone.show(false); if (w === 'car') { const r = G.sim.callCar?.(); hud.toast(r?.ok ? 'Your car is at the kerb.' : r?.reason || 'No car available right now.'); } else taxi(); },
 });
 const panel = new Panel(ui, {
-  live: !!AT, report: () => report(), input, inGame: () => G.mode === 'play', close: () => (G.mode === 'play' ? overlay(null) : closePanel()), toTitle, getSave: () => (G.mode === 'play' ? makeSave() : readSave()), loadSave: o => { writeSave(o); panel.hide(); G.overlay = null; start(false); },
+  live: !!AT, credit: AT && (() => credit()), report: () => report(), input, inGame: () => G.mode === 'play', close: () => (G.mode === 'play' ? overlay(null) : closePanel()), toTitle, getSave: () => (G.mode === 'play' ? makeSave() : readSave()), loadSave: o => { writeSave(o); panel.hide(); G.overlay = null; start(false); },
   map: () => overlay('map'), photo: () => photo(true), missionTitle: () => S()?.mission?.name, canRetry: () => S()?.mission?.state === 'active', retry: () => { G.sim.abortMission(); overlay(null); },
   summary: () => { const s = S(), q = s.stats || {}; return [['Money', '$' + Math.round(s.player.money).toLocaleString('en-US')], ['Jobs finished', q.missions ?? 0], ['Distance', settings.units === 'kmh' ? `${((q.distance || 0) / 1000).toFixed(1)} km` : `${((q.distance || 0) / 1609.34).toFixed(1)} mi`], ['Found items', `${q.collectibles ?? 0} of ${q.collectiblesTotal ?? 0}`], ['Times arrested', q.busted ?? 0]]; },
 });
@@ -122,9 +122,11 @@ function toTitle() { if (AT) return toMap(); save(); G.mode = 'title'; overlay(n
 
 // ------------------------------------------------------------------ free roam: anywhere on earth, on live tiles
 const drop = new Drop(ui), mapLink = document.getElementById('map-link');
-/** Credit lines for everything the picture is made of right now: map, aerial photos, terrain, laser scans. Their licences ask for it. */
-function credit() { return [...LIVE_CREDIT.flatMap(([t, u], i) => [i ? ', ' : '', h('a', { href: u, target: '_blank', rel: 'noopener' }, t)]), ...creditLines().map(t => ', ' + t)]; }
-function creditLines() { const w = G.world; if (!w || !G.credits) return []; const l = here(); return G.credits({ photos: w.measured?.stats.source, scans: w.shapes?.stats.source, lon: l.lon, lat: l.lat }); }
+/** Credits for everything the picture is made of right now (live/credits.js). On the map, in the pause menu, and for a few seconds after arriving. */
+function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return L.flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
+const crd = AT && h('p', { class: 'arrcredit', hidden: true }); if (crd) ui.append(crd);
+/** Shown for 10 s of play after arriving, and again when a new source comes in while driving. */
+function showCredit() { if (!crd || G.hold) return; const n = credit(), k = n.map(x => x.textContent ?? x).join(''); if (k === G.creditKey) return; G.creditKey = k; crd.replaceChildren(...n); crd.hidden = false; clearTimeout(G.creditT); G.creditT = setTimeout(() => { crd.hidden = true; }, 10000); }
 const here = () => { const p = S()?.player, l = p ? fromLocal(p.x, -p.z) : [AT.lon, AT.lat]; return { lon: l[0], lat: l[1], heading: p ? p.heading : AT.heading }; };
 const backHref = () => { const l = here(); return mapHref(mapLink?.getAttribute('href') || '../maps/index.html', l.lon, l.lat, l.heading); };
 function toMap() { save(); location.assign(backHref()); }
@@ -143,13 +145,13 @@ async function enter(at, own, heat = false) {
     const m = initMap(cfg), [net, w] = await Promise.all([
       growGraph({ lon: at.lon, lat: at.lat, radius: 1500, live: cfg.live, worker: () => spawn(new URL('./live/graph-worker.js', import.meta.url)) }).then(g => { if (!(g.graph.edgeCount > 0)) throw Object.assign(new Error('no roads'), { code: 'NO_ROADS' }); mark('roads'); drop.progress(0.3, undefined, 'Laying out the roads'); return g; }, e => { throw e.code === 'NO_ROADS' ? e : Object.assign(e, { code: e.code || 'TILES' }); }),
       createWorld({ renderer, scene: new THREE.Scene(), camera, quality: qualityOf(), live: { origin, ...cfg.live } }).then(v => { mark('world'); return v; }), m]);
-    G.net = net; G.world = w; if (!G.credits) import('./live/credits.js').then(m => { G.credits = m.sourceCredits; }, e => console.warn('credits', e)); G.routes = nav.R = liveRoutes(cfg); resize();
+    G.net = net; G.world = w; G.creditKey = ''; if (!G.credits) import('./live/credits.js').then(m => { G.credits = m.sourceCredits; }, e => console.warn('credits', e)); G.routes = nav.R = liveRoutes(cfg); resize();
     G.sim = createSim({ graph: net.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol', story: false, live: true, at: { x, z, heading: at.heading } });
     const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
     G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });
     drop.progress(0.4, street(p) || 'Free roam', 'Raising the buildings'); nav.setTarget(null); nav.setWaypoint(at.way || (at.to ? (([e, no]) => ({ x: e, z: -no }))(toLocal(at.to.lon, at.to.lat)) : null));
     hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); hud.el.hidden = true; fade.style.transition = ''; fade.style.opacity = 0; G.fadeV = 0;
-    rig.dropFrom(p, 330, () => { hud.toast(heat ? 'Still driving.' : street(S().player) || 'You are on the road.', 2200); });
+    rig.dropFrom(p, 330, () => { hud.toast(heat && !G.prev ? 'Still driving.' : street(S().player) || 'You are on the road.', 2200); });
     let best = 0; const t1 = performance.now(), slow = setInterval(() => { if (id !== G.entering) return clearInterval(slow); if (w.stats.tileError) drop.progress(0, undefined, 'The street map is not answering. Trying again.'); else if (performance.now() - t1 > 12000) drop.progress(0, undefined, 'Still raising the buildings. This takes longer on slow graphics.'); }, 1000); build(id, p);
     try { await w.whenReady(p.x, p.z, NEAR, f => { if (f > best) best = f; drop.progress(0.4 + 0.6 * f); }); await warmed; } finally { clearInterval(slow); } if (id !== G.entering) return;
     G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); w.options.cheap = false; await presented(id);
@@ -167,7 +169,7 @@ const street = p => { try { const s = G.sim.phone.street(p.x, p.z); return /^(a 
 function places(now) { const l = here(), q = G.placeAt; if (!now && q && Math.hypot(q.x - S().player.x, q.z - S().player.z) < 900) return; G.placeAt = { x: S().player.x, z: S().player.z }; const w = G.world; around(l.lon, l.lat).then(a => { if (w === G.world) G.places = a.hoods.filter(o => !/city|town/.test(o.kind)).concat(a.hoods.filter(o => /city|town|village/.test(o.kind)).map(o => ({ ...o, far: 1 }))); }, () => { G.placeAt = q || null; }); }
 /** About once a second: more roads ahead, new neighbourhood names, and a new frame when the old one is too far away. */
 function liveStep(p) {
-  if (Math.abs(S().t - (G.liveT ?? -9)) < 1) return; G.liveT = S().t; G.net.follow(G.sim)?.then?.(c => { if (c) map.dirty = true; }, () => {}); places(false);
+  if (Math.abs(S().t - (G.liveT ?? -9)) < 1) return; G.liveT = S().t; G.net.follow(G.sim)?.then?.(c => { if (c) map.dirty = true; }, () => {}); places(false); showCredit();
   const te = G.world.stats.tileError; if (te && !G.tileWarn) hud.toast('The street map stopped answering. New streets will appear when it is back.', 5000); G.tileWarn = !!te;
   const far = Math.hypot(p.x, p.z), calm = !S().mission && p.mode !== 'dead' && p.mode !== 'busted'; if (far > REFRAME && (calm && !S().wanted.stars || far > REFRAME * 1.5) && calm && !G.moving) reframe();
 }

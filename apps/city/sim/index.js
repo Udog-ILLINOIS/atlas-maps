@@ -11,6 +11,7 @@ import { Places } from './places.js';
 import { Loops } from './loops.js';
 import { Phone } from './phone.js';
 import { Weather } from './weather.js';
+import { Garage } from './garage.js';
 import { LAT0 } from '../../../core/geo.js';
 
 export { TYPES };
@@ -25,9 +26,9 @@ export class Sim {
     this.live = live; if (live) story = false;
     this.rng = new RNG(seed); this.seed = seed; this.t = 0; this.tick = 0; this.nextId = 1; this.god = false; this.quiet = false; this.warp = 0; this.playerVehicle = null; this.lastCar = null; this.night = false; this.profile = false; this.prof = {}; this.noPatrol = false; this.roadUsers = []; this._waitGround = 0;
     this.state = { t: 0, time, day: 1, weather: 'clear', wet: 0, difficulty, player: null, protagonists: [], vehicles: [], peds: [], projectiles: [], pickups: [], heli: null, blocks: [], signals: [], wanted: { stars: 0, state: 'clear', style: 'none', heat: 0, searchArea: null, timer: 0, timerMax: 0, hidden: true, outside: false, arrest: 0, known: { face: false, outfit: false, vehicle: false, weapon: false, partner: false, cctv: false }, knownVehicle: null, knownOutfit: null, zones: [] }, prompt: null, mission: null, jobs: [], blips: [], stores: [], shop: null, feed: [], stats: { crimes: 0, cash: 0, distance: 0, cars: 0, shots: 0, hits: 0, kills: 0, busted: 0, wasted: 0, missions: 0, robberies: 0, collectibles: 0, collectiblesTotal: 0, topSpeed: 0, nearMisses: 0, escapes: 0, maxStars: 0 }, fade: 0, flash: 0, cam: null, events: [] };
-    this.sky = live ? new Weather(this, { lat, month }) : null; this.stats = this.state.stats; this.setDifficulty(difficulty);
+    this.garage = new Garage(this); this.garage.sync(); this.sky = live ? new Weather(this, { lat, month }) : null; this.stats = this.state.stats; this.setDifficulty(difficulty);
     this.env = new Env(this, { colliders, water, ground }); this.net = new RoadNet(graph, this.env.ground); this.vehicles = new VehicleSys(this); this.vehicles.types = TYPES; this.traffic = new Traffic(this); this.peds = new Peds(this); this.phone = new Phone(this); this.player = new Player(this); this.police = new Police(this); this.places = new Places(this); this.loops = new Loops(this, story);
-    if (start === 'dex') this.state.player = this.state.protagonists[1]; const h = live ? this.kerbside(at ?? { x: 0, z: 0 }) : at ?? this.places.start(); for (const p of this.state.protagonists) { p.x = h.x; p.z = h.z; p.heading = h.heading; } this.teleport(h.x, h.z, h.heading); if (live) { this.player.board(this.state.player, this.vehicles.create('sedan', h.x, h.z, h.heading, this.state.player.y)); this.playerVehicle._stolen = true; for (const o of this.state.protagonists) if (o !== this.state.player) { o._away = true; o.ai = 'away'; } this.setPlaces(null); } this.loops.begin();
+    if (start === 'dex') { this.state.player = this.state.protagonists[1]; this.state.player._away = false; } const h = live ? this.kerbside(at ?? { x: 0, z: 0 }) : at ?? this.places.start(); for (const p of this.state.protagonists) { p.x = h.x; p.z = h.z; p.heading = h.heading; } this.teleport(h.x, h.z, h.heading); if (live) { this.player.board(this.state.player, this.vehicles.create('sedan', h.x, h.z, h.heading, this.state.player.y)); this.playerVehicle._stolen = true; for (const o of this.state.protagonists) if (o !== this.state.player) { o._away = true; o.ai = 'away'; } this.setPlaces(null); } this.loops.begin();
   }
   /** Nearest drivable lane to a point (any street before a yard or a motorway), heading kept if it can be. */
   kerbside(at) {
@@ -63,7 +64,7 @@ export class Sim {
 
   teleport(x, z, heading = 0, y = null) {
     const p = this.state.player; for (const n of this.traffic.cars.slice()) if (!n.v._mission) this.traffic.despawn(n); const V = this.vehicles.list; for (let i = V.length - 1; i >= 0; i--) { const v = V[i]; if (v !== this.playerVehicle && !v._mission && dist(v.x, v.z, x, z) > 60) this.vehicles.remove(v); } this.traffic.parked.length = 0; this.traffic.spots.clear(); for (const v of V) if (v._mode === PARKED) { this.traffic.parked.push(v); this.traffic.spots.add(v._spot); }
-    const L = this.peds.list; for (let i = L.length - 1; i >= 0; i--) if (L[i].kind === 'civ' && !L[i]._keep) this.peds.removeIdx(i); p.x = x; p.z = z; p.heading = heading; p.aimYaw = heading; p.vx = p.vz = p.vy = 0; p._cx = 1e9; p.y = y ?? this.env.height(x, z, 0); this._needY = y === null; if (this.playerVehicle) { const v = this.playerVehicle; v.x = x; v.z = z; v.heading = heading; v.vx = v.vz = v.w = 0; v.y = p.y; v._cx = 1e9; v._surfT = 0; } this.warp = 3; this.cam = { x, z, yaw: heading, half: 0.85 }; this._waitGround = 0;
+    const L = this.peds.list; for (let i = L.length - 1; i >= 0; i--) if (L[i].kind === 'civ' && !L[i]._keep) this.peds.removeIdx(i); p.x = x; p.z = z; p.heading = heading; p.aimYaw = heading; p.vx = p.vz = p.vy = 0; p.cover = p._cov = p._vault = null; p._cx = 1e9; p.y = y ?? this.env.height(x, z, 0); this._needY = y === null; if (this.playerVehicle) { const v = this.playerVehicle; v.x = x; v.z = z; v.heading = heading; v.vx = v.vz = v.w = 0; v.y = p.y; v._cx = 1e9; v._surfT = 0; } this.warp = 3; this.cam = { x, z, yaw: heading, half: 0.85 }; this._waitGround = 0;
   }
   setWeather(w) { if (w in WET) this.state.weather = w; }
   setTime(s) { this.state.time = ((s % 86400) + 86400) % 86400; }
@@ -75,9 +76,9 @@ export class Sim {
   startJob(id) { return this.loops.startJob(id); }
   abortMission() { return this.loops.abort('Dropped'); }
   switchTo(i) { if (this.live) return false; return this.player.switchTo(i); }
-  callCar() { return this.loops.callCar(); }
+  callCar() { return this.garage.call(); }
   /** Free roam reload: the car the player had, under the player. {type, color, health, upgrades} */
-  putCar(o) { const p = this.state.player, was = this.playerVehicle; if (!o || !TYPES[o.type] || TYPES[o.type].boat) return false; const at = was ?? this.kerbside(p), v = this.vehicles.create(o.type, at.x, at.z, at.heading, was ? was.y : null); if (o.color !== undefined) v.color = o.color; v.health = clamp(o.health ?? v.maxHealth, v.maxHealth * 0.15, v.maxHealth); v._stolen = true; if (was) { this.playerVehicle = null; this.vehicles.remove(was); } this.player.board(p, v); return true; }
+  putCar(o) { const p = this.state.player, was = this.playerVehicle; if (!o || !TYPES[o.type] || TYPES[o.type].boat) return false; const at = was ?? this.kerbside(p), v = this.vehicles.create(o.type, at.x, at.z, at.heading, was ? was.y : null); if (o.color !== undefined) v.color = o.color; if (o.upgrades) Garage.fit(v, o.upgrades); v.health = clamp(o.health ?? v.maxHealth, v.maxHealth * 0.15, v.maxHealth); v._stolen = true; if (was) { this.playerVehicle = null; this.vehicles.remove(was); } this.player.board(p, v); return true; }
 
   step(dt, input = NOINPUT) {
     const S = this.state, p = S.player; if (!this.env.ready(p.x, p.z) && this._waitGround < 20 && !this.player.sw) { this._waitGround += dt; if (this.t > 0) S.fade = 1; return; } // ground still streaming
@@ -102,13 +103,13 @@ export class Sim {
 
   serialize() {
     const S = this.state, P = S.protagonists.map((p) => ({ id: p.id, x: p.x, y: p.y, z: p.z, heading: p.heading, health: p.health, armor: p.armor, money: p.money, weapons: p.weapons.map((w) => [w.id, w.ammo, w.mag]), outfit: p.outfit.id, notoriety: p.notoriety, away: p._away, park: p._park })), v = this.playerVehicle;
-    return { version: 1, seed: this.seed, rng: this.rng.s, time: S.time, day: S.day, weather: S.weather, difficulty: S.difficulty, active: S.protagonists.indexOf(S.player), protagonists: P, car: v ? { type: v.type, color: v.color, health: v.health, heading: v.heading, x: v.x, y: v.y, z: v.z } : null, zones: S.wanted.zones.map((z) => ({ ...z })), stats: { ...S.stats }, feed: S.feed.slice(0, 20).map((f) => ({ ...f })), loops: this.loops.save() };
+    return { version: 1, seed: this.seed, rng: this.rng.s, time: S.time, day: S.day, weather: S.weather, difficulty: S.difficulty, active: S.protagonists.indexOf(S.player), protagonists: P, car: v ? { type: v.type, color: v.color, health: v.health, heading: v.heading, x: v.x, y: v.y, z: v.z } : null, zones: S.wanted.zones.map((z) => ({ ...z })), stats: { ...S.stats }, feed: S.feed.slice(0, 20).map((f) => ({ ...f })), loops: this.loops.save(), garage: this.garage.save() };
   }
   restore(o) {
     try {
       if (!o || o.version !== 1 || !Array.isArray(o.protagonists) || o.protagonists.length !== 2) return false; const S = this.state; this.loops.abort(null); this.police.clearAll(); const car = this.playerVehicle; if (car) { this.playerVehicle = null; this.vehicles.remove(car); }
       this.player.sw = null; S.cam = null; o.protagonists.forEach((q, i) => { const p = S.protagonists[i]; Object.assign(p, { x: q.x, y: q.y, z: q.z, heading: q.heading, health: Math.max(20, q.health), armor: q.armor, money: q.money, notoriety: q.notoriety, _away: q.away, _park: q.park, vehicle: null, mode: 'foot', slot: 0, mask: false, crouch: false, ai: this.live && i ? 'away' : 'idle', _enter: null, _air: false }); this.player.load(p, q.weapons, q.outfit); });
-      S.player = S.protagonists[o.active ? 1 : 0]; S.time = o.time; S.day = o.day; S.weather = o.weather; this.setDifficulty(o.difficulty); this.rng.s = o.rng; Object.assign(S.stats, o.stats); S.feed.length = 0; S.feed.push(...(o.feed ?? [])); S.wanted.zones.push(...o.zones.map((z) => ({ ...z }))); const p = S.player; this.teleport(p.x, p.z, p.heading, p.y); if (o.car) { const v = this.vehicles.create(o.car.type, o.car.x, o.car.z, o.car.heading, o.car.y); v.color = o.car.color; v.health = o.car.health; v._stolen = true; this.player.board(p, v); } this.loops.load(o.loops); return true;
+      S.player = S.protagonists[o.active ? 1 : 0]; S.time = o.time; S.day = o.day; S.weather = o.weather; this.setDifficulty(o.difficulty); this.rng.s = o.rng; Object.assign(S.stats, o.stats); S.feed.length = 0; S.feed.push(...(o.feed ?? [])); S.wanted.zones.push(...o.zones.map((z) => ({ ...z }))); const p = S.player; this.teleport(p.x, p.z, p.heading, p.y); if (o.car) { const v = this.vehicles.create(o.car.type, o.car.x, o.car.z, o.car.heading, o.car.y); v.color = o.car.color; v.health = o.car.health; v._stolen = true; this.player.board(p, v); } this.loops.load(o.loops); this.garage.load(o.garage); return true;
     } catch (e) { this.lastError = e; return false; }
   }
 }

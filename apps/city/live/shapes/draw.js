@@ -1,9 +1,10 @@
 // Draws one measured shape with the world's own facade styles: k comes from world/buildings.js, shape from measure.js. No three.js.
 import { height } from './measure.js';
+import { refit } from './refit.js';
 const GREY = [[186, 184, 178], [150, 146, 140], [206, 203, 196], [128, 126, 122]];
 /** Walls and roof only. The street edges keep the building's facade; steps on the roof get it when they are tall enough to hold a window. */
 export function drawShape(q, b, d, k) {
-  const s = q.shape, v = s.v, F = s.faces, E = s.edges, S = k.S, nf = h => Math.max(1, Math.min(255, Math.round(h / k.fh))), small = k.A < 420, roof = q.o?.roof?.colour, rc = roof ? [1, 3, 5].map(i => parseInt(roof.slice(i, i + 2), 16)) : null, tint = GREY[k.r3 * 4 | 0], pitch = rc || k.roofC || tint, base = -.25, peak = f => { let m = 0; for (const i of f.t) m = Math.max(m, height(f, v, i)); return m; };
+  const s = refit(q.shape, q.rings), v = s.v, F = s.faces, E = s.edges, S = k.S, nf = h => Math.max(1, Math.min(255, Math.round(h / k.fh))), small = k.A < 420, roof = q.o?.roof?.colour, rc = roof ? [1, 3, 5].map(i => parseInt(roof.slice(i, i + 2), 16)) : null, tint = GREY[k.r3 * 4 | 0], pitch = rc || k.roofC || tint, base = -.25, peak = f => { let m = 0; for (const i of f.t) m = Math.max(m, height(f, v, i)); return m; };
   const rings = q.rings, ex = []; for (const r of rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); ex.push(l, Math.max(1, k.bays ? k.bays(l) : Math.round(l / 3))); }
   for (const f of F) {
     if (!f.p) continue; const [x, z] = f.p, g = Math.hypot(x, z), n = 1 / Math.hypot(x, 1, z), nx = -x * n, ny = n, nz = -z * n, tile = small && g > .16, c = tile ? pitch : rc || k.roofC || tint, st = tile ? S.SHINGLE : g > .12 ? k.slope !== undefined && peak(f) < s.top * .8 ? k.slope : S.PLAIN : S.FLATROOF, at = new Map(), o = i => { let m = at.get(i); if (m === undefined) at.set(i, m = b.v(v[2 * i], height(f, v, i), v[2 * i + 1], nx, ny, nz, v[2 * i], v[2 * i + 1], st, k.seed, 0, 1, c[0], c[1], c[2], 0)); return m; };

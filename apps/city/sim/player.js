@@ -2,16 +2,17 @@
 import { clamp, wrap, dist, headingOf, turnTo, lerp, hash32 } from './util.js';
 import { WEAPONS, slotOf, fire, assist, mayCarry } from './weapons.js';
 import { LOOSE, PARKED } from './vehicles.js';
+import { vault, vaulting, dodge, cover, covering } from './moves.js';
 const _c = { x: 0, z: 0, nx: 0, nz: 0, pen: 0 }, _a = { yaw: 0, pitch: 0 };
 export const SWIM_Y = -2.5; // feet, water level -1.3
 export const OUTFITS = {
   linen: { name: 'Linen shirt, white', top: 0xf1ead9, bottom: 0x3b4a5c, price: 0 }, workwear: { name: 'Boatyard overalls', top: 0x2f5d73, bottom: 0x2f5d73, price: 0 }, guayabera: { name: 'Sky guayabera', top: 0x9cc9dc, bottom: 0x2b2b2e, price: 140 }, tracksuit: { name: 'Hialeah tracksuit', top: 0xc7433a, bottom: 0xc7433a, price: 180 }, suit: { name: 'Coral suit', top: 0xef8d74, bottom: 0xef8d74, price: 900 }, courier: { name: 'Courier vest', top: 0xf0b429, bottom: 0x39434d, price: 90 }, night: { name: 'All black', top: 0x17181b, bottom: 0x17181b, price: 220 }, jersey: { name: 'Nobody FC jersey', top: 0x1f8a83, bottom: 0xe8e4da, price: 110 },
 };
-const mk = (id, name, outfit, extra) => ({ id, name, x: 0, y: 0, z: 0, heading: 0, speed: 0, mode: 'foot', vehicle: null, seat: 0, health: 100, maxHealth: 100, armor: 0, stamina: 1, money: 600, anim: 'idle', look: 0, aimYaw: 0, aimPitch: 0, crouch: false, aiming: false, weapon: 'fists', ammo: 0, slot: 0, weapons: [slotOf('fists', 0), ...extra], reloading: 0, outfit: { id: outfit, name: OUTFITS[outfit].name, top: OUTFITS[outfit].top, bottom: OUTFITS[outfit].bottom }, mask: false, hidden: true, notoriety: 0, ai: 'idle', vx: 0, vz: 0, vy: 0, _air: false, _cool: 0, _rel: 0, _enter: null, _polys: null, _cx: 1e9, _cz: 1e9, _hurtT: -99, _away: true, _punch: 0, _held: false, _tired: false, _park: null, _fee: 0 });
+const mk = (id, name, outfit, extra) => ({ id, name, x: 0, y: 0, z: 0, heading: 0, speed: 0, mode: 'foot', vehicle: null, seat: 0, health: 100, maxHealth: 100, armor: 0, stamina: 1, money: 600, anim: 'idle', look: 0, aimYaw: 0, aimPitch: 0, crouch: false, aiming: false, cover: null, weapon: 'fists', ammo: 0, slot: 0, weapons: [slotOf('fists', 0), ...extra], reloading: 0, outfit: { id: outfit, name: OUTFITS[outfit].name, top: OUTFITS[outfit].top, bottom: OUTFITS[outfit].bottom }, mask: false, hidden: true, notoriety: 0, ai: 'idle', vx: 0, vz: 0, vy: 0, _air: false, _cool: 0, _rel: 0, _enter: null, _polys: null, _cx: 1e9, _cz: 1e9, _hurtT: -99, _away: true, _punch: 0, _held: false, _tired: false, _park: null, _fee: 0 });
 
 export class Player {
   constructor(sim) {
-    this.sim = sim; const s = sim.state; s.protagonists = [mk('marisol', 'Marisol', 'linen', [slotOf('pistol', 45)]), mk('dex', 'Dex', 'workwear', [slotOf('bat', 0), slotOf('pistol', 30)])]; s.protagonists[1].look = 1; s.player = s.protagonists[0]; this.dead = 0; this.sw = null; this.hit = 0; this.hitT = -9; this.stun = 0; this.owners = []; this.alarms = [];
+    this.sim = sim; const s = sim.state; s.protagonists = [mk('marisol', 'Marisol', 'linen', [slotOf('pistol', 45)]), mk('dex', 'Dex', 'workwear', [slotOf('bat', 0), slotOf('pistol', 30)])]; s.protagonists[1].look = 1; s.player = s.protagonists[0]; s.player._away = false; this.dead = 0; this.sw = null; this.hit = 0; this.hitT = -9; this.stun = 0; this.owners = []; this.alarms = [];
   }
   get p() { return this.sim.state.player; }
   other() { const P = this.sim.state.protagonists; return P[0] === this.p ? P[1] : P[0]; }
@@ -55,6 +56,11 @@ export class Player {
     const sim = this.sim, E = sim.env, swim = p.mode === 'swim'; let mx = inp.moveX || 0, my = inp.moveY || 0, m = Math.hypot(mx, my); if (m > 1) { mx /= m; my /= m; m = 1; } if (inp.crouch && !swim) p.crouch = !p.crouch;
     const yaw = p.aimYaw, sh = Math.sin(yaw), ch = Math.cos(yaw), dx = sh * my + ch * mx, dz = -ch * my + sh * mx, go = m > 0.05; p.aiming = !!inp.aim && !swim; const sprint = inp.sprint && !p.aiming && m > 0.3 && !p._tired; if (sprint) p.crouch = false;
     p.stamina = clamp(p.stamina + dt * (sprint ? -0.07 : 0.14), 0, 1); if (p.stamina <= 0.02) p._tired = true; else if (p.stamina > 0.3) p._tired = false;
+    if (p._vault) return vaulting(p, dt); if (p._punch > 0) p._punch -= dt; const gd = m || 1;
+    if (inp.dodge && !p._air && !swim) { if (go) dodge(sim, p, dx / gd, dz / gd); else dodge(sim, p, -sh, ch); }
+    if (p._dodge > 0) { p._dodge -= dt; const s = 3.2 + p._dodge * 9; p.vx = p._dx * s; p.vz = p._dz * s; p.x += p.vx * dt; p.z += p.vz * dt; this.collide(p); p.speed = s; p.y += clamp(E.floor(p.x, p.z, p.y) - p.y, -6 * dt, 9 * dt); p.anim = 'dodge'; return; }
+    if (inp.cover && !p._air && !swim) cover(sim, p); if (p.cover) { if (inp.jump && vault(sim, p, -p._cov.nx, -p._cov.nz)) return; if (inp.enter) this.tryEnter(p); if (p._enter) { p.cover = p._cov = null; return; } if (covering(sim, p, dx / gd, dz / gd, m, inp, dt)) return; }
+    if (inp.jump && !p._air && !swim && vault(sim, p, go ? dx / gd : Math.sin(p.heading), go ? dz / gd : -Math.cos(p.heading))) return;
     const max = swim ? (sprint ? 2.8 : 1.7) : p.crouch ? 1.5 : p.aiming ? 1.8 : sprint ? 6.6 : m < 0.55 ? 1.7 : 3.9, tv = go ? max * (m < 0.55 && !swim ? 1 : Math.max(0.5, m)) : 0;
     let ex = (go ? (dx / m) * tv : 0) - p.vx, ez = (go ? (dz / m) * tv : 0) - p.vz; const acc = (p._air ? 6 : swim ? 5 : 34) * dt, el = Math.hypot(ex, ez); if (el > acc) { ex *= acc / el; ez *= acc / el; } p.vx += ex; p.vz += ez;
     if (p.aiming) p.heading = turnTo(p.heading, yaw, 16 * dt); else if (go) p.heading = turnTo(p.heading, headingOf(dx, dz), (swim ? 5 : 13) * dt);
@@ -66,7 +72,7 @@ export class Player {
       if (p.y <= gy) { const v = -p.vy; p.y = gy; p._air = false; p.vy = 0; if (gy === SWIM_Y) { p.mode = 'swim'; sim.emit('splash', { x: p.x, y: -1.3, z: p.z }); } else { sim.emit('land', { x: p.x, z: p.z, v }); if (v > 9.5) this.hurt((v - 9.5) * 13, null); } }
     } else if (swim) { if (gy !== SWIM_Y) { p.mode = 'foot'; p.y = gy; } else p.y = SWIM_Y + Math.sin(sim.t * 2) * 0.05; }
     else if (gy < p.y - 0.7) p._air = true; else p.y += clamp(gy - p.y, -6 * dt, 9 * dt);
-    if (p._punch > 0) p._punch -= dt; p.anim = p.mode === 'swim' ? 'swim' : p._air ? 'jump' : p._punch > 0 ? 'punch' : p.aiming ? 'aim' : inp.phone && sp < 2 ? 'phone' : p.crouch ? 'crouch' : sp > 3 ? 'run' : sp > 0.3 ? 'walk' : 'idle';
+    p.anim = p.mode === 'swim' ? 'swim' : p._air ? 'jump' : p._punch > 0 ? 'punch' : p.aiming ? 'aim' : inp.phone && sp < 2 ? 'phone' : p.crouch ? 'crouch' : sp > 3 ? 'run' : sp > 0.3 ? 'walk' : 'idle';
     if (inp.enter) this.tryEnter(p); if (inp.greet || inp.antagonize) this.talk(p, inp.greet ? 'greet' : 'mad');
   }
   collide(p) {
@@ -106,7 +112,7 @@ export class Player {
     if (e.t <= 0) { p._enter = null; this.board(p, v); if (!e.j && !v._stolen && !v._free) sim.police.crime('theft', v.x, v.z, v.alarm > 0 ? 0.6 : e.lock ? 0.13 : 0); v._stolen = true; }
   }
   board(p, v) {
-    const sim = this.sim; if (v._npc) sim.traffic.detach(v); v._mode = LOOSE; v._sleep = 0; v._stay = false; v._abandon = undefined; v.driver = 'player'; v.occupants = 1; v.lights = true; v._thr = v._brk = v._str = 0; v._surfT = 0; v._cx = 1e9; v._gy = v.y; p.vehicle = v.id; p.seat = 0; p.mode = 'car'; p.anim = 'drive'; if (p === this.p) sim.playerVehicle = sim.lastCar = v; sim.emit('enterCar', { vehicle: v.id, name: v._t.name, vtype: v.type }); sim.stat('cars'); sim.police.look();
+    const sim = this.sim; if (v._npc) sim.traffic.detach(v); v._mode = LOOSE; v._sleep = 0; v._stay = false; v._abandon = undefined; v.driver = 'player'; v.occupants = 1; v.lights = true; v._thr = v._brk = v._str = 0; v._surfT = 0; v._cx = 1e9; v._gy = v.y; p.vehicle = v.id; p.seat = 0; p.mode = 'car'; p.cover = p._cov = p._vault = null; p._dodge = 0; p.anim = 'drive'; if (p === this.p) sim.playerVehicle = sim.lastCar = v; sim.emit('enterCar', { vehicle: v.id, name: v._t.name, vtype: v.type }); sim.stat('cars'); sim.police.look();
   }
   exit(p, thrown = false) {
     const sim = this.sim, v = sim.playerVehicle; if (!v) return; const sp = Math.abs(v.speed), sh = Math.sin(v.heading), ch = Math.cos(v.heading), L = v._t.width / 2 + 0.55; let x = v.x - ch * L, z = v.z - sh * L; if (sim.env.inside(x, z)) { x = v.x + ch * L; z = v.z + sh * L; if (sim.env.inside(x, z)) { x = v.x - sh * (v._t.length / 2 + 0.6); z = v.z + ch * (v._t.length / 2 + 0.6); } }
@@ -133,7 +139,11 @@ export class Player {
     sim.emit('gunshot', { x: ox, y: oy, z: oz, weapon: w.id, by: 'player' }); sim.police.crime('gunfire', p.x, p.z, 1); fire(sim, d, ox, oy, oz, yaw, pitch, d.spread * (p.aiming ? 0.6 : 1.6) * (car || p.speed > 2 ? 1.5 : 1), 'player', p, sim.playerVehicle); sim.noise(p.x, p.z, 48);
   }
   melee(p, d) {
-    const sim = this.sim, H = sim.peds.hash; p._cool = d.rate; p._punch = 0.35; const c = H.query(p.x + Math.sin(p.heading) * 0.8, p.z - Math.cos(p.heading) * 0.8, d.range), o = H.out; let b = null, bd = 9; for (let i = 0; i < c; i++) { if (o[i]._st === 'dead' || o[i]._inCar) continue; const k = dist(o[i].x, o[i].z, p.x, p.z); if (k < bd) { bd = k; b = o[i]; } } sim.emit('melee', { x: p.x, y: p.y + 1.2, z: p.z, hit: !!b });
+    const sim = this.sim, H = sim.peds.hash; p._cool = d.rate; p._punch = 0.35; const f = sim.live ? 0.25 : 0.8 /* the blow finds whoever is next to you */, c = H.query(p.x + Math.sin(p.heading) * f, p.z - Math.cos(p.heading) * f, d.range), o = H.out; let b = null, bd = 9; for (let i = 0; i < c; i++) { if (o[i]._st === 'dead' || o[i]._inCar) continue; const k = dist(o[i].x, o[i].z, p.x, p.z); if (k < bd) { bd = k; b = o[i]; } } sim.emit('melee', { x: p.x, y: p.y + 1.2, z: p.z, hit: !!b });
+    if (b && sim.live) { // three blows in a row end on the floor; a blow right after a dodge does so at once
+      const c = sim.t < (p._counter ?? -1) ? 3 : (p._combo = sim.t - (p._comboT ?? -9) < 1.1 ? (p._combo + 1) % 3 : 0); p._comboT = sim.t; p._counter = -1; p._cool = d.rate * [0.8, 0.8, 1.5, 1.2][c]; p.heading = headingOf(b.x - p.x, b.z - p.z); const s = Math.sin(p.heading), q = -Math.cos(p.heading), k = [1.5, 1.8, 4.2, 4.6][c]; sim.stat('hits'); sim.peds.hurt(b, d.dmg * [0.9, 1, 1.6, 2][c], 'player', s * k, q * k, 'melee');
+      if (b._st !== 'dead' && !b._god) { b._stag = 0.5; if (c >= 2 && b._st !== 'down') { b._after = b._st === 'fight' ? 'fight' : null; b._st = 'down'; b._tm = 2.4; b.anim = 'fall'; b.vx = s * k; b.vz = q * k; } } sim.emit('combo', { n: c === 3 ? 3 : c + 1, counter: c === 3 }); return;
+    }
     if (b) { p.heading = headingOf(b.x - p.x, b.z - p.z); sim.stat('hits'); sim.peds.hurt(b, d.dmg, 'player', Math.sin(p.heading) * 2, -Math.cos(p.heading) * 2, 'melee'); return; }
     const v = this.nearestCar(p, 1.4); if (v) { sim.vehicles.damage(v, d.dmg * 0.4, 'player'); if (v._npc && v._npc.temper > 0.5 && sim.rng.chance(0.3)) sim.traffic.rage(v._npc); }
   }
@@ -144,11 +154,11 @@ export class Player {
 
   // ---- damage and respawn -----------------------------------------------------------------------
   hurt(d, by) {
-    const p = this.p, sim = this.sim; if (p.mode === 'dead' || p.mode === 'busted' || sim.god || this.sw) return; d *= sim.diff.damage; if (p.armor > 0) { const a = Math.min(p.armor, d * 0.7); p.armor -= a; d -= a; } p.health -= d; p._hurtT = sim.t; sim.state.flash = Math.min(1, sim.state.flash + d / 45);
+    const p = this.p, sim = this.sim; if (p.mode === 'dead' || p.mode === 'busted' || sim.god || this.sw) return; if (p._dodge > 0) { if (by?._st === 'fight') { p._counter = sim.t + 1.1; sim.emit('dodged', { x: p.x, z: p.z }); return; } d *= 0.35; } d *= sim.diff.damage; if (p.armor > 0) { const a = Math.min(p.armor, d * 0.7); p.armor -= a; d -= a; } p.health -= d; p._hurtT = sim.t; sim.state.flash = Math.min(1, sim.state.flash + d / 45);
     if (p.health > 0) return; p.health = 0; this.knockOut('dead', 'wasted', Math.min(p.money, Math.max(80, Math.round(p.money * 0.08))));
   }
   bust() { const p = this.p; if (p.mode !== 'dead' && p.mode !== 'busted') this.knockOut('busted', 'busted', Math.min(p.money, Math.max(120, Math.round(p.money * 0.12)))); }
-  knockOut(mode, ev, fee) { const p = this.p, sim = this.sim; p._enter = null; if (p.vehicle !== null) { const v = sim.playerVehicle; if (v) { v.vx *= 0.2; v.vz *= 0.2; v.speed = 0; } this.exit(p); } p.mode = mode; p.anim = mode === 'dead' ? 'dead' : 'handsup'; p.vx = p.vz = 0; this.dead = 4.2; p._fee = fee; sim.stat(ev); sim.emit(ev, { fee }); sim.loops.onDown(ev); }
+  knockOut(mode, ev, fee) { const p = this.p, sim = this.sim; p.cover = p._cov = p._vault = null; p._dodge = 0; p._enter = null; if (p.vehicle !== null) { const v = sim.playerVehicle; if (v) { v.vx *= 0.2; v.vz *= 0.2; v.speed = 0; } this.exit(p); } p.mode = mode; p.anim = mode === 'dead' ? 'dead' : 'handsup'; p.vx = p.vz = 0; this.dead = 4.2; p._fee = fee; sim.stat(ev); sim.emit(ev, { fee }); sim.loops.onDown(ev); }
   down(inp, dt) {
     const p = this.p, sim = this.sim, S = sim.state; this.dead -= inp.respawn ? 9 : dt; S.fade = clamp(1.4 - this.dead, 0, 1); p.speed = 0; if (this.dead > 0) return;
     const bust = p.mode === 'busted', at = sim.places.near(bust ? 'police' : 'hospital', p.x, p.z); sim.money(-p._fee, bust ? 'Bail' : 'Hospital bill'); if (bust) p.weapons.length = 1; else for (const w of p.weapons) w.ammo = Math.floor(w.ammo * 0.7);

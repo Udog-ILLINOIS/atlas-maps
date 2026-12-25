@@ -224,7 +224,9 @@ export const solveRoads = (...a) => drain(solveRoadsG(...a));
 
 // ---------- per-cell physics ----------
 /** Sidewalks: strips beside streets, cut where another carriageway crosses. Returns [x0,z0,y0,x1,z1,y1,halfWidth, ...] */
-export const walkWidth = (r, d) => r.kind === 'service' || r.kind === 'track' || r.kind === 'unknown' || r.link || BIG.has(r.kind) && !r.bridge ? 0 : (d === D.DOWNTOWN || d === D.EDGE ? 3.2 : d === D.DECO || d === D.ARTS ? 3 : d === D.HOUSES || d === D.GROVE || d === D.ISLAND ? 1.7 : 2.3);
+/** Width of the pavement along the kerb: side -1 left, 1 right of the line, none given: the wider one. 0 where a strip of grass lies between kerb and pavement (the mapped footway is drawn there) or no pavement fits. */
+export const walkWidth = (r, d, side = 0) => { const w = kerbWalk(r, d); if (!w || !r.verge) return w; const one = i => r.verge[i] > .8 ? 0 : r.walk?.[i] == null ? w : r.walk[i] < .6 ? 0 : clamp(r.walk[i], .8, 6); return side ? one(side > 0 ? 1 : 0) : Math.max(one(0), one(1)); };
+const kerbWalk = (r, d) => r.kind === 'service' || r.kind === 'track' || r.kind === 'unknown' || r.link || BIG.has(r.kind) && !r.bridge ? 0 : (d === D.DOWNTOWN || d === D.EDGE ? 3.2 : d === D.DECO || d === D.ARTS ? 3 : d === D.HOUSES || d === D.GROVE || d === D.ISLAND ? 1.7 : 2.3);
 /** Parameter intervals of segment a-b that lie OUTSIDE all given roads (capsules inflated by pad). self excluded; only roads at a similar height count. */
 export function outside(ax, az, bx, bz, y, list, self, pad, dy = 1.6) {
   let iv = [[0, 1]]; const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz); if (L < 1e-3) return [];
@@ -274,8 +276,8 @@ export function roadIndex(roads) {
 function* buildWalksG(solved) {
   const W = [];
   yield; for (const r of solved.roads) { yield;
-    if (r.lev) continue; const m = r.pts.length >> 2 << 1, d = district(r.pts[m], r.pts[m + 1]), ww = walkWidth(r, d); if (!ww) continue;
-    for (const s of [-1, 1]) {
+    if (r.lev) continue; const m = r.pts.length >> 2 << 1, d = district(r.pts[m], r.pts[m + 1]), any = walkWidth(r, d); if (!any) continue;
+    for (const s of [-1, 1]) { const ww = walkWidth(r, d, s); if (!ww) continue;
       const a = offsetLine(r.pts, s * (r.w / 2 + ww / 2));
       for (let i = 0; i + 3 < a.length; i += 2) {
         const y = (r.y[i / 2] + r.y[i / 2 + 1]) / 2; if (y > .35) continue; // embankments carry a parapet instead

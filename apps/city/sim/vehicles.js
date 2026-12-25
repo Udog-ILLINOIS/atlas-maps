@@ -70,7 +70,7 @@ export class VehicleSys {
     v.reversing = v._rev; v.brake = v._brk > 0.05 && !v._rev;
     let ax = 0, ay = 0, dw = 0;
     if (!v._air) {
-      const Nf = Math.max(0.1, (m * G * t.b - m * v._ax * t.hcg) / t.L), Nr = Math.max(0.1, (m * G * t.a + m * v._ax * t.hcg) / t.L), k = mu * (v._grip ?? 1);
+      const Nf = Math.max(0.1, (m * G * t.b - m * v._ax * t.hcg) / t.L), Nr = Math.max(0.1, (m * G * t.a + m * v._ax * t.hcg) / t.L), k = mu * (v._grip ?? 1) * (brk > 0 ? t.brk ?? 1 : 1);
       const cF = t.muF * k * Nf, cR = t.muR * k * Nr, su = u >= 0 ? 1 : -1;
       let fF = Fx * t.drive, fR = Fx * (1 - t.drive); const bT = brk * 0.965 * (cF + cR);
       if (brk > 0 && au > 0.05) { const f = Math.min(1, au / 0.6); fF -= su * bT * (cF / (cF + cR)) * f; fR -= su * bT * (cR / (cF + cR)) * f; }

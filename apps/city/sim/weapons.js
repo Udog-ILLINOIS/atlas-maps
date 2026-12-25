@@ -20,13 +20,13 @@ export function cast(sim, ox, oy, oz, dx, dy, dz, range, self, selfCar) {
   const H = Math.hypot(dx, dz) || 1, ux = dx / H, uz = dz / H, L = range * H, R = L * t * 0.5 + 6, mx = ox + ux * L * t * 0.5, mz = oz + uz * L * t * 0.5;
   const body = (o) => { const px = o.x - ox, pz = o.z - oz, f = px * ux + pz * uz, k = f / L; if (f < 0.2 || k >= t) return; const l = Math.abs(px * -uz + pz * ux); if (l > 0.36) return; const hy = oy + dy * range * k - o.y, low = o.crouch; if (hy < 0 || hy > (low ? 1.25 : 1.85)) return; t = k; hit.kind = 'body'; hit.o = o; hit.head = hy > (low ? 0.95 : 1.5) && l < 0.2; };
   let c = sim.peds.hash.query(mx, mz, R), out = sim.peds.hash.out; for (let i = 0; i < c; i++) { const p = out[i]; if (p !== self && p._st !== 'dead' && !p._inCar) body(p); }
-  const PR = sim.state.protagonists; for (let i = 0; i < 2; i++) { const p = PR[i]; if (p !== self && p.mode === 'foot' && !p._away) body(p); }
+  const PR = sim.state.protagonists; for (let i = 0; i < 2; i++) { const p = PR[i]; if (p !== self && p.mode === 'foot' && (p === sim.state.player || !p._away)) body(p); }
   c = sim.vehicles.hash.query(mx, mz, R + 5); out = sim.vehicles.hash.out;
   for (let i = 0; i < c; i++) {
     const v = out[i]; if (v === selfCar) continue; const sh = Math.sin(v.heading), ch = Math.cos(v.heading), px = ox - v.x, pz = oz - v.z, lf = px * sh - pz * ch, lr = px * ch + pz * sh, df = ux * sh - uz * ch, dr = ux * ch + uz * sh, s1 = v._t.length / 2, s2 = v._t.width / 2; let a = 0, b = L * t;
     if (Math.abs(df) < 1e-6) { if (Math.abs(lf) > s1) continue; } else { const p = (-s1 - lf) / df, q = (s1 - lf) / df; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); }
     if (Math.abs(dr) < 1e-6) { if (Math.abs(lr) > s2) continue; } else { const p = (-s2 - lr) / dr, q = (s2 - lr) / dr; a = Math.max(a, Math.min(p, q)); b = Math.min(b, Math.max(p, q)); }
-    if (a > b) continue; const k = a / L, hy = oy + dy * range * k - v.y; if (hy < 0.1 || hy > v._t.height || k >= t) continue; t = k; hit.kind = 'car'; hit.o = v; hit.glass = hy > v._t.height * 0.62;
+    if (a > b) continue; const k = a / L, hy = oy + dy * range * k - v.y; const along = Math.abs(lf + df * (a + b) / 2), top = v._t.height < 1.6 && along > s1 * 0.5 ? v._t.height * 0.68 : v._t.height; /* bonnet and boot are lower than the roof */ if (hy < 0.1 || k >= t || (hy > top && oy + dy * range * (b / L) - v.y > top)) continue; t = k; hit.kind = 'car'; hit.o = v; hit.glass = hy > v._t.height * 0.62;
   }
   hit.t = t; hit.x = ox + dx * range * t; hit.y = oy + dy * range * t; hit.z = oz + dz * range * t; return hit;
 }

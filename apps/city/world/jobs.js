@@ -5,24 +5,42 @@ import { LiveSource } from '../live/tiles.js';
 import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
 import { terrainReady } from '../live/ground/terrain.js'; // sets hooks.terrain
 import { hooks } from '../live/hooks.js';
+import { unpack } from '../live/shapes/pack.js';
 import { setBase, loadBin, loadJSON } from '../../../core/load.js';
 
 let W, base, live = null, run = drain;
 /** Give the main thread a sliced runner: setRunner(g => promise). Workers run straight through. */
 export const setRunner = f => { run = f; if (W) W.run = f; };
 export async function init(url, lv) {
-  if (lv) { live = await new LiveSource(lv).init(); W = new WorldData({ tile: (x, y) => live.tile(14, x, y), run }); resetRelief(); if (lv.terrain === false) hooks.terrain = null; else await hooks.terrain?.init(lv.origin, live.big); return; }
+  if (lv) { if (hooks.buildings && hooks.buildings !== patient) { layer = hooks.buildings; hooks.buildings = patient; } starting = !!(lv.start && layer && hooks.late); live = await new LiveSource(lv).init(); live.lazy = true; W = new WorldData({ tile: slowTile, run }); fell.clear(); resetRelief(); if (lv.terrain === false) hooks.terrain = null; else await hooks.terrain?.init(lv.origin, live.big); return; }
   live = null; hooks.terrain = null; setLook(null); base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
+// The building layer is large and can be slow. The first street is built from the plain map without asking for it (lv.start); go() then loads it,
+// and any later tile waits PATIENCE at most. Tiles built without it are remembered here and read again once the layer is in.
+const fell = new Map(), PATIENCE = 2500; let starting = false, layer = null; const patient = (x, y) => starting ? null : layer(x, y, PATIENCE); // 'x/y' -> 'hold' | 'wait' | 'ready'
+const around = (x, y) => { const l = []; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) l.push((x + i) + '/' + (y + j)); return l; }, open = s => s === 'hold' || s === 'wait';
+function follow(x, y) { const k = x + '/' + y, p = hooks.late(x, y); fell.set(k, 'wait'); p.then(ok => { if (ok) fell.set(k, 'ready'); else fell.delete(k); }, () => fell.delete(k)); return p; }
+async function slowTile(x, y) { const held = starting, t = await live.tile(14, x, y); if (held) fell.set(x + '/' + y, 'hold'); else if (hooks.late) await Promise.race([follow(x, y), new Promise(r => setTimeout(r, 0))]).catch(() => {}); if (held && !starting) ask(x, y); return t; }
+const ask = (x, y) => { x = +x; y = +y; if (fell.get(x + '/' + y) !== 'hold') return; fell.set(x + '/' + y, 'wait'); return Promise.resolve(layer(x, y, 20000)).then(f => f ? fell.set(x + '/' + y, 'ready') : follow(x, y)).catch(() => fell.delete(x + '/' + y)); };
+/** The first street stands: load the building layer now, tiles nearest to x, y first, two at a time. */
+export async function go(x, y) { if (!starting) return; starting = false; const l = [...fell].filter(e => e[1] === 'hold').map(e => e[0].split('/').map(Number)).filter(a => Math.max(Math.abs(a[0] - x), Math.abs(a[1] - y)) < 1.6).sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y)); (async () => { while (l.length) await Promise.all(l.splice(0, 2).map(([i, j]) => ask(i, j))); })(); }
+/** Is the better version of this tile, neighbours included, in? 1 yes, 0 not yet, -1 nothing to wait for */
+export const late = async (x, y) => { const s = around(x, y).map(k => fell.get(k)); return s.some(open) ? 0 : s.includes('ready') ? 1 : -1; };
+const renew = (x, y) => { const l = around(x, y); if (l.some(k => open(fell.get(k)))) return; for (const k of l) if (fell.get(k) === 'ready') { fell.delete(k); W.raw.delete(k); for (const n of around(...k.split('/').map(Number))) W.done.delete(n); } };
+const near = (a, b, m = 120) => a[0] < b[2] + m && a[2] > b[0] - m && a[1] < b[3] + m && a[3] > b[1] - m;
 /** known: { shapes, roofs, types: { [building id]: ... }, trees } measured for this cell (API.md, Real data), or nothing */
-export async function cell(cx, cy, known) {
-  const T = await W.tile(cx >> 3, cy >> 3); { const b = tileBox(17, cx, cy); for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = known?.shapes?.[q.id] || undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known; }
-  if (hooks.terrain) { const b = tileBox(17, cx, cy); await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]); }
-  const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, ms: performance.now() - t0 };
+export function cell(cx, cy, known) { const p = queue.then(() => cellNow(cx, cy, known)); queue = p.catch(() => {}); return p; }
+let queue = Promise.resolve(); // one at a time: neighbouring cells share the tile's buildings, and each build writes its own measurements on them
+async function cellNow(cx, cy, known) {
+  if (!starting) for (const k of around(cx >> 3, cy >> 3)) ask(...k.split('/')); renew(cx >> 3, cy >> 3); const T = await W.tile(cx >> 3, cy >> 3), b = tileBox(17, cx, cy); if (hooks.terrain) await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]);
+  for (const t of T.around) if (t.identify && (t === T.tile || near(t.box, b))) t.identify();
+  const shapes = unpack(known?.shapes);
+  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known;
+  const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, soft: around(cx >> 3, cy >> 3).some(k => fell.has(k)), ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };
 /** live only: one distant street-level tile (tall buildings first, then low ones as boxes), or the coarse ground out to the horizon */
-export async function farLive(x, y, low) { const t = await W.rawTile(x, y); if (hooks.terrain) await hooks.terrain.load(t.box); return run(buildFarG([t], t.box, { low, tallFrom: 17 })); }
-export async function wide() { const t = live.wide, b = [1e9, 1e9, -1e9, -1e9]; for (const q of t) { b[0] = Math.min(b[0], q.box[0]); b[1] = Math.min(b[1], q.box[1]); b[2] = Math.max(b[2], q.box[2]); b[3] = Math.max(b[3], q.box[3]); } return run(buildFarG(t, b, { drop: .35 })); }
+export async function farLive(x, y, low) { const t = await W.rawTile(x, y); t.identify?.(); if (hooks.terrain) await hooks.terrain.load(t.box); return run(buildFarG([t], t.box, { low, tallFrom: 17 })); }
+export async function wide() { const t = live.wide; if (live.big) for (const q of t) for (const p of q.water) if (p.kind === 'river' && live.big.share(p.rings, p.box) > .6) p.kind = 'ocean'; /* these tiles were read before the big water was known */ const b = [1e9, 1e9, -1e9, -1e9]; for (const q of t) { b[0] = Math.min(b[0], q.box[0]); b[1] = Math.min(b[1], q.box[1]); b[2] = Math.max(b[2], q.box[2]); b[3] = Math.max(b[3], q.box[3]); } return run(buildFarG(t, b, { drop: .35 })); }
 export async function far(x, y) { const js = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) js.push(read(13, 2 * x + i, 2 * y + j)); return run(buildFarG(await Promise.all(js), tileBox(12, x, y))); }
 export const farList = async () => [...W.index].filter(k => k.startsWith('12/')).map(k => k.split('/').slice(1).map(Number));
 

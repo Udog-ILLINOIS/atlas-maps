@@ -85,11 +85,14 @@ export class RoadNet {
   }
   tagged(e) { return Math.max(1, Math.min(6, this.g.edgeLanes[e])); }
   /** Width for one direction of travel, 0 if never measured. */
-  room(e) { const w = this.hw[e]; return w ? (this.oneway(e) ? 2 * w : w) : 0; }
+  room(e) { const w = this.hw[e]; return w ? (this.oneway(e) ? 2 * w - this.park(e) - this.parkOff(e) : w - this.park(e)) : 0; }
+  /** Width of the parking strip at the kerb one drives along, and on a one-way street at the other kerb. */
+  park(e) { return this.g.edgePark ? this.g.edgePark[e] : 0; }
+  parkOff(e) { return this.g.edgeParkOff ? this.g.edgeParkOff[e] : 0; }
   /** Distance from centreline to kerb on the right-hand side of the travel direction. */
   halfR(e) { if (this.hw[e]) return this.hw[e]; const n = this.tagged(e); return this.oneway(e) ? (n * LANE_W) / 2 + (n === 1 ? 0.8 : 0.3) : n * LANE_W + 0.2; }
   halfL(e) { const r = this.g.edgeReverse[e]; return r < 0 ? this.halfR(e) : this.halfR(r); }
-  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W; return this.sd * (l === 0 && !one ? Math.max(1.15, o) : o); }
+  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(this.g.edgePark ? 1.22 : 1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W + (one ? (this.parkOff(e) - this.park(e)) / 2 : 0); return this.sd * (l === 0 && !one ? Math.max(1.15, o) : o); }
   /** Parallel carriageways mapped closer together than their lanes need: narrow both so that cars do not overlap. */
   squeeze(e) {
     let q = this._sq[e]; if (q) return q; q = 1; const g = this.g, p = this.geom(e), n = p.length; if (g.edgeLen[e] > 12) {
@@ -178,7 +181,7 @@ export class RoadNet {
       if (o === e || o === rev) return; const a = Math.abs(wrap(hOut - h)); if (into && at) { const m = PI - a; if (m > 0.05 && m < 0.7) need = Math.max(need, Math.min(20, 1.35 / Math.tan(m / 2))); } // slip roads: hold the line back to where two cars still fit side by side
       const w = Math.max(this.halfR(o), this.halfL(o));
       if (deg <= 2) need = Math.max(need, Math.min(9, Math.tan(Math.min(a, 2.4) / 2) * Math.max(this.halfR(e), 3)));
-      else { const s = Math.abs(Math.sin(a)); if (a < 0.5) return; if (Math.abs(a - PI) < 0.35) return; need = Math.max(need, Math.min(16, w / Math.max(0.6, s) + 1.2)); }
+      else { const s = Math.abs(Math.sin(a)); if (a < 0.5) return; if (Math.abs(a - PI) < 0.35) return; need = Math.max(need, Math.min(16, w / Math.max(0.6, s) + 1.2)); if (g.edgePark && s < 0.85) need = Math.max(need, Math.min(22, (w + (this.halfR(e) - this.park(e)) * Math.abs(Math.cos(a))) / Math.max(0.42, s) + 0.6)); /* a sharp corner: the near flank reaches the other street first */ }
     };
     for (let i = g.firstOut[node]; i < g.firstOut[node + 1]; i++) { const o = g.outEdges[i], q = this.geom(o); visit(o, headingOf(q[2] - q[0], q[3] - q[1])); }
     for (let i = this.firstIn[node]; i < this.firstIn[node + 1]; i++) { const o = this.inEdges[i]; if (g.edgeReverse[o] >= 0) continue; const q = this.geom(o), m = q.length; visit(o, headingOf(q[m - 4] - q[m - 2], q[m - 3] - q[m - 1]), true); }
