@@ -64,7 +64,7 @@ export class Traffic {
     }
   }
   fork(n, c, d, from, best) {
-    const L = c.from.next; for (let j = 0; j < L.length; j++) { const q = L[j]; if (q === c) continue; let at = c.fork?.get(q); if (at === undefined) at = this.net.forkAt(c, q); for (let k = 0; k < q.cars.length; k++) { const o = q.cars[k], tail = o.s - (o.len - o.ov); if (o.s <= from || tail > at) continue; const g = d + tail - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } } return best;
+    const L = c.from.next; if (!L) return best; /* the roads grew while this car was crossing */ for (let j = 0; j < L.length; j++) { const q = L[j]; if (q === c) continue; let at = c.fork?.get(q); if (at === undefined) at = this.net.forkAt(c, q); for (let k = 0; k < q.cars.length; k++) { const o = q.cars[k], tail = o.s - (o.len - o.ov); if (o.s <= from || tail > at) continue; const g = d + tail - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } } return best;
   }
   setLead(n, o, d) { _lead.npc = o; _lead.gap = d + o.s - (o.len - o.ov) - n.ov; _lead.v = o.spd; return true; }
 

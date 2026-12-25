@@ -78,6 +78,10 @@ export class Player {
   collide(p) {
     const sim = this.sim, E = sim.env, L = E.polysNear(p, 1.2);
     for (let k = 0; k < 3 && L.length; k++) { if (!E.pushCircle(L, p.x, p.z, 0.36, p.y, p.y + 1.75, _c)) break; p.x += _c.nx * _c.pen; p.z += _c.nz * _c.pen; const vn = p.vx * _c.nx + p.vz * _c.nz; if (vn < 0) { p.vx -= vn * _c.nx; p.vz -= vn * _c.nz; } }
+    for (const s of sim.state.stores) { // a shop counter is solid; you come out at its front or its ends, never into the wall behind it
+      const dx = p.x - s.x, dz = p.z - s.z; if (!s._fix || dx * dx + dz * dz > 6 || p.y > s.y + 0.9 || p.y < s.y - 1.5) continue; const sh = Math.sin(s.heading), ch = Math.cos(s.heading), f = dx * sh - dz * ch, r = dx * ch + dz * sh, a = 0.78 - f, b = 1.73 - Math.abs(r); if (a <= 0 || b <= 0 || f < -1.2) continue;
+      const q = r > 0 ? 1 : -1, nx = a < b ? sh : ch * q, nz = a < b ? -ch : sh * q, k = Math.min(a, b), vn = p.vx * nx + p.vz * nz; p.x += nx * k; p.z += nz * k; if (vn < 0) { p.vx -= vn * nx; p.vz -= vn * nz; }
+    }
     const H = sim.vehicles.hash, c = H.query(p.x, p.z, 7);
     for (let i = 0; i < c; i++) {
       const v = H.out[i]; if (p.y > v.y + v._t.height - 0.1 || p.y < v.y - 1.5) continue; const sh = Math.sin(v.heading), ch = Math.cos(v.heading), dx = p.x - v.x, dz = p.z - v.z, f = dx * sh - dz * ch, r = dx * ch + dz * sh, a = v._t.length / 2 + 0.36, b = v._t.width / 2 + 0.36; if (Math.abs(f) >= a || Math.abs(r) >= b) continue;

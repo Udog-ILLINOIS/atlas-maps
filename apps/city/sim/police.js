@@ -103,7 +103,7 @@ export class Police {
     if (eye && (this.sightT < 3 || this.matches() || W.stars >= 6 || (p.speed > 14 && p.vehicle !== null && this.nearCop < 30) || (this.nearCop < 7 && !p.mask))) { this.learn(this.observe(this.nearCop, {})); this.seen(); } else this.sightT += dt;
     if (this.sightT < 1.6) { const D = this.desc; this.setState(D.face || D.outfit ? 'identified' : 'unknown'); this.area(); this.resetTimer(); if (W.stars === 1 && p.vehicle !== null && p.speed > 7) { this.petty += dt; if (this.petty > 55 && !sim.live) this.escape(); } } // nobody chases a dented bumper across town
     else {
-      if ((W.stars >= 3 || (sim.live && W.stars === 2 && sim.playerVehicle)) && W.state === 'grey' && !this.reach && this.tick % (W.stars === 2 ? 240 : 120) === 0 && this.sighted()) { this.lkp.x = p.x; this.lkp.z = p.z; for (const u of this.units) if (u.state === 'go') u.rt = 0; this.area(); this.resetTimer(); }
+      if ((W.stars >= 3 || (sim.live && W.stars === 2 && sim.playerVehicle && W.searchArea && dist(p.x, p.z, W.searchArea.x, W.searchArea.z) < W.searchArea.r + 150 && Math.abs(sim.playerVehicle.speed) > 8 /* a car making off through the searched streets, not one parked or well away */)) && W.state === 'grey' && !this.reach && this.tick % (W.stars === 2 ? 240 : 120) === 0 && this.sighted()) { this.lkp.x = p.x; this.lkp.z = p.z; for (const u of this.units) if (u.state === 'go') u.rt = 0; this.area(); this.resetTimer(); }
       if (W.state !== 'grey' || this.reach) this.setState('search'); const a = W.searchArea, out = dist(p.x, p.z, a.x, a.z) > a.r; W.outside = out; W.timer -= dt * (out ? 1 : 0.35) * (this.anyKnown() && !this.descFits() ? 1.6 : 1);
       if (W.stars >= 6) W.timer = Math.max(W.timer, 1); if (W.timer <= 0) this.escape();
     }
