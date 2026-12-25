@@ -13,5 +13,6 @@ Failed/weak: 2-star escape from the scene 11/17/12 of 20 (target 65 % per city);
 Also weak: facades and many heights guessed, Chicago Theatre plain, wrong neighbourhood name at the Colosseum, measured shapes only US + mainland France, Photon place search silent from this box (~50 built-in places as fallback).
 Open for user: approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history; delete scheduled task "Atlas check-in" (deletion was blocked here).
 User feedback on the live version (Mac): extremely laggy, froze the Mac; Montrose: trees on fields, no field lines, none inside Wilson Track, no Cricket Hill; wants details for all labelled places.
-Next: round 2, six agents by area (UI/freeze guard, GPU, sim CPU, workers/network, ground/fields/hills, map+place details), due ~02:15Z; then full tests, a Montrose before/after, and ask to deploy.
+User approved (Dec 25): publish round 2 to the live link once it passes testing.
+Next: round 2, six agents by area (UI/freeze guard, GPU, sim CPU, workers/network, ground/fields/hills, map+place details), due ~02:15Z; then full tests, a Montrose before/after, and deploy.
 Browser jobs go through tools/turn.sh; city-live takes CITY_PORT and CITY_ONLY.
