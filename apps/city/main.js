@@ -19,7 +19,7 @@ import { Radio, STATIONS } from './ui/radio.js';
 import { spawn } from './ui/spawn.js';
 import { Interp } from './ui/interp.js';
 import { dispatchLine, newsLine } from './ui/dispatch.js';
-import { Governor, GpuTimer, START, ratioOf } from './ui/governor.js';
+import { Governor, GpuTimer, START, chipOf, ratioOf } from './ui/governor.js';
 import { Bot } from './ui/bot.js';
 import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
 import { openLive, LIVE_CREDIT } from '../../core/source.js';
@@ -61,8 +61,8 @@ const renderer = (() => { try { return new THREE.WebGLRenderer({ canvas, antiali
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 9000), rig = new CameraRig(camera);
 const touchy = matchMedia('(pointer: coarse)').matches;
 // Automatic quality: a modest start, then up or down by measured time (ui/governor.js).
-const software = (() => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return /swiftshader|llvmpipe|software|basic render/i.test(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return false; } })();
-const auto = new Governor({ level: software ? START.software : touchy ? START.touch : START.desktop, max: touchy ? 5 : undefined }), gpu = renderer && new GpuTimer(renderer.getContext());
+const chip = (() => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return chipOf(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return 'integrated'; } })(), software = chip === 'software';
+const auto = new Governor({ level: touchy && !software ? START.touch : START[chip], max: touchy ? 5 : undefined }), gpu = renderer && new GpuTimer(renderer.getContext());
 const qualityOf = () => (settings.quality === 'auto' ? auto.now.q : settings.quality);
 const pixelRatio = () => (settings.quality === 'auto' ? ratioOf(auto.now, devicePixelRatio, innerWidth, innerHeight) : Math.min(touchy ? 1.6 : 2, devicePixelRatio || 1)) * settings.resScale;
 function govern(dt, cpu) {

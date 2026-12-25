@@ -3,7 +3,16 @@
 export const LADDER = [ // q: the world's quality; px: largest pixel ratio; mp: largest picture in megapixels
   { q: 'low', px: 0.5, mp: 1 }, { q: 'low', px: 0.6, mp: 1.2 }, { q: 'low', px: 0.75, mp: 1.6 }, { q: 'low', px: 1, mp: 2.1 }, { q: 'med', px: 0.85, mp: 2.1 }, { q: 'med', px: 1, mp: 2.4 },
   { q: 'high', px: 1, mp: 2.4 }, { q: 'high', px: 1.25, mp: 3.7 }, { q: 'high', px: 1.6, mp: 5 }];
-export const START = { software: 1, touch: 3, desktop: 5 };
+export const START = { software: 1, integrated: 3, touch: 3, desktop: 5 };
+/** What draws, from the name the browser gives: 'software', 'integrated' (Intel and AMD graphics inside the processor, or a name that says nothing) or 'desktop'.
+ *  Only the start depends on it; measured time decides from there. Apple chips start as desktop, which is pixel ratio 1 too. */
+export function chipOf(name) {
+  const n = String(name || '').replace(/\((tm|r)\)/gi, ''); if (/swiftshader|llvmpipe|software|basic render/i.test(n)) return 'software';
+  if (/nvidia|geforce|quadro|\brtx\b|\bgtx\b|apple/i.test(n)) return 'desktop';
+  if (/\bintel\b/i.test(n)) return /\barc (pro )?[ab]\d{2,3}m?\b/i.test(n) && !/\d{3}[vtuh]\b/i.test(n) ? 'desktop' : 'integrated';
+  if (/radeon|\bamd\b|\bati\b/i.test(n)) return /radeon graphics|vega ([3-9]|1[01])\b|radeon (r[2-7] )?graphics|radeon \d{3}m\b/i.test(n) ? 'integrated' : 'desktop';
+  return 'integrated';
+}
 /** Pixel ratio to draw at for a window of w by h points. */
 export const ratioOf = (l, dpr, w, h) => Math.max(0.25, Math.min(dpr || 1, l.px, Math.sqrt(l.mp * 1e6 / Math.max(1, w * h))));
 const mid = a => { a.sort((x, y) => x - y); return a[a.length >> 1]; };
