@@ -1,6 +1,6 @@
 // Turns one cell of world data into geometry. Pure JS (no three.js, no DOM): runs in a Worker, on the main thread or in Node.
 import { earcut } from './earcut.js';
-import { WATER_Y, KERB, HF_N, D, district, clamp, hash1, inPoly, ringArea, ringBox, clipPoly, hit, offsetLine, outside, segDist, walkWidth, clipLine } from './worlddata.js';
+import { drain, WATER_Y, KERB, HF_N, D, district, clamp, hash1, inPoly, ringArea, ringBox, clipPoly, hit, offsetLine, outside, segDist, walkWidth, clipLine } from './worlddata.js';
 import { Geo, M, P, TREE } from './geo.js';
 import { building } from './buildings.js';
 
@@ -10,7 +10,7 @@ const strip = (ax, az, bx, bz, w) => { const dx = bx - ax, dz = bz - az, l = Mat
 const MARK = { motorway: 3, trunk: 3, primary: 3, secondary: 3, tertiary: 2, unclassified: 1, residential: 0 };
 const minor = r => r.kind === 'service' || r.kind === 'track' || r.kind === 'unknown';
 
-export function buildCellMesh(cell, T, { detail = true } = {}) {
+export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   const box = cell.box, [x0, z0, x1, z1] = box, W = x1 - x0, H = z1 - z0, cxm = (x0 + x1) / 2, czm = (z0 + z1) / 2;
   let rs = (cell.cx * 73856093 ^ cell.cy * 19349663) | 0; const rnd = () => { rs = rs + 0x6d2b79f5 | 0; let t = Math.imul(rs ^ rs >>> 15, rs | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   const g = new Geo(6000), b = new Geo(6000), d = new Geo(4000), trees = [], props = [], lamps = [], sigs = [];
@@ -24,10 +24,10 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
   const free = (x, z) => { const o = at(x, z); return o === 0 || o === 8; };
   occ.fill(4); for (const p of cell.land) stampPoly(p, 0);
   const lus = []; for (const t of around) for (const p of t.landuse) if (LU[p.kind] && hit(p.box, box)) { const c = clipPoly(p.rings, box); if (c) { lus.push([p, c]); stampPoly(c, LU[p.kind][2]); } }
-  for (const p of cell.wat) stampPoly(p, 4);
+  yield; for (const p of cell.wat) stampPoly(p, 4);
   const roads = T.solved.roads.filter(r => hit(r.box, box, r.w / 2 + 8)), paths = []; for (const t of around) for (const r of t.paths) if (hit(r.box, box, 4)) paths.push(r);
-  for (const r of paths) if (r.kind !== 'rail' && !r.bridge && !r.tunnel) for (let i = 0; i + 3 < r.pts.length; i += 2) stampSeg(r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3], 1.6, 7);
-  for (const pass of [1, 0]) for (const r of roads) if (r.lev >= 0) { const ww = r.lev ? 0 : walkWidth(r, dist); if (pass && !ww) continue; for (let i = 0; i + 3 < r.pts.length; i += 2) stampSeg(r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3], r.w / 2 + (pass ? ww : .3), pass ? 3 : 2); }
+  yield; for (const r of paths) if (r.kind !== 'rail' && !r.bridge && !r.tunnel) for (let i = 0; i + 3 < r.pts.length; i += 2) stampSeg(r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3], 1.6, 7);
+  yield; for (const pass of [1, 0]) for (const r of roads) if (r.lev >= 0) { const ww = r.lev ? 0 : walkWidth(r, dist); if (pass && !ww) continue; for (let i = 0; i + 3 < r.pts.length; i += 2) stampSeg(r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3], r.w / 2 + (pass ? ww : .3), pass ? 3 : 2); }
   const blds = []; for (const t of around) for (const q of t.buildings) if (hit(q.box, box)) { stampPoly(q.rings, 1); if (own(q.cx, q.cz)) blds.push(q); }
 
   // ---- ground primitives
@@ -44,13 +44,13 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
 
   // ---- terrain. How paved it is follows building coverage and district
   const UN = 9, urb = new Float32Array(UN * UN), baseU = [.12, .8, .97, .85, .72, .42, .35, .7, .55, .85, .1, .1][dist];
-  for (let j = 0; j < UN; j++) for (let i = 0; i < UN; i++) { let n = 0, c = 0; for (let q = -9; q <= 9; q += 2) for (let k = -9; k <= 9; k += 2) { const a = Math.round(i * (ON - 1) / 8) + k, e = Math.round(j * (ON - 1) / 8) + q; if (a < 0 || e < 0 || a >= ON || e >= ON) continue; n++; const o = occ[e * ON + a]; c += o === 1 ? 1 : o === 5 ? .4 : 0; } urb[j * UN + i] = clamp(baseU * (.55 + 1.5 * c / Math.max(1, n)), 0, 1); }
+  yield; for (let j = 0; j < UN; j++) for (let i = 0; i < UN; i++) { let n = 0, c = 0; for (let q = -9; q <= 9; q += 2) for (let k = -9; k <= 9; k += 2) { const a = Math.round(i * (ON - 1) / 8) + k, e = Math.round(j * (ON - 1) / 8) + q; if (a < 0 || e < 0 || a >= ON || e >= ON) continue; n++; const o = occ[e * ON + a]; c += o === 1 ? 1 : o === 5 ? .4 : 0; } urb[j * UN + i] = clamp(baseU * (.55 + 1.5 * c / Math.max(1, n)), 0, 1); }
   const uAt = (x, z) => { const u = clamp((x - x0) / W * 8, 0, 7.999), v = clamp((z - z0) / H * 8, 0, 7.999), i = u | 0, j = v | 0, f = u - i, e = v - j; return 255 * ((urb[j * UN + i] * (1 - f) + urb[j * UN + i + 1] * f) * (1 - e) + (urb[(j + 1) * UN + i] * (1 - f) + urb[(j + 1) * UN + i + 1] * f) * e); };
   if (cell.hf) {
     const n = HF_N + 1, h = cell.hf, s = g.n, be = []; for (const t of around) for (const p of t.landuse) if ((p.kind === 'beach' || p.kind === 'sand') && hit(p.box, box, 40)) be.push(p.rings);
     const sd = (x, z) => { let m = 1e9, inn = false; for (const q of be) { if (inPoly(q, x, z)) inn = true; for (const r of q) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; m = Math.min(m, segDist(x, z, r[i], r[i + 1], r[j], r[j + 1])); } } return inn ? m : -m; };
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-      const k = j * n + i, x = x0 + W * i / HF_N, z = z0 + H * j / HF_N, hx = (h[k + (i < HF_N ? 1 : 0)] - h[k - (i ? 1 : 0)]) / (W / HF_N * (i && i < HF_N ? 2 : 1)), hz = (h[k + (j < HF_N ? n : 0)] - h[k - (j ? n : 0)]) / (H / HF_N * (j && j < HF_N ? 2 : 1)), l = Math.hypot(hx, 1, hz), e = h[k] < -.05 ? Math.max(sd(x, z), 1) : sd(x, z);
+      if (!(i & 15)) yield; const k = j * n + i, x = x0 + W * i / HF_N, z = z0 + H * j / HF_N, hx = (h[k + (i < HF_N ? 1 : 0)] - h[k - (i ? 1 : 0)]) / (W / HF_N * (i && i < HF_N ? 2 : 1)), hz = (h[k + (j < HF_N ? n : 0)] - h[k - (j ? n : 0)]) / (H / HF_N * (j && j < HF_N ? 2 : 1)), l = Math.hypot(hx, 1, hz), e = h[k] < -.05 ? Math.max(sd(x, z), 1) : sd(x, z);
       gv(x, h[k], z, x, z, M.BEACH, 0, uAt(x, z), clamp(128 + e * 10, 0, 255), -hx / l, 1 / l, -hz / l);
     }
     for (let j = 0; j < HF_N; j++) for (let i = 0; i < HF_N; i++) { const a = s + j * n + i; g.t[0].push(a, a + n, a + 1, a + 1, a + n, a + n + 1); }
@@ -69,15 +69,15 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
       if (rnd() < .72) { const big = Ld > 9.5 && rnd() < .55, o = big ? 3.6 : 2.6; props.push(x + nx * (Ld * .55 + 1) - nz * o, WATER_Y, z + nz * (Ld * .55 + 1) + nx * o, an + Math.PI / 2, .9 + .2 * rnd(), big ? P.YACHT : P.BOAT, rnd() * 255 | 0); }
     }
   }
-  for (const [p, c] of lus) {
+  yield; for (const [p, c] of lus) { yield;
     const [mat, lay] = LU[p.kind]; if (cell.hf && (p.kind === 'beach' || p.kind === 'sand')) continue; const pier = p.kind === 'pier';
     flat(c, mat, lay, pier ? .25 : 0, hash1(ringBox(p.rings[0])[0] * 7 | 0) * 255);
     if (pier) for (const r of c) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); if (l > .1) wall(r[i], r[i + 1], r[j], r[j + 1], .25, .25, -.35, -.35, (r[j + 1] - r[i + 1]) / l, -(r[j] - r[i]) / l, M.DECK, 60); }
   }
-  for (const p of cell.wat.slice(0, cell.nw)) { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3); }
+  yield; for (const p of cell.wat.slice(0, cell.nw)) { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3); }
   const zeb = [];
   // paths and rail (the elevated people mover gets its own concrete guideway)
-  for (const r of paths) {
+  yield; for (const r of paths) { yield;
     const rail = r.kind === 'rail'; if (r.tunnel || r.bridge && !rail) continue; const w = (rail ? 3 : r.kind === 'cycleway' ? 2.6 : r.kind === 'pedestrian' ? Math.max(4, r.w) : Math.max(1.8, r.w || 0)) / 2, L = offsetLine(r.pts, -w), R = offsetLine(r.pts, w), el = r.bridge ? 6.4 * r.bridge : 0, p1 = r.kind === 'cycleway' ? 1 : 0; let s = 0;
     for (let i = 0; i + 3 < r.pts.length; i += 2) {
       const l = Math.hypot(r.pts[i + 2] - r.pts[i], r.pts[i + 3] - r.pts[i + 1]);
@@ -94,7 +94,7 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
   function under(q, y, y2) { quad(q, [y, y, y2, y2], M.CONC, 0, 0, 0, q, -1); }
 
   // ---- roads
-  for (const r of roads) {
+  yield; for (const r of roads) { yield;
     const p = r.pts, y = r.y, w = r.w / 2, svc = minor(r), lay = svc ? 5 : 6, n = p.length / 2; if (r.lev < 0) { tunnel(r); continue; }
     const L = offsetLine(p, -w), R = offsetLine(p, w), acc = [0]; for (let i = 1; i < n; i++) acc.push(acc[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]));
     const lanes = clamp(r.lanes, 1, 10), mk = MARK[r.kind] ?? 0, big = r.kind === 'motorway' || r.kind === 'trunk' || r.link; let stripes = null, cont;
@@ -127,9 +127,9 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
     }
   }
   function tunnel(r) { const p = r.pts, w = r.w / 2 + .5, L = offsetLine(p, -w), R = offsetLine(p, w); for (let i = 0; i + 3 < p.length; i += 2) { const e = i + 2; if (!own((p[i] + p[e]) / 2, (p[i + 1] + p[e + 1]) / 2)) continue; const ya = r.y[i / 2], yb = r.y[i / 2 + 1], dx = p[e] - p[i], dz = p[e + 1] - p[i + 1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, q = [L[i], L[i + 1], R[i], R[i + 1], R[e], R[e + 1], L[e], L[e + 1]], ha = Math.min(-.1, ya + 5), hb = Math.min(-.1, yb + 5); quad(q, [ya, ya, yb, yb], M.ASPHALT, 6, 2, 0, [0, -w, 0, w, l, w, l, -w]); if (Math.max(ya, yb) < -.3) { wall(q[0], q[1], q[6], q[7], ha, hb, ya, yb, nx, nz, M.CONC, 2); wall(q[2], q[3], q[4], q[5], ha, hb, ya, yb, -nx, -nz, M.CONC, 2); under(q, ha, hb); } } }
-  for (const q of T.parapets) if (own((q[0] + q[3]) / 2, (q[2] + q[5]) / 2)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .14, nz = dx / l * .14, h = .92; for (const o of [1, -1]) wall(q[0] + nx * o, q[2] + nz * o, q[3] + nx * o, q[5] + nz * o, q[1] + h, q[4] + h, q[1] - .05, q[4] - .05, nx / .14 * o, nz / .14 * o, M.CONC, 3); quad([q[0] - nx, q[2] - nz, q[0] + nx, q[2] + nz, q[3] + nx, q[5] + nz, q[3] - nx, q[5] - nz], [q[1] + h, q[1] + h, q[4] + h, q[4] + h], M.CONC, 0, 3, 0, [0, 0, 0, .3, l, .3, l, 0]); }
+  yield; for (const q of T.parapets) if (own((q[0] + q[3]) / 2, (q[2] + q[5]) / 2)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .14, nz = dx / l * .14, h = .92; for (const o of [1, -1]) wall(q[0] + nx * o, q[2] + nz * o, q[3] + nx * o, q[5] + nz * o, q[1] + h, q[4] + h, q[1] - .05, q[4] - .05, nx / .14 * o, nz / .14 * o, M.CONC, 3); quad([q[0] - nx, q[2] - nz, q[0] + nx, q[2] + nz, q[3] + nx, q[5] + nz, q[3] - nx, q[5] - nz], [q[1] + h, q[1] + h, q[4] + h, q[4] + h], M.CONC, 0, 3, 0, [0, 0, 0, .3, l, .3, l, 0]); }
   // sidewalks: a slab with kerb faces
-  for (let i = 0, A = T.walks; i < A.length; i += 8) {
+  yield; for (let i = 0, A = T.walks; i < A.length; i += 8) { yield;
     let ax = A[i], az = A[i + 1], ya = A[i + 2], bx = A[i + 3], bz = A[i + 4], yb = A[i + 5]; const w = A[i + 6], sd = A[i + 7]; if (!own((ax + bx) / 2, (az + bz) / 2)) continue; const l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, nx = -uz, nz = ux; ax -= ux * .12; az -= uz * .12; bx += ux * .12; bz += uz * .12; if (cell.hf) { const o = Math.max(0, hfAt((ax + bx) / 2, (az + bz) / 2)); ya += o; yb += o; }
     const q = strip(ax, az, bx, bz, w); quad(q, [ya, ya, yb, yb], M.WALK, 7, dist === D.DECO ? 1 : dist === D.DOWNTOWN ? 2 : 0, 0, [0, -w * sd, 0, w * sd, l, w * sd, l, -w * sd]);
     wall(q[0], q[1], q[6], q[7], ya, yb, ya - KERB, yb - KERB, -nx, -nz, M.KERB); wall(q[2], q[3], q[4], q[5], ya, yb, ya - KERB, yb - KERB, nx, nz, M.KERB); wall(q[0], q[1], q[2], q[3], ya, ya, ya - KERB, ya - KERB, -ux, -uz, M.KERB); wall(q[4], q[5], q[6], q[7], yb, yb, yb - KERB, yb - KERB, ux, uz, M.KERB);
@@ -137,7 +137,7 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
   // junctions: crosswalks, stop lines, signal masts
   const sigPts = []; for (const t of around) for (const s of t.signals) if (hit([s.x, s.z, s.x, s.z], box, 40)) sigPts.push(s);
   const remaining = (p, k, dir) => { let s = 0; for (let i = k; dir > 0 ? i < p.length / 2 - 1 : i > 0; i += dir) { s += Math.hypot(p[2 * (i + dir)] - p[2 * i], p[2 * (i + dir) + 1] - p[2 * i + 1]); if (s > 60) break; } return s; };
-  for (const J of T.solved.joints) {
+  yield; for (const J of T.solved.joints) { yield;
     if (!own(J.x, J.z)) continue; const lit = sigPts.some(s => Math.hypot(s.x - J.x, s.z - J.z) < 26); let main = 0; for (const [r] of J.arms) main = Math.max(main, MARK[r.kind] ?? 0); const walky = [D.DECO, D.DOWNTOWN, D.ARTS, D.EDGE].includes(dist); if (!lit && !(walky && main > 1)) continue;
     for (const [r, k, dir] of J.arms) {
       const p = r.pts, n = p.length / 2, kn = clamp(k + dir * 2, 0, n - 1); let dx = p[2 * kn] - J.x, dz = p[2 * kn + 1] - J.z; const l = Math.hypot(dx, dz); if (l < 9 || r.y[k] > .3) continue; dx /= l; dz /= l;
@@ -149,12 +149,12 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
     }
   }
 
-  for (const q of blds) building(q, b, detail ? d : null, { dist: district(q.cx, q.cz), T, lamps });
+  yield; for (const q of blds) { yield; building(q, b, detail ? d : null, { dist: district(q.cx, q.cz), T, lamps }); }
 
   // ---- street furniture and planting
   const lampAt = (x, z, h, deco, y = 0) => { props.push(x, y, z, h, 1, deco ? P.DECOLAMP : P.LAMP, rnd() * 255 | 0); if (deco) lamps.push(x, y + 4.1, z, 1.0, .74, .45, 10, 0); else lamps.push(x + Math.sin(h) * 2.1, y + 8.1, z - Math.cos(h) * 2.1, 1.0, .80, .56, 17, 0); };
-  for (const t of around) for (const l of t.lamps) if (own(l.x, l.z) && at(l.x, l.z) !== 1 && at(l.x, l.z) !== 2) { let h = 0, m = 40; for (const r of near(l.x, l.z)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const ax = r.pts[i], az = r.pts[i + 1], dx = r.pts[i + 2] - ax, dz = r.pts[i + 3] - az, tt = clamp(((l.x - ax) * dx + (l.z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1), ex = ax + dx * tt - l.x, ez = az + dz * tt - l.z, e = Math.hypot(ex, ez); if (e < m) { m = e; h = Math.atan2(ex, -ez); } } lampAt(l.x, l.z, h, m > 14); }
-  for (const r of roads) {
+  yield; for (const t of around) for (const l of t.lamps) if (own(l.x, l.z) && at(l.x, l.z) !== 1 && at(l.x, l.z) !== 2) { let h = 0, m = 40; for (const r of near(l.x, l.z)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const ax = r.pts[i], az = r.pts[i + 1], dx = r.pts[i + 2] - ax, dz = r.pts[i + 3] - az, tt = clamp(((l.x - ax) * dx + (l.z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1), ex = ax + dx * tt - l.x, ez = az + dz * tt - l.z, e = Math.hypot(ex, ez); if (e < m) { m = e; h = Math.atan2(ex, -ez); } } lampAt(l.x, l.z, h, m > 14); }
+  yield; for (const r of roads) { yield;
     if (r.lev < 0) continue; const el = r.lev > 0, st = !el && !r.link && !minor(r) && r.kind !== 'motorway', hw = r.kind === 'motorway' || r.kind === 'trunk' || el; if (!st && !hw) continue;
     const p = r.pts, dd = district(p[0], p[1]), ww = walkWidth(r, dd), palmy = [D.DECO, D.BEACHN, D.DOWNTOWN, D.EDGE, D.ISLAND].includes(dd) || r.kind === 'primary' || r.kind === 'secondary', deco = dd === D.DECO && r.kind !== 'primary' && !el, gap = deco ? 24 : r.kind === 'residential' ? 44 : 34, tg = palmy ? 11 : 15; let s = hash1(r.id) * 20;
     for (let i = 0; i + 3 < p.length; i += 2) {
@@ -172,9 +172,9 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
       } s += l;
     }
   }
-  for (const t of around) for (const q of t.trees) if (own(q.x, q.z)) { const o = at(q.x, q.z); if (o === 1 || o === 2 || o === 4) continue; const h = hash1(q.x * 13 + q.z * 7 | 0); trees.push(q.x, 0, q.z, h * 40, .8 + h * .5, [D.DECO, D.BEACHN, D.DOWNTOWN].includes(dist) ? (h < .7 ? TREE.COCO : TREE.ROYAL) : h < .5 ? TREE.OAK : h < .75 ? TREE.SABAL : TREE.COCO, h); }
+  yield; for (const t of around) for (const q of t.trees) if (own(q.x, q.z)) { const o = at(q.x, q.z); if (o === 1 || o === 2 || o === 4) continue; const h = hash1(q.x * 13 + q.z * 7 | 0); trees.push(q.x, 0, q.z, h * 40, .8 + h * .5, [D.DECO, D.BEACHN, D.DOWNTOWN].includes(dist) ? (h < .7 ? TREE.COCO : TREE.ROYAL) : h < .5 ? TREE.OAK : h < .75 ? TREE.SABAL : TREE.COCO, h); }
   const dens = [1, .5, .22, .4, .22, .7, .8, .25, .8, .1, 1.25, 1.5][dist] * 300, golf = lus.some(u => /golf|fairway/.test(u[0].kind)); // gardens, parks, woods
-  for (let k = 0; k < 1400; k++) {
+  yield; for (let k = 0; k < 1400; k++) { yield;
     const x = x0 + W * rnd(), z = z0 + H * rnd(), o = at(x, z), h = rnd(), sc = .7 + rnd() * .6; if (o === 9) { trees.push(x, cell.hf ? hfAt(x, z) : 0, z, h * 40, sc, h < .6 ? TREE.OAK : h < .8 ? TREE.BUSH : TREE.SABAL, h); continue; }
     if (o !== 0 && o !== 8 || k > (o === 8 ? golf ? 420 : 640 : dens)) continue; if (!free(x + 2, z) || !free(x - 2, z) || !free(x, z + 2) || !free(x, z - 2)) { if (o === 0 && h < .7) trees.push(x, 0, z, h * 40, .6 + h, TREE.BUSH, h); continue; }
     trees.push(x, 0, z, h * 40, sc, h < .34 ? TREE.OAK : h < .5 ? TREE.COCO : h < .66 ? TREE.SABAL : h < .72 ? TREE.ROYAL : TREE.BUSH, rnd());
@@ -186,12 +186,13 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
   if (dist === D.PORT) for (let j = 0; j < 80; j++) for (let i = 0; i < 16; i++) { const gz = Math.floor(z0 / 3.1) + j, gx = Math.floor(x0 / 13.4) + i, x = (gx + .5) * 13.4, z = (gz + .5) * 3.1; if (x < x0 || x >= x1 || z < z0 || z >= z1 || gz % 9 === 0 || gz % 9 === 1 || gx % 6 === 0 || hash1((gz / 9 | 0) * 31 + (gx / 6 | 0) * 7) < .38) continue; let ok = hash1(gx * 97 + gz) < .93; for (const [a, e] of [[-6.5, 0], [6.5, 0], [0, -1.5], [0, 1.5], [0, 0]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, hash1(gx * 13 + gz * 57) * 255 | 0); }
   return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), lamps: Float32Array.from(lamps), sigs: Float32Array.from(sigs) };
 }
+export const buildCellMesh = (...a) => drain(buildCellMeshG(...a));
 
 /** Whole-city backdrop: land, large landuse, main roads and tall buildings from coarse tiles. */
-export function buildFar(tiles, box) {
+export function* buildFarG(tiles, box) {
   const g = new Geo(8000), b = new Geo(16000), own = [], FL = { park: M.PARK, grass: M.PARK, golf: M.FAIR, beach: M.SAND, sand: M.SAND, wood: M.WOOD, forest: M.WOOD, scrub: M.WOOD, cemetery: M.PARK, airport: M.PARK };
   const put = (rings, mat, lay, y) => { const f = [], hs = []; for (const r of rings) { if (f.length) hs.push(f.length / 2); for (const v of r) f.push(v); } const t = earcut(f, hs.length ? hs : null), s = g.n; for (let i = 0; i < f.length; i += 2) g.v(f[i], y, f[i + 1], 0, 1, 0, f[i], f[i + 1], mat, lay, 110, 0); for (let i = 0; i < t.length; i += 3) { const a = t[i], e = t[i + 1], k = t[i + 2]; if ((f[2 * e] - f[2 * a]) * (f[2 * k + 1] - f[2 * a + 1]) - (f[2 * e + 1] - f[2 * a + 1]) * (f[2 * k] - f[2 * a]) > 0) g.t[lay].push(s + a, s + k, s + e); else g.t[lay].push(s + a, s + e, s + k); } };
-  for (const t of tiles) {
+  yield; for (const t of tiles) { yield;
     for (const p of t.earth) put(p.rings, M.LAND, 0, -.06); for (const p of t.water) if (p.kind !== 'ocean' && Math.abs(ringArea(p.rings[0])) > 3000) put(p.rings, M.CANAL, 3, -.05);
     for (const p of t.landuse) if (FL[p.kind] !== undefined && Math.abs(ringArea(p.rings[0])) > 9000) put(p.rings, FL[p.kind], 1, -.05);
     for (const r of t.roads) { if (!/motorway|trunk|primary|secondary|tertiary/.test(r.kind) || r.tunnel) continue; const w = Math.max(r.w / 2, 4), L = offsetLine(r.pts, -w), R = offsetLine(r.pts, w), y = r.bridge ? 5 * r.bridge : 0; for (let i = 0; i + 3 < r.pts.length; i += 2) { const s = g.n, q = [L[i], L[i + 1], R[i], R[i + 1], R[i + 2], R[i + 3], L[i + 2], L[i + 3]]; for (let k = 0; k < 4; k++) g.v(q[2 * k], y, q[2 * k + 1], 0, 1, 0, q[2 * k], q[2 * k + 1], M.ASPHALT, 5, 2, 1); g.t[5].push(s, s + 2, s + 1, s, s + 3, s + 2); } }
@@ -199,3 +200,4 @@ export function buildFar(tiles, box) {
   }
   const B = b.done(true), cen = new Float32Array(B.n * 2); for (let i = 0; i < own.length; i += 4) for (let k = own[i]; k < own[i + 1]; k++) { cen[2 * k] = own[i + 2]; cen[2 * k + 1] = own[i + 3]; } B.cen = cen; return { box, ground: g.done(false), build: B };
 }
+export const buildFar = (...a) => drain(buildFarG(...a));

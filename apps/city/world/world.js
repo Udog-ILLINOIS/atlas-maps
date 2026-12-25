@@ -5,6 +5,7 @@ import { Sky, WEATHER } from './sky.js';
 import { PhysIndex, cellAt, tileBox, CZ, WATER_Y } from './worlddata.js';
 import { groundMaterial, buildMaterial, staticDepth, waterMaterial, waterGeometry, splatMaterial, glowMaterial, rainMaterial } from './materials.js';
 import { PropField, signAtlas } from './props.js';
+import { getBase } from '../../../core/load.js';
 import { Post } from './post.js';
 import { Entities } from './entities.js';
 
@@ -19,12 +20,16 @@ const key = (x, y) => x * 1048576 + y;
 class Pool { // worker pool with tile affinity; falls back to the main thread
   constructor(n, base) { this.id = 0; this.wait = new Map(); this.w = []; this.busy = []; this.n = n; this.base = base; }
   async start() {
-    if (this.n > 0 && typeof Worker !== 'undefined') try {
-      for (let i = 0; i < this.n; i++) { const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.onmessage = e => this.got(i, e.data); w.onerror = e => { this.dead = e.message || 'worker error'; for (const [, p] of this.wait) p.no(new Error(this.dead)); this.wait.clear(); }; this.w.push(w); this.busy.push(0); }
-      await Promise.race([Promise.all(this.w.map((_, i) => this.send(i, 'init', [this.base]))), new Promise((_, no) => setTimeout(() => no(new Error('worker start timeout')), 15000))]); return;
-    } catch (e) { console.warn('mesh workers unavailable, using the main thread:', e.message); this.w.forEach(w => w.terminate()); }
-    this.w = []; this.busy = [0]; this.jobs = await import('./jobs.js'); await this.jobs.init(this.base);
+    let blob; const ways = [() => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }), () => new Worker(blob)]; // the second way works inside sandboxed frames whose origin is opaque
+    if (this.n > 0 && typeof Worker !== 'undefined') for (const make of ways) try {
+      if (make === ways[1]) blob = await (await import('./inline-worker.js')).inlineWorkerURL(new URL('./worker.js', import.meta.url).href); this.w = []; this.busy = []; await new Promise((ok, no) => { for (let i = 0; i < this.n; i++) { const w = make(); this.w.push(w); this.busy.push(0); w.onmessage = e => this.got(i, e.data); w.onerror = e => { e.preventDefault?.(); no(new Error(e.message || 'worker error')); for (const [, p] of this.wait) p.no(new Error('worker error')); this.wait.clear(); }; } setTimeout(() => no(new Error('worker start timeout')), 12000); Promise.all(this.w.map((_, i) => this.send(i, 'init', [this.base]))).then(ok, no); }); this.mode = make === ways[0] ? 'worker' : 'blob worker'; return;
+    } catch (e) { this.why = e.message; this.w.forEach(w => w.terminate()); this.wait.clear(); }
+    this.mode = 'main thread'; this.w = []; this.busy = [0]; this.jobs = await import('./jobs.js'); this.jobs.setRunner(g => this.slice(g)); await this.jobs.init(this.base);
   }
+  // main-thread mode: generators advance only inside a per-frame allowance that update() refills
+  slice(g) { return new Promise((ok, no) => { (this.gens ||= []).push({ g, ok, no }); if (!this.kick) this.kick = setTimeout(() => this.idle(), 120); }); }
+  idle() { this.kick = 0; this.tick(12); if (this.gens?.length) this.kick = setTimeout(() => this.idle(), 120); }
+  tick(ms) { const L = this.gens; if (!L || !L.length) return; const t0 = performance.now(); while (L.length) { const q = L[0]; try { let r; do r = q.g.next(); while (!r.done && performance.now() - t0 < ms); if (!r.done) return; L.shift(); q.ok(r.value); return; } catch (e) { L.shift(); q.no(e); } } }
   got(i, { id, r, e }) { this.busy[i]--; const p = this.wait.get(id); this.wait.delete(id); if (p) e ? p.no(new Error(e)) : p.ok(r); }
   send(i, fn, args) { this.busy[i]++; const id = ++this.id; return new Promise((ok, no) => { this.wait.set(id, { ok, no }); this.w[i].postMessage({ id, fn, args }); }); }
   slot(tile) { if (!this.w.length) return this.busy[0] < 1 ? 0 : -1; const a = tile % this.w.length; if (this.busy[a] < 2) return a; for (let i = 0; i < this.w.length; i++) if (this.busy[i] < 1) return i; return -1; }
@@ -38,7 +43,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   const sky = new Sky(renderer, scene, Q), post = new Post(renderer, Q), stats = { drawCalls: 0, triangles: 0, chunks: 0, loadMs: 0, updateMs: 0, uploadMs: 0, queued: 0, bytes: 0, latency: [], scale: 1 };
   const mats = { g: groundMaterial(Q), b: buildMaterial(Q), gf: groundMaterial(Q, true), bf: buildMaterial(Q, true), depth: staticDepth(), water: waterMaterial(Q) }; for (const m of [mats.b, mats.bf]) m.side = THREE.DoubleSide;
   const shadowScene = new THREE.Scene(); shadowScene.matrixWorldAutoUpdate = false; const statics = new THREE.Group(); statics.matrixAutoUpdate = false; scene.add(statics);
-  const base = dataBase || new URL('../../../data/out/', import.meta.url).href, pool = new Pool(options.workers ?? Math.min(Q.workers, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)), base); await pool.start();
+  const base = dataBase || getBase(), pool = new Pool(options.workers ?? Math.min(Q.workers, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)), base); await pool.start();
 
   // ---- GPU buffers are filled by hand so that uploads can be sliced to a time budget
   const uploads = []; let bytes = 0;
@@ -79,7 +84,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     want.sort((p, q) => q[0] - p[0]); for (const c of [...cells.values()]) { const d = distBox(c.box, x, z); c.dist = d; if (d > R + 320 && c.state !== 'loading') c.dying ? 0 : c.state === 'live' ? c.dying = true : drop(c); else if (d < R + 200) c.dying = false; }
   }
   function dispatch() {
-    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: 0 }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
+    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: distBox(cellBox(i, j), fx0.x, fx0.z) }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
   }
 
   // ---- far city, sea map, water
@@ -139,9 +144,9 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     const x = focus.x, z = focus.z; if (fx0) { const k = Math.min(1, dt * 3); if (focus.vx !== undefined) speed = { x: focus.vx, z: focus.vz }; else if (dt > 0) { const vx = (x - fx0.x) / dt, vz = (z - fx0.z) / dt; if (Math.hypot(vx, vz) < 150) { speed.x += (vx - speed.x) * k; speed.z += (vz - speed.z) * k; } } } fx0 = { x, z }; last = fx0;
     // near/far for this altitude
     const eye = camera.position; const nr = .18 + Math.max(0, eye.y - 6) * .012; if (Math.abs(camera.near - nr) > nr * .15 || camera.far !== farOff) { camera.near = nr; camera.far = farOff; camera.updateProjectionMatrix(); }
-    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch();
+    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch(); pool.tick(waiters.length ? 24 : opt.sliceMs || 4);
     // time-sliced upload; geometry objects are only created while there is budget left
-    const b0 = performance.now(), B = opt.timeSlice ? opt.budgetMs * (waiters.length ? Math.max(1, Math.min(8, dt / .016)) : 1) : 1e9; arrived.sort((p, q) => q.dist - p.dist); pump(B); while (arrived.length && (performance.now() - b0 < B * .6) && uploads.length < 40) { const a = arrived.pop(); if (a.state !== 'phys') continue; materialise(a); pump(Math.max(0, B - (performance.now() - b0))); }
+    const b0 = performance.now(); let B = opt.timeSlice ? opt.budgetMs * (waiters.length ? Math.max(1, Math.min(8, dt / .016)) : 1) : 1e9; arrived.sort((p, q) => q.dist - p.dist); pump(B); while (arrived.length && (performance.now() - b0 < B * .6) && uploads.length < 40) { const a = arrived.pop(); if (a.state !== 'phys') continue; materialise(a); pump(Math.max(0, B - (performance.now() - b0))); }
     sky.update(dt); U.uEye.value.copy(eye); entities.sync(state, dt, clock);
     for (let i = waiters.length - 1; i >= 0; i--) { const w = waiters[i]; if (w.test()) { waiters.splice(i, 1); w.ok(); } }
     stats.chunks = cells.size; stats.queued = want.length + inflight + arrived.length; stats.bytes = bytes; stats.updateMs = performance.now() - t0; curFrame = stats.updateMs; stats.dt = dt;
@@ -150,7 +155,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     camera.updateMatrixWorld(); PV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(PV); sky.inv.value.copy(PV).invert(); const eye = U.uEye.value.setFromMatrixPosition(camera.matrixWorld), wet = U.uWet.value > .05;
     for (const c of [...cells.values()]) {
       if (c.state !== 'live') continue; if (c.dying) { c.fade -= dt * 1.5; if (c.fade <= 0) { drop(c); continue; } } else if (c.fade < 1) c.fade = Math.min(1, c.fade + dt * (c.dist < 60 ? 6 : 1.6)); const b = c.box, d = distBox(b, eye.x, eye.z); bx.min.set(b[0] - 25, -5, b[1] - 25); bx.max.set(b[2] + 25, c.top + 30, b[3] + 25); const v = frustum.intersectsBox(bx); setMask(c, Math.round(c.fade * 255), Math.round(c.fade * 255));
-      if (c.g) { c.g.visible = v; setFade(c.g, c.fade, 0); } if (c.b) { c.b.visible = v; setFade(c.b, c.fade, 0); c.b.renderOrder = 5 + Math.min(6, d / 200 | 0); c.d && (c.d.renderOrder = c.b.renderOrder); } const dd = Math.max(0, Math.min(1, (Q.detail - Math.hypot(d, eye.y * .7)) / 70)) * c.fade; if (c.d) { c.d.visible = v && dd > 0; setFade(c.d, dd, 0); }
+      if (c.g) { c.g.visible = v; setFade(c.g, c.fade, 0); } if (c.b) { c.b.visible = v; setFade(c.b, c.fade, 0); c.b.renderOrder = 5 + Math.min(6, d / 200 | 0); c.d && (c.d.renderOrder = c.b.renderOrder); } const dd = Math.max(0, Math.min(1, (Q.detail - Math.hypot(d, eye.y * .7)) / 30)) * c.fade; if (c.d) { c.d.visible = v && dd > 0; setFade(c.d, dd, 0); }
       const L = d < 170 && (wet || true); for (const o of [c.b, c.d]) if (o) L ? o.layers.enable(1) : o.layers.disable(1);
     }
     for (const f of fars) { const b = f.box; bx.min.set(b[0], -5, b[1]); bx.max.set(b[2], 330, b[3]); const v = f.live && frustum.intersectsBox(bx); if (f.g) f.g.visible = v; if (f.b) f.b.visible = v; }
@@ -167,7 +172,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   const whenReady = (x, z, r = 250) => new Promise(ok => { planT = 0; waiters.push({ x, z, r, ok, test: () => { const a = cellAt(x - r, z - r), b = cellAt(x + r, z + r); for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) if (distBox(cellBox(i, j), x, z) < r) { const c = cells.get(key(i, j)); if (!c || c.state !== 'live') return false; } return true; } }); });
   let readyOk; const ready = new Promise(ok => { readyOk = ok; }); waiters.push({ ok: () => readyOk(), test: () => { const p = fx0; if (!p) return false; const c = cells.get(key(...cellAt(p.x, p.z))); if (!c || c.state !== 'live') return false; for (const q of cells.values()) if (q.dist < 200 && q.state !== 'live') return false; return want.every(w => distBox(cellBox(w[1], w[2]), p.x, p.z) > 200); } });
   return {
-    update, render, ready, whenReady, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt, mats, field,
+    update, render, ready, whenReady, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt, mats, field, pool,
     setTimeOfDay(s) { sky.time = ((s % 86400) + 86400) % 86400; }, setWeather(w, snap) { sky.setWeather(w); if (snap) sky.snap(); }, lockSky(v) { todLocked = v; }, setSize(w, h, dpr = 1) { W = Math.round(w * dpr); Hh = Math.round(h * dpr); renderer.setPixelRatio(1); renderer.setSize(W, Hh, false); }, lightning: () => sky.strike,
     setQuality(q) { const n = QUALITY[q]; if (!n) return; const keep = Q; Q = Object.assign(Q, n); void keep; post.q = Q; post.w = 0; for (const m of [mats.g, mats.b, mats.gf, mats.bf, field.mat]) { m.defines.SH_TAPS = Q.taps; m.needsUpdate = true; } for (const s of SH) { s.rt.setSize(Q.sh, Q.sh); s.c.set(1e9, 0, 0); } U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); lightRT.setSize(Q.light, Q.light); planT = 0; propsDirty = true; quality = q; }, get quality() { return quality; },
     dispose() { for (const c of [...cells.values()]) drop(c); pool.w.forEach(w => w.terminate()); },

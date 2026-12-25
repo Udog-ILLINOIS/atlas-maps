@@ -244,6 +244,7 @@ export class Router {
   }
   roadName(e) { return roadLabel(this, e); }
   // ---- read-only view for the game ----
+  // allowedNext() knows every pairwise rule (one-way, banned turns, U-turns) but not bans over three roads ("no left after coming from X"); routes do honour those.
   get graph() {
     if (this._graph) return this._graph; const g = this.car, t = g.base, xy = new Float32Array(2 * g.nodeCount), X = v => OX + v * KX, Y = v => OY + v * KY;
     for (let l = 0; l < t.linkCount; l++) { const s = t.ptFirst[l], e = t.ptFirst[l + 1] - 1; xy[2 * t.from[l]] = X(t.px[s]); xy[2 * t.from[l] + 1] = Y(t.py[s]); xy[2 * t.to[l]] = X(t.px[e]); xy[2 * t.to[l] + 1] = Y(t.py[e]); }

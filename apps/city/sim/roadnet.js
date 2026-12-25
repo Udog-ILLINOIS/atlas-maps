@@ -47,7 +47,7 @@ export class RoadNet {
     this.cls = new Uint8Array(E);
     const cmap = graph.classNames.map((c) => { const b = String(c).replace(/_link$/, ''); return CLS[b] ?? (b === 'unclassified' || b === 'living_street' ? 5 : 6); });
     for (let e = 0; e < E; e++) this.cls[e] = cmap[graph.edgeClass[e]];
-    this._sq = new Float32Array(E); this.hw = new Float32Array(E); if (graph.nodeCount === NODES && E === EDGES) { let e = 0; for (const t of DATA.split(' ')) { const i = t.indexOf('.'); e += parseInt(t.slice(0, i), 36); this.hw[e] = parseInt(t.slice(i + 1), 36) / 10; } } this.bad = new Set(); this.stale = []; this.si = 0; this._geom = new Array(E); this._lanes = new Array(E); this._next = new Array(E); this._trims = new Float32Array(E * 2).fill(-1);
+    this._sq = new Float32Array(E); this._ln = new Uint8Array(E); this.hw = new Float32Array(E); if (graph.nodeCount === NODES && E === EDGES) { let e = 0; for (const t of DATA.split(' ')) { const i = t.indexOf('.'); e += parseInt(t.slice(0, i), 36); this.hw[e] = parseInt(t.slice(i + 1), 36) / 10; } } this.widthsStale = N > 5000 && !(N === NODES && E === EDGES); if (this.widthsStale) console.warn('sim: road widths are older than the road graph; run node apps/city/sim/build-widths.mjs'); this.bad = new Set(); this.stale = []; this.si = 0; this._geom = new Array(E); this._lanes = new Array(E); this._next = new Array(E); this._trims = new Float32Array(E * 2).fill(-1);
     this.nx = new Float32Array(N); this.nz = new Float32Array(N);
     for (let i = 0; i < N; i++) { this.nx[i] = graph.nodeXY[i * 2]; this.nz[i] = -graph.nodeXY[i * 2 + 1]; }
     // incoming adjacency
@@ -71,13 +71,16 @@ export class RoadNet {
   }
   oneway(e) { return this.g.edgeReverse[e] < 0; }
   /** Lanes that fit the drawn road: map tags sometimes promise more than the street has. */
-  lanes(e) { const n = Math.max(1, Math.min(6, this.g.edgeLanes[e])), w = this.room(e); return w ? Math.min(n, Math.max(1, Math.floor((w + 0.3) / 2.7))) : n; }
+  lanes(e) {
+    const c = this._ln[e]; if (c) return c; const w = (this.room(e) || this.tagged(e) * LANE_W) * this.squeeze(e), n = Math.min(this.tagged(e), Math.max(1, Math.floor((w + 0.3) / 2.65))); return (this._ln[e] = n);
+  }
+  tagged(e) { return Math.max(1, Math.min(6, this.g.edgeLanes[e])); }
   /** Width for one direction of travel, 0 if never measured. */
   room(e) { const w = this.hw[e]; return w ? (this.oneway(e) ? 2 * w : w) : 0; }
   /** Distance from centreline to kerb on the right-hand side of the travel direction. */
-  halfR(e) { if (this.hw[e]) return this.hw[e]; const n = this.lanes(e); return this.oneway(e) ? (n * LANE_W) / 2 + (n === 1 ? 0.8 : 0.3) : n * LANE_W + 0.2; }
+  halfR(e) { if (this.hw[e]) return this.hw[e]; const n = this.tagged(e); return this.oneway(e) ? (n * LANE_W) / 2 + (n === 1 ? 0.8 : 0.3) : n * LANE_W + 0.2; }
   halfL(e) { const r = this.g.edgeReverse[e]; return r < 0 ? this.halfR(e) : this.halfR(r); }
-  laneOffset(e, l) { const n = this.lanes(e), w = this.room(e), k = w ? Math.min(1, w / (n * LANE_W)) : 1; const o = k * (this.oneway(e) ? (l - (n - 1) / 2) * LANE_W : (l + 0.5) * LANE_W) * this.squeeze(e); return l === 0 && !this.oneway(e) ? Math.max(1.15, o) : o; }
+  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W; return l === 0 && !one ? Math.max(1.15, o) : o; }
   /** Parallel carriageways mapped closer together than their lanes need: narrow both so that cars do not overlap. */
   squeeze(e) {
     let q = this._sq[e]; if (q) return q; q = 1; const g = this.g, p = this.geom(e), n = p.length; if (g.edgeLen[e] > 12) {
@@ -86,7 +89,7 @@ export class RoadNet {
         const i = Math.min(n - 4, (((n / 2 - 1) * k) / 3 | 0) * 2), t = k === 1 ? 0.5 : 0.35 + k * 0.15, dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], x = p[i] + dx * t, z = p[i + 1] + dz * t, h = headingOf(dx, dz), C = this.icell, c = Math.floor((z - this.iz0) / C) * this.iw + Math.floor((x - this.ix0) / C);
         for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) {
           const o = this.segE[j]; if (o === e || o === rev || g.edgeLevel[o] !== g.edgeLevel[e] || this.cls[o] > 5) continue; const ax = this.segA[j * 4], az = this.segA[j * 4 + 1], ex = this.segA[j * 4 + 2] - ax, ez = this.segA[j * 4 + 3] - az, L = ex * ex + ez * ez; if (L < 9) continue; const s = ((x - ax) * ex + (z - az) * ez) / L; if (s < 0 || s > 1 || Math.abs(Math.sin(headingOf(ex, ez) - h)) > 0.12) continue;
-          const qx = ax + ex * s - x, qz = az + ez * s - z, d = Math.hypot(qx, qz); if (d < 1) continue; const right = qx * -dz + qz * dx > 0; if (!right && !this.oneway(e)) continue; const same = ex * dx + ez * dz > 0, back = right === same ? this.halfL(o) : this.halfR(o), need = w + (this.oneway(o) || back === this.halfR(o) ? back : back); if (d < need) q = Math.min(q, Math.max(this.lanes(e) > 1 ? 0.8 : 0.55, d / need));
+          const qx = ax + ex * s - x, qz = az + ez * s - z, d = Math.hypot(qx, qz); if (d < 1) continue; const right = qx * -dz + qz * dx > 0; if (!right && !this.oneway(e)) continue; const same = ex * dx + ez * dz > 0, back = right === same ? this.halfL(o) : this.halfR(o), need = w + (this.oneway(o) || back === this.halfR(o) ? back : back); if (d < need) q = Math.min(q, Math.max(0.5, d / need));
         }
       }
     } this._sq[e] = q; return q;
@@ -182,13 +185,14 @@ export class RoadNet {
     const g = this.g, node = at ? g.edgeTo[e] : g.edgeFrom[e]; let need = 0.6; const rev = g.edgeReverse[e];
     const p = this.geom(e), n = p.length, h = at ? headingOf(p[n - 2] - p[n - 4], p[n - 1] - p[n - 3]) : headingOf(p[0] - p[2], p[1] - p[3]); // pointing into the node
     const deg = this.roadsAt(node);
-    const visit = (o, hOut) => { // hOut: heading leaving the node
-      if (o === e || o === rev) return; const a = Math.abs(wrap(hOut - h)), w = Math.max(this.halfR(o), this.halfL(o));
+    const visit = (o, hOut, into = false) => { // hOut: heading leaving the node
+      if (o === e || o === rev) return; const a = Math.abs(wrap(hOut - h)); if (into && at) { const m = PI - a; if (m > 0.05 && m < 0.7) need = Math.max(need, Math.min(20, 1.35 / Math.tan(m / 2))); } // slip roads: hold the line back to where two cars still fit side by side
+      const w = Math.max(this.halfR(o), this.halfL(o));
       if (deg <= 2) need = Math.max(need, Math.min(9, Math.tan(Math.min(a, 2.4) / 2) * Math.max(this.halfR(e), 3)));
       else { const s = Math.abs(Math.sin(a)); if (a < 0.5) return; if (Math.abs(a - PI) < 0.35) return; need = Math.max(need, Math.min(16, w / Math.max(0.6, s) + 1.2)); }
     };
     for (let i = g.firstOut[node]; i < g.firstOut[node + 1]; i++) { const o = g.outEdges[i], q = this.geom(o); visit(o, headingOf(q[2] - q[0], q[3] - q[1])); }
-    for (let i = this.firstIn[node]; i < this.firstIn[node + 1]; i++) { const o = this.inEdges[i]; if (g.edgeReverse[o] >= 0) continue; const q = this.geom(o), m = q.length; visit(o, headingOf(q[m - 4] - q[m - 2], q[m - 3] - q[m - 1])); }
+    for (let i = this.firstIn[node]; i < this.firstIn[node + 1]; i++) { const o = this.inEdges[i]; if (g.edgeReverse[o] >= 0) continue; const q = this.geom(o), m = q.length; visit(o, headingOf(q[m - 4] - q[m - 2], q[m - 3] - q[m - 1]), true); }
     if (this.sigOf[node] >= 0 && deg > 2) need += 2.5; // room for the crosswalk
     const L = this.length(e); return (this._trims[k] = Math.min(need, L * 0.42));
   }

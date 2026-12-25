@@ -35,8 +35,8 @@ void main(){
     float swell=.16*sin(uTime*.55+p.y*.021+nz(p*.004).r*7.)+.07*sin(uTime*.93-p.y*.05); float wl=-1.3+swell; float hgt=P.y-wl;
     sd*=mix(.52,1.,smoothstep(.02,.42,hgt+.1*nz(p*.05).r)); rough=mix(.25,.92,smoothstep(.0,.35,hgt)); spec=.04; 
     c=mix(l,sd,smoothstep(-.6,.6,s)); float dep=-1.3-P.y; 
-    float foam=0.; if(hgt<.5&&s>0.){ float n=nz(p*.11+vec2(uTime*.02,0.)).b*.55+nz(p*.31-vec2(0.,uTime*.03)).r*.6; foam=smoothstep(.16,.02,abs(hgt-.02))*smoothstep(.30,.62,n)+smoothstep(.05,.0,abs(hgt-.05))*.55; foam+=smoothstep(.75,.2,dep)*smoothstep(-.1,.2,dep)*smoothstep(.62,.80,n)*.5; }
-    if(dep>0.) { vec3 wc=mix(vec3(.30,.66,.62),vec3(.05,.42,.47),smoothstep(0.,2.2,dep)); c=mix(c,wc*(.5+.4*uSunDir.y),1.-exp(-dep*.9)); vec2 cq=p*.16; float ca=nz(cq+uTime*.013).b*nz(cq*1.3-uTime*.011).b; c+=vec3(.10,.16,.14)*smoothstep(.55,.05,ca)*exp(-dep*.7)*smoothstep(.1,.5,dep); }
+    float foam=0.; if(hgt<.5&&s>0.){ float n=nz(p*.11+vec2(uTime*.02,0.)).a*.60+nz(p*.47-vec2(0.,uTime*.03)).r*.55; foam=smoothstep(.16,.02,abs(hgt-.02))*smoothstep(.30,.62,n)+smoothstep(.05,.0,abs(hgt-.05))*.55; foam+=smoothstep(.75,.2,dep)*smoothstep(-.1,.2,dep)*smoothstep(.62,.80,n)*.5; }
+    if(dep>0.) { vec3 wc=mix(vec3(.30,.66,.62),vec3(.05,.42,.47),smoothstep(0.,2.2,dep)); c=mix(c,wc*(.5+.4*uSunDir.y),1.-exp(-dep*.9)); vec2 cq=p*.16; float ca=nz(cq+uTime*.013).b*nz(cq*1.3-uTime*.011).b; c+=vec3(.05,.075,.065)*smoothstep(.40,.0,ca)*exp(-dep*.7)*smoothstep(.1,.5,dep); }
     c=mix(c,vec3(.92),clamp(foam,0.,1.)); }
   else if(m==1){ c=paving(p)*vec3(1.05,1.,.94); }
   else if(m==2||m==15||m==16||m==21||m==24){
@@ -141,7 +141,7 @@ void main(){
     float W=9.+floor(seed*5.)*2.,H=max(nf*4.,5.); vec2 q=vec2(vUV.x/W+seed*7.,P.y/W); float id=floor(q.x); vec2 u=vec2(fract(q.x)-.5,q.y-.27); float k=h11(id*3.7+seed*91.),k2=h11(id*9.1+seed*17.); 
     vec3 A=h11(seed*31.)<.5?vec3(.02,.33,.36):vec3(.93,.30,.22),B=h11(seed*53.)<.5?vec3(.98,.66,.18):vec3(.95,.45,.55),C=h11(seed*77.)<.5?vec3(.06,.12,.33):vec3(.45,.10,.38),D=vec3(.96,.91,.80); float r=length(u),an=atan(u.y,u.x),aa=fwidth(q.y)*1.5+.002;
     #define E(x) smoothstep(aa,-aa,x)
-    vec3 m=mix(A,B,E(sin(u.x*9.+seed*20.)*.05+u.y+.06)); m=mix(m,C,E(sin(u.x*7.+k*6.)*.06+u.y+.19));
+    vec3 m=mix(A,B,E(sin(q.x*8.+seed*20.)*.05+u.y+.06)); m=mix(m,C,E(sin(q.x*6.+seed*6.)*.06+u.y+.19));
     if(k<.24){ m=mix(m,D,E(r-.30)*step(.5,fract(an*2.865+.25))); m=mix(m,B,E(r-.17)); m=mix(m,C,E(abs(r-.17)-.012)); }
     else if(k<.46){ float w=.19+.09*cos(an*5.+k2*6.)*cos(an*2.+1.); m=mix(m,D,E(r-w-.025)); m=mix(m,A*.8,E(r-w)); m=mix(m,D,E(abs(sin(an*5.))*r-.006)*E(r-w)); }
     else if(k<.66){ float f=fract(r*9.); m=mix(m,mix(D,A,step(.5,f)),E(r-.27)); m=mix(m,C,E(length(u-vec2(.05,.03))-.07)); }

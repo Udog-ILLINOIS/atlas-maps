@@ -1,4 +1,5 @@
 // Road data for the game: the bare graph on the main thread (for traffic and street names), full routing in a worker.
+import { spawn } from './spawn.js';
 import { Router } from '../../../core/router.js';
 import { readPack, buildCar } from '../../../core/roadgraph.js';
 import { loadBin, loadJSON, getBase } from '../../../core/load.js';
@@ -8,9 +9,9 @@ export async function loadRoads() {
   const graph = R.graph, stats = { mainMs: performance.now() - t0, worker: false };
   const full = () => (R._full ??= new Router(meta, bin)); // only if workers are not allowed
   let w = null, id = 1; const wait = new Map();
-  const ready = new Promise(res => {
+  const ready = new Promise(async res => {
     const no = () => { w?.terminate?.(); w = null; res(false); };
-    try { w = new Worker(new URL('./router-worker.js', import.meta.url), { type: 'module' }); const to = setTimeout(no, 20000); w.onerror = () => { clearTimeout(to); no(); }; w.onmessage = e => { const m = e.data; if (m.ready) { clearTimeout(to); stats.worker = true; stats.timing = m.timing; res(true); } else if (m.failed) no(); else { const f = wait.get(m.id); wait.delete(m.id); f?.(m); } }; w.postMessage({ base: getBase() }); } catch { no(); }
+    try { w = await spawn(new URL('./router-worker.js', import.meta.url)); const to = setTimeout(no, 20000); w.onerror = () => { clearTimeout(to); no(); }; w.onmessage = e => { const m = e.data; if (m.ready) { clearTimeout(to); stats.worker = true; stats.timing = m.timing; res(true); } else if (m.failed) no(); else { const f = wait.get(m.id); wait.delete(m.id); f?.(m); } }; w.postMessage({ base: getBase() }); } catch { no(); }
   });
   return {
     graph, stats, ready, snap: (p, o) => R.snap(p, o),

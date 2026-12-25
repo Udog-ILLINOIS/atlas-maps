@@ -1,8 +1,7 @@
 """Pull the study area out of Overture Maps (open data) into local parquet. Re-run safe: skips files that exist."""
 import duckdb, os, time, sys
 REL=os.environ.get("OVERTURE_RELEASE","2026-12-16.0")
-W,S,E,N=-80.290,25.700,-80.110,25.870   # Miami: airport east edge -> ocean, Coral Gables -> North Beach
-OUT=os.path.join(os.path.dirname(__file__),"..","data","raw"); os.makedirs(OUT,exist_ok=True)
+from region import W,S,E,N,RAW as OUT,MIAMI   # ATLAS_REGION picks the area; Miami: airport east edge -> ocean, Coral Gables -> North Beach
 for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'): os.environ.pop(k,None)  # public bucket: read anonymously
 c=duckdb.connect(); c.execute("install httpfs;load httpfs;install spatial;load spatial;set s3_region='us-west-2'")
 T={ "segment":("transportation","segment","id,subtype,class,subclass,names.primary AS name,routes,connectors,speed_limits,access_restrictions,prohibited_transitions,road_flags,level_rules,road_surface,ST_AsWKB(geometry) AS wkb"),
@@ -15,6 +14,8 @@ T={ "segment":("transportation","segment","id,subtype,class,subclass,names.prima
  "place":("places","place","id,names.primary AS name,categories,taxonomy,basic_category,confidence,websites,phones,addresses,ST_X(geometry) AS x,ST_Y(geometry) AS y"),
  "address":("addresses","address","id,number,street,unit,postcode,postal_city,ST_X(geometry) AS x,ST_Y(geometry) AS y"),
  "division":("divisions","division","id,names.primary AS name,class,subtype,population,ST_X(geometry) AS x,ST_Y(geometry) AS y")}
+if not MIAMI:   # other regions also keep local + English names (Tokyo)
+    for k,(a,b,q) in list(T.items()): T[k]=(a,b,q.replace("names.primary AS name","names.primary AS name,names.common['en'] AS name_en"))
 only=sys.argv[1:] or T
 for k in only:
     th,ty,cols=T[k]; f=f"{OUT}/{k}.parquet"

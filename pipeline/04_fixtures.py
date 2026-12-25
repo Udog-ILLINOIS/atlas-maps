@@ -17,3 +17,6 @@ F["water"]=[[x,y,int(i in wet)] for i,(x,y) in enumerate(pts)]
 F["crossings"]=q(f"""with s as (select id,name,class,unnest(connectors).connector_id k from {{segment}} where subtype='road' and class in('primary','secondary','tertiary','residential','trunk') and name is not null and not coalesce(list_contains(flatten([f."values" for f in road_flags]),'is_link'),false))
  select a.name,b.name,c.x,c.y from s a join s b on a.k=b.k and a.name<b.name join {{connector}} c on c.id=a.k where {IN} order by md5(a.k||a.name||b.name) limit 200""")
 os.makedirs(f"{R}/tests/fixtures",exist_ok=True); json.dump(F,open(f"{R}/tests/fixtures/tiles-search.json","w"),separators=(",",":")); print({k:len(v) for k,v in F.items()},sum(w[2] for w in F["water"]))
+# Second, independent source for the geocoder: the address a business states about itself, against where the business is pinned (never read by the address index).
+A=q(f"select a[1].freeform,left(a[1].postcode,5),x,y from (select addresses a,x,y,confidence c,id from {{place}}) where c>=.9 and {IN} and regexp_full_match(a[1].freeform,'[0-9][0-9]+ [A-Za-z0-9 ]+') and a[1].region='FL' and a[1].postcode like '331%' order by md5(id||'s9') limit 500")
+json.dump(A,open(f"{R}/tests/fixtures/place-addresses.json","w"),separators=(",",":")); print("place addresses",len(A))

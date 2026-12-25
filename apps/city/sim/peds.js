@@ -95,7 +95,7 @@ export class Peds {
   hurt(p, dmg, by, ix = 0, iz = 0, how = 'shot') {
     if (p._st === 'dead' || p._god) return; const sim = this.sim; p.health -= dmg; p._by = by; const down = how === 'car' ? dmg > 12 : how === 'melee' ? p.health < 45 && sim.rng.chance(0.5) : how === 'blast';
     if (p._wit) sim.police.stopWitness(p);
-    if (p.health <= 0) { p._st = 'dead'; p._dead = sim.t; p.anim = 'dead'; p.vx = ix; p.vz = iz; p._road = false; if (by === 'player') { sim.stat('kills'); if (p.kind !== 'cop') sim.police.crime('kill', p.x, p.z, 1, p); } sim.emit('scream', { x: p.x, y: p.y + 1, z: p.z }); if (p.kind === 'civ' && !p._keep && sim.rng.chance(0.55)) sim.drop('cash', p.x + 0.4, p.z, sim.rng.int(38) + 6); sim.onPedDead(p, by); }
+    if (p.health <= 0) { p._st = 'dead'; p._dead = sim.t; p.anim = 'dead'; p.vx = ix; p.vz = iz; p._road = false; if (by === 'player') { sim.stat('kills'); if (p.kind !== 'cop') sim.police.crime(how === 'car' ? 'runover' : 'kill', p.x, p.z, 1, p); } sim.emit('scream', { x: p.x, y: p.y + 1, z: p.z }); if (p.kind === 'civ' && !p._keep && sim.rng.chance(0.55)) sim.drop('cash', p.x + 0.4, p.z, sim.rng.int(38) + 6); sim.onPedDead(p, by); }
     else if (down) { p._st = 'down'; p._tm = sim.rng.range(2.2, 4); p.anim = 'fall'; p.vx = ix; p.vz = iz; if (by === 'player' && p.kind === 'civ') sim.police.crime('assault', p.x, p.z, 1, p); }
     else if (p.kind === 'civ') { if (by === 'player' && how !== 'car') sim.police.crime('assault', p.x, p.z, 1, p); if (!p._keep) { if (how === 'melee' && p._brave > 0.72) { p._st = 'fight'; p._tm = 12; p.anim = 'run'; this.say(p, 'mad'); } else { p._st = 'walk'; this.alarm(p, p.x - ix, p.z - iz, 'hurt'); } } }
   }

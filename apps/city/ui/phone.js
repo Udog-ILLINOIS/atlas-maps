@@ -28,7 +28,7 @@ export class Phone {
     this.scr.replaceChildren(h('div', { class: 'sbar num' }, this.time, this.wx), app === 'home' ? '' : h('div', { class: 'bar' }, h('button', { 'aria-label': 'Back', onclick: () => this.go('home') }, icon('back')), h('h2', {}, name)), body);
     this.scr.querySelector(app === 'home' ? '.homegrid button' : '.app button, .bar button')?.focus({ preventScroll: true });
   }
-  tick() { const s = this.api.state(); if (!s) return; this.time.textContent = clock(s.time); this.wx.textContent = WX[s.weather]?.[0] || ''; if (this.open && this.app === 'feed' && s.feed?.[0]?.id !== this.fid) this.go('feed'); }
+  tick() { const s = this.api.state(); if (!s) return; this.time.textContent = clock(s.time); this.wx.textContent = WX[s.weather]?.[0] || ''; if (this.open && this.app === 'feed' && s.feed?.[0]?.id !== this.fid) { this.fid = s.feed?.[0]?.id; this.go('feed'); } }
   home(s) {
     const badge = { messages: this.unread, feed: (s.feed || []).filter(f => f.id > this.feedSeen).length, jobs: (s.jobs || []).filter(j => j.kind === 'story' && !j.locked).length };
     return h('div', { class: 'homegrid' }, APPS.map(([id, label, ic]) => h('button', { 'data-app': id, onclick: () => { this.api.audio.uiSound('ok'); if (id === 'map') return this.api.openMap(); if (id === 'camera') return this.api.photo(); this.go(id); } }, h('span', { class: 'ai' }, icon(ic)), label, badge[id] ? h('span', { class: 'bdg num' }, Math.min(99, badge[id])) : null)));

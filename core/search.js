@@ -8,7 +8,7 @@ export function fold(s) { return s.normalize('NFKD').replace(/[\u0300-\u036f]/g,
 export const norm = s => fold(s).replace(/['’‘`.]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
 export const words = s => { const n = norm(s); return n ? n.split(' ') : []; };
 const DIR = { north: 'n', south: 's', east: 'e', west: 'w', northwest: 'nw', northeast: 'ne', southwest: 'sw', southeast: 'se', n: 'n', s: 's', e: 'e', w: 'w', nw: 'nw', ne: 'ne', sw: 'sw', se: 'se', no: 'n', so: 's' };
-const TYPE = { street: 'st', st: 'st', str: 'st', avenue: 'ave', ave: 'ave', av: 'ave', aven: 'ave', avenu: 'ave', boulevard: 'blvd', blvd: 'blvd', boul: 'blvd', bl: 'blvd', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', drv: 'dr', court: 'ct', ct: 'ct', terrace: 'ter', ter: 'ter', terr: 'ter', place: 'pl', pl: 'pl', lane: 'ln', ln: 'ln', circle: 'cir', cir: 'cir', highway: 'hwy', hwy: 'hwy', parkway: 'pkwy', pkwy: 'pkwy', causeway: 'cswy', cswy: 'cswy', csway: 'cswy', way: 'way', plaza: 'plz', plz: 'plz', square: 'sq', sq: 'sq', trail: 'trl', trl: 'trl', expressway: 'expy', expy: 'expy', expwy: 'expy', concourse: 'conc', conc: 'conc', alley: 'aly', aly: 'aly', path: 'path', walk: 'walk' };
+const TYPE = { street: 'st', st: 'st', str: 'st', avenue: 'ave', ave: 'ave', av: 'ave', aven: 'ave', avenu: 'ave', boulevard: 'blvd', blvd: 'blvd', boul: 'blvd', bl: 'blvd', road: 'rd', rd: 'rd', drive: 'dr', dr: 'dr', drv: 'dr', court: 'ct', ct: 'ct', terrace: 'ter', ter: 'ter', terr: 'ter', place: 'pl', pl: 'pl', lane: 'ln', ln: 'ln', circle: 'cir', cir: 'cir', highway: 'hwy', hwy: 'hwy', parkway: 'pkwy', pkwy: 'pkwy', causeway: 'cswy', cswy: 'cswy', csway: 'cswy', way: 'way', wy: 'way', plaza: 'plz', plz: 'plz', square: 'sq', sq: 'sq', trail: 'trl', trl: 'trl', expressway: 'expy', expy: 'expy', expwy: 'expy', concourse: 'conc', conc: 'conc', alley: 'aly', aly: 'aly', path: 'path', walk: 'walk' };
 const ORDW = 'zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
 const TENS = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
 export const ordinal = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
@@ -306,6 +306,7 @@ export class Search {
     }
     const qs = tok.join(' ');
     for (const t of top) { const nm = norm(this.pname[t[0]]); if (nm === qs) t[1] += .25; else if ((nm + ' ').startsWith(qs + ' ')) t[1] += .17; else if (nm.startsWith(qs)) t[1] += .1; else if ((' ' + nm).includes(' ' + qs)) t[1] += .1; }
+    const tc = this.cats.indexOf('transit'); if (!/\b(stat|metro|stop|train|bus)/.test(qs)) for (const t of top) if (this.pcat[t[0]] === tc) t[1] -= .15;      // the sight, not the stop named after it
     return top.sort((a, b) => b[1] - a[1]).slice(0, limit);
   }
   intent(q) {
@@ -330,7 +331,7 @@ export class Search {
   }
   findPlace(s, loose) {
     s = PLACEALIAS[s] || s; let b = null; for (const p of this.places) if (p.key === s && (!b || p.w > b.w)) b = p; if (b) return b; const al = POIALIAS[s];
-    if (s.length >= 4) for (const p of this.places) if ((p.key.startsWith(s) || s.length > 5 && editDistance(s, p.key, 1) <= 1) && (!b || p.w > b.w)) b = p; if (b || !loose) return b;
+    if (s.length >= 4) for (const p of this.places) if ((s.length > 4 && p.key.startsWith(s) || s.length > 5 && editDistance(s, p.key, 1) <= 1) && (!b || p.w > b.w)) b = p; if (b || !loose) return b;
     const m = this.matchPois(words(al || s), !al, null, null, 1, false)[0]; return m ? { title: this.pname[m[0]], ll: [qlon(this.px[m[0]]), qlat(this.py[m[0]])] } : null;
   }
 
@@ -350,9 +351,11 @@ export class Search {
       if (/^\d+ |,/.test(q)) for (const p of this.places) if (p.kind === 'city' && body.endsWith(' ' + p.key) && body.length > p.key.length + 4) { ctx = p; body = body.slice(0, -p.key.length - 1); break; }
       if (!ctx && /^\d+ .* (st|street|ave|avenue|rd|road|dr|drive|blvd|ct|ter|pl|ln|cir|way) (miami beach|miami|hialeah|coral gables)$/.test(body)) body = body.replace(/ (miami beach|miami|hialeah|coral gables)$/, '');
     }
-    if (body !== nq && /^\d/.test(body)) body = body.replace(/ (apt|unit|suite|ste|no|floor|fl) ?[a-z0-9-]+$/, '');
+    if (body !== nq && /^\d/.test(body)) body = body.replace(/ (apt|unit|suite|ste|no|floor|fl|rm|room|ph|bldg) ?[a-z0-9-]+$/, '');
     else if (/^\d+ /.test(body)) body = body.replace(/ (apt|unit|suite|ste) ?[a-z0-9-]+$/, '').replace(/ (apt|unit|suite|ste)$/, '');
     if (/#/.test(q) && /^\d+ /.test(body)) { const h = norm(q.slice(q.indexOf('#') + 1).split(',')[0]); if (h) body = body.replace(' ' + h, ''); }
+    if (/^\d+ /.test(body)) body = body.replace(/( (?:st|street|ave|avenue|rd|road|dr|drive|blvd|boulevard|ct|court|ter|terrace|pl|place|ln|lane|cir|way|wy|cswy|causeway|hwy|pkwy))(?: (?:apt|unit|suite|ste|rm|room|fl|floor|ph|bldg|no|[a-dfg-mo-rt-vx-z]|[a-z]?\d+[a-z]?|\d+(?:st|nd|rd|th)))+$/, '$1').replace(/\bmac arthur\b/, 'macarthur');   // "9th Floor", "L120", "Ste 109 Rm 30"
+    if (zip) { const z = this.places.find(p => p.kind === 'zip' && p.key === zip); if (z) near = z.ll; } else if (ctx) near = ctx.ll;      // the address names its area: look there
     const w = body.split(' ');
 
     // 1. intersection
@@ -392,9 +395,10 @@ export class Search {
       if (it.at || it.asked) { out.sort((a, b) => b.score - a.score); if (out.length >= limit && it.asked) return this.finish(out, q, limit); }
     }
     // 5b. "walgreens near brickell", "starbucks brickell": a name plus a place, when the words are not a name by themselves
-    if (!it || !it.at) {
+    if (!xs && !hasAddr && !POIALIAS[nq] && (!it || !it.at)) {
       const m = /^(.+?) (near|in|at|around|by) (.+)$/.exec(nq); let head = m && m[1], tail = m && m[3], whole = false;
       if (!m) for (let k = w.length - 1; k > 0 && !head; k--) { const p = PLACEALIAS[w.slice(k).join(' ')] || w.slice(k).join(' '); if (this.places.some(x => x.key === p)) { head = w.slice(0, k).join(' '); tail = p; } }
+      if (head && STOP.has(head.split(' ').at(-1))) head = '';
       if (head) { const e = this.matchPois(nq.split(' '), open, null, null, 1, false)[0]; whole = !!e && norm(this.pname[e[0]]).startsWith(nq); }
       const at = head && !whole && this.findPlace(tail, !!m);
       if (at) {
@@ -411,6 +415,7 @@ export class Search {
     if (P.length < 3) for (let i = 0; i < pt.length; i++) { const t = pt[i]; for (let c = 3; c + 2 < t.length; c++) if (this.vocab.has(t.slice(0, c)) >= 0 && this.vocab.has(t.slice(c)) >= 0) P.push(...this.matchPois([...pt.slice(0, i), t.slice(0, c), t.slice(c), ...pt.slice(i + 1)], open, near, restrict, limit, false).map(p => [p[0], p[1] - .15])); }
     if (!P.length && !out.length && pt.length > 2) for (let i = 0; i < pt.length; i++) P.push(...this.matchPois(pt.filter((_, k) => k !== i), open, near, restrict, limit, true).map(p => [p[0], p[1] - .4]));
     for (const [i, s] of P) push(this.poi(i, alias ? s + .8 : s));
+    if (!out.length && zip) { const z = this.places.find(p => p.kind === 'zip' && p.key === zip); if (z) push(this.place(z, .5)); }      // unknown street, known area
     return this.finish(out, q, limit);
   }
   finish(out, q, limit) {

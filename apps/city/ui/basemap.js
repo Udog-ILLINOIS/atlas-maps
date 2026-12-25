@@ -1,16 +1,17 @@
 // Shared map surface for the minimap and the full map: a cache of rendered tiles plus one draw call per visible tile.
 import { lonLatToTile, fromLocal, tileToLocal } from '../../../core/geo.js';
 import { getBase } from '../../../core/load.js';
+import { spawn } from './spawn.js';
 import * as local from './maptiles.js';
 const PX = local.PX, MAX = 220;
 let worker, wReady = false, nextId = 1; const wait = new Map(), cache = new Map(); let busy = 0; const queue = [];
 export const mapStats = { rendered: 0, worker: false, mainMs: 0 };
 
 export function initMap() {
-  return new Promise(res => {
+  return new Promise(async res => {
     const fallback = () => { if (wReady) return; worker?.terminate?.(); worker = null; local.setBase(getBase()); res(false); };
     try {
-      worker = new Worker(new URL('./map-worker.js', import.meta.url), { type: 'module' });
+      worker = await spawn(new URL('./map-worker.js', import.meta.url));
       const to = setTimeout(fallback, 4000);
       worker.onerror = () => { clearTimeout(to); fallback(); };
       worker.onmessage = e => { if (e.data.ready) { clearTimeout(to); wReady = mapStats.worker = true; res(true); return; } const f = wait.get(e.data.id); wait.delete(e.data.id); f?.(e.data); };

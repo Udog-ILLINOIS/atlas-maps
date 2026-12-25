@@ -77,10 +77,10 @@ export function carSteps(R, p) {
     if (s.type === 'new name' && t.type === 'new name' && L < (alike(nameOf(s), nameOf(t)) ? 3000 : 250) && nameOf(t) === before(s)) { ev.splice(k, 2); k = Math.max(0, k - 1); continue; }
     if (turnish(s) && turnish(t) && L < 45) {
       const tot = wrap(g.bearOut[E[t.i]] - g.bearIn[E[s.i - 1]]) * D, l1 = s.modifier.includes('left'), l2 = t.modifier.includes('left');
-      if (l1 === l2) { const u = Math.abs(tot) > 150 || l1 !== tot < 0, cont = nameOf(t) && nameOf(t) === before(s); if (u && !cont && L >= 20) { k++; continue; } ev.splice(k, 2, { ...t, i: s.i, type: u ? 'uturn' : 'turn', modifier: u ? 'uturn' : modifier(Math.abs(tot) < 28 ? (l1 ? -60 : 60) : tot), stay: !u && nameOf(t) === before(s) && nameOf(t) }); continue; }
+      if (l1 === l2) { const u = Math.abs(tot) > 150 || l1 !== tot < 0, cont = nameOf(t) && nameOf(t) === before(s); if (u && !cont && L >= 20) { k++; continue; } ev.splice(k, 2, { ...t, i: s.i, type: u ? 'uturn' : 'turn', modifier: u ? 'uturn' : modifier(Math.abs(tot) < 28 ? (l1 ? -60 : 60) : tot), stay: !u && nameOf(t) === before(s) && nameOf(t) }); if (u) k = Math.max(0, k - 1); continue; }
       if (L < 22 && Math.abs(tot) < 30) { const nm = nameOf(t); ev.splice(k, 2, ...(nm && nm !== before(s) ? [{ ...t, i: s.i, type: 'new name', modifier: 'straight', stay: false }] : [])); k = Math.max(0, k - 1); continue; }
     }
-    if (turnish(s) && t.type === 'new name' && L < 45) { const tot = wrap(g.bearOut[E[t.i]] - g.bearIn[E[s.i - 1]]) * D, u = Math.abs(tot) > 150 && nameOf(t) === before(s); ev.splice(k, 2, { ...s, li: t.li, type: u ? 'uturn' : 'turn', modifier: u ? 'uturn' : s.modifier, stay: !u && nameOf(t) === before(s) }); continue; }
+    if (turnish(s) && t.type === 'new name' && L < 45) { const tot = wrap(g.bearOut[E[t.i]] - g.bearIn[E[s.i - 1]]) * D, u = Math.abs(tot) > 150 && nameOf(t) === before(s); ev.splice(k, 2, { ...s, li: t.li, type: u ? 'uturn' : 'turn', modifier: u ? 'uturn' : s.modifier, stay: !u && nameOf(t) === before(s) }); if (u) k = Math.max(0, k - 1); continue; }
     if (s.type === 'uturn' && !nameOf(s) && t.type === 'new name' && L < 400) { ev.splice(k, 2, { ...s, li: t.li }); continue; }
     if (s.type === 'merge' && t.type === 'new name' && L < 120) { ev.splice(k, 2, { ...s, li: t.li }); continue; }
     if (s.type === 'fork' && t.type === 'fork' && s.side === t.side && (L < 120 || L < 600 && nameOf(s) && nameOf(s) === nameOf(t))) { ev.splice(k + 1, 1); continue; }

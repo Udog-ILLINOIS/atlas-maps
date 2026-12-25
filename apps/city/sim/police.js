@@ -4,7 +4,7 @@ import { LOOSE, RAIL, PARKED } from './vehicles.js';
 import { drivePath, resetDrive } from './driver.js';
 import { WEAPONS, fire } from './weapons.js';
 
-export const POINTS = { theft: 10, brandish: 4, assault: 12, hitrun: 10, carjack: 16, gunfire: 11, kill: 32, robbery: 34, alarm: 26, copshot: 34, copkill: 62, explosion: 45, ram: 12 };
+export const POINTS = { theft: 10, brandish: 4, assault: 12, hitrun: 10, carjack: 16, gunfire: 11, kill: 32, runover: 18, robbery: 34, alarm: 26, copshot: 34, copkill: 62, explosion: 45, ram: 12 };
 export const NEED = [0, 10, 30, 75, 150, 260, 420]; // points for each star
 export const ESCAPE = [0, 20, 30, 45, 60, 90, 180], ZONE_MIN = [0, 2, 2, 5, 7, 10, 10], AREA = [0, 90, 130, 180, 230, 290, 1e5];
 export const UNITS = [0, 2, 4, 5, 6, 7, 7];
@@ -33,7 +33,7 @@ export class Police {
   // ---- crimes and witnesses ----------------------------------------------------------------------
   crime(type, x, z, force = 1, victim = null) {
     const sim = this.sim, t = sim.t, pl = sim.state.player; if (!this.enabled || sim.quiet) return; const gap = { gunfire: 1.2, copshot: 0.6, brandish: 6, ram: 1.5 }[type] ?? 0; if (gap && t - (this.last[type] ?? -99) < gap) return; this.last[type] = t; if (type === 'kill' && victim?.kind === 'cop') type = 'copkill';
-    const pts = POINTS[type] * (this.W.stars >= 2 && (type === 'hitrun' || type === 'theft' || type === 'assault' || type === 'carjack') ? 0.3 : 1); sim.stat('crimes'); pl.notoriety = Math.min(1, pl.notoriety + pts / 900); sim.phone.crime(type, x, z);
+    const pts = POINTS[type] * (this.W.stars >= 2 && (type === 'hitrun' || type === 'runover' || type === 'theft' || type === 'assault' || type === 'carjack') ? 0.3 : 1); sim.stat('crimes'); pl.notoriety = Math.min(1, pl.notoriety + pts / 900); sim.phone.crime(type, x, z);
     // officers with line of sight need no phone call
     if (type === 'copshot' || type === 'copkill' || type === 'ram' || this.copSees()) { this.learn(this.observe(20, {})); this.add(pts, type); this.seen(); return; }
     const H = sim.peds.hash, c = H.query(pl.x, pl.z, SEE_CRIME), cand = []; for (let i = 0; i < c; i++) { const p = H.out[i]; if (p._st === 'dead' || p._st === 'down' || p._st === 'hands' || !p._aware || p.kind === 'cop' || p.kind === 'partner' || p.kind === 'mission') continue; cand.push(p); }
@@ -128,10 +128,10 @@ export class Police {
     for (let i = this.units.length - 1; i >= 0; i--) { const u = this.units[i], v = u.v, d = dist(v.x, v.z, p.x, p.z), vis = sim.visible(v.x, v.z, d, 260); if (v._gone) { removeAt(this.units, i); continue; } if (v.wreck || v._sunk || u.crew + u.out <= 0) { u.dead = true; v.siren = false; if (!v.wreck && v.driver === 'cop') v.driver = null; removeAt(this.units, i); this.husks ??= []; this.husks.push(v); continue; } if (d > 420 || (!vis && ((u.state === 'leave' && d > 70) || (d > 250 && s > 0) || (u.stuck > 9 && d > 60)))) { this.recall(u); sim.vehicles.remove(v); removeAt(this.units, i); } }
     if (this.husks) for (let i = this.husks.length - 1; i >= 0; i--) { const v = this.husks[i], d = dist(v.x, v.z, p.x, p.z); if (v._gone || v.driver === 'player') { this.husks.splice(i, 1); continue; } if (d > 150 && !sim.visible(v.x, v.z, d, 260)) { sim.vehicles.remove(v); this.husks.splice(i, 1); } }
     if (s > 0 && this.spawnT <= 0) {
-      const act = this.active(); let want = UNITS[s]; if (s === 1 && this.sightT > 90) want = 1; if (act < want) { const arm = s >= 4 && !this.units.some((u) => u.v.type === 'armored' && u.state !== 'leave'); const u = this.spawnUnit(arm ? 'armored' : 'police', this.lkp.x, this.lkp.z, s >= 3 ? 100 : 140, 290); this.spawnT = u ? [0, 8, 9, 6, 4, 3, 2][s] / sim.diff.police : 0.4; } else this.spawnT = 1;
+      const act = this.active(); let want = UNITS[s]; if (s === 1 && this.sightT > 90) want = 1; if (act < want) { const arm = s >= 4 && !this.units.some((u) => u.v.type === 'armored' && u.state !== 'leave'); const u = this.spawnUnit(arm ? 'armored' : 'police', this.lkp.x, this.lkp.z, s >= 3 ? 100 : 140, 290); this.spawnT = u ? [0, 8, 6, 5, 4, 3, 2][s] / sim.diff.police : 0.4; } else this.spawnT = 1;
     }
     // ambient patrols drive in ordinary traffic and become units when needed
-    if ((this.patrolT -= dt) <= 0) { this.patrolT = 1; const L = this.patrols; for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || !v._npc) removeAt(L, i); } const want = this.zone ? 2 : 1; if (L.length < want && !sim.noPatrol) { for (const n of sim.traffic.cars) { const v = n.v, d = dist(v.x, v.z, p.x, p.z); if (v._mission || n.state !== 'rail' || !['sedan', 'suv', 'taxi'].includes(v.type) || d < 110 || sim.visible(v.x, v.z, d, 220)) continue; v.type = 'police'; v._t = sim.vehicles.types.police; v.color = 0xf4f6f8; v._patrol = true; L.push(v); break; } }
+    if ((this.patrolT -= dt) <= 0) { this.patrolT = 1; const L = this.patrols; for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || !v._npc) removeAt(L, i); } const want = this.zone ? 2 : 1; if (L.length < want && s === 0 && !sim.noPatrol) { for (const n of sim.traffic.cars) { const v = n.v, d = dist(v.x, v.z, p.x, p.z); if (v._mission || n.state !== 'rail' || !['sedan', 'suv', 'taxi'].includes(v.type) || d < 110 || sim.visible(v.x, v.z, d, 220)) continue; v.type = 'police'; v._t = sim.vehicles.types.police; v.color = 0xf4f6f8; v._patrol = true; L.push(v); break; } }
       if (s > 0) for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (dist(v.x, v.z, this.lkp.x, this.lkp.z) < 240 && this.active() < UNITS[s]) { sim.traffic.detach(v); removeAt(L, i); const u = this.enlist(v, 2); this.spawnT = Math.max(this.spawnT, 3); void u; } } }
     if (s >= 3 && !this.heli) { const a = sim.rng.range(0, 6.28); this.heli = sim.state.heli = { x: this.lkp.x + Math.sin(a) * 420, y: 70, z: this.lkp.z + Math.cos(a) * 420, heading: 0, spotX: this.lkp.x, spotZ: this.lkp.z, lock: false, vx: 0, vz: 0, rotor: 0 }; }
     if (s >= 3 && this.blockT <= 0 && p.vehicle !== null && p.speed > 9 && this.sightT < 6) this.blockT = this.roadblock(s) ? 50 - s * 6 : 2;

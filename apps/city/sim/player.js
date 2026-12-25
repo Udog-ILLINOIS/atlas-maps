@@ -101,7 +101,7 @@ export class Player {
 
   // ---- weapons ----------------------------------------------------------------------------------
   weapons(p, inp, dt) {
-    const W = p.weapons, sim = this.sim; p._cool -= dt; let s = p.slot; if (inp.weaponSlot >= 0 && inp.weaponSlot < W.length) s = inp.weaponSlot | 0; if (inp.weaponNext) s = (s + 1) % W.length; if (inp.weaponPrev) s = (s + W.length - 1) % W.length; if (s >= W.length) s = 0;
+    const W = p.weapons, sim = this.sim; p._cool -= dt; let s = p.slot; if (inp.weaponSlot >= 0 && inp.weaponSlot < W.length) s = inp.weaponSlot | 0; if (inp.holster) { if (s) { p._last = s; s = 0; } else s = p._last < W.length ? p._last : 0; } if (inp.weaponNext) s = (s + 1) % W.length; if (inp.weaponPrev) s = (s + W.length - 1) % W.length; if (s >= W.length) s = 0;
     if (s !== p.slot) { p.slot = s; p._rel = 0; p.reloading = 0; p._cool = 0.2; } const w = W[p.slot], d = WEAPONS[w.id]; p.weapon = w.id; const press = !!inp.attack, edge = press && !p._held; p._held = press;
     if (p._rel > 0) { p._rel -= dt; p.reloading = clamp(1 - p._rel / d.reload, 0, 1); if (p._rel <= 0) { const n = Math.min(d.mag - w.mag, w.ammo); w.mag += n; w.ammo -= n; p.reloading = 0; } }
     else if (d.mag && w.mag < d.mag && (inp.reload || (w.mag === 0 && press))) { if (w.ammo > 0) { p._rel = d.reload; sim.emit('reload', { weapon: w.id }); } else if (edge) sim.emit('dry', {}); }

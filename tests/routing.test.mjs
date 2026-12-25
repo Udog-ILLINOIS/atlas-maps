@@ -150,3 +150,24 @@ test('R.graph follows the contract', () => {
   const G = R.graph; assert.equal(G.nodeXY.length, 2 * G.nodeCount); for (const k of ['edgeFrom', 'edgeTo', 'edgeLen', 'edgeSpeed', 'edgeClass', 'edgeLanes', 'edgeReverse', 'edgeNameIdx', 'edgeLevel', 'outEdges']) assert.equal(G[k].length, G.edgeCount, k); assert.equal(G.firstOut.length, G.nodeCount + 1);
   for (let e = 0; e < G.edgeCount; e += 7) { const p = G.geom(e), a = G.edgeFrom[e], b = G.edgeTo[e]; assert.ok(Math.hypot(p[0] - G.nodeXY[2 * a], p[1] - G.nodeXY[2 * a + 1]) < .02 && Math.hypot(p.at(-2) - G.nodeXY[2 * b], p.at(-1) - G.nodeXY[2 * b + 1]) < .02); let L = 0; for (let k = 2; k < p.length; k += 2) L += Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]); assert.ok(Math.abs(L - G.edgeLen[e]) < .1 + L * .002); const n = G.allowedNext(e); assert.ok(n.length > 0, 'every car edge has a way on'); for (const f of n) assert.equal(G.edgeFrom[f], b); if (G.edgeReverse[e] >= 0) assert.equal(G.edgeReverse[G.edgeReverse[e]], e); assert.ok(G.edgeSpeed[e] > 1 && G.edgeSpeed[e] < 40 && G.edgeLanes[e] >= 1); }
 });
+
+test('review regressions: routes a driver would complain about', () => {
+  const T = (a, b, o) => { const r = R.route(a, b, o); return { r, x: r.routes[0], text: r.routes[0].steps.map(s => s.instruction) }; }, name = e => g.edgeNameIdx[e], refs = x => new Set(x.path[0].edges.map(e => R.names[g.edgeRefIdx[e]]));
+  // I-395 west is being widened, not closed (OSM highway=motorway + construction=widening); roads that are really unbuilt stay out of the graph
+  const w = T([-80.1503, 25.7770], [-80.2400, 25.7841]); assert.ok(refs(w.x).has('I-395'), w.text.join(' | ')); assert.ok(w.text.includes('Continue onto I-395 W') && !w.text.some(t => /Venetian|13th Street/.test(t)), w.text.join(' | '));
+  const raw = JSON.parse(readFileSync(new URL('../pipeline/construction_open.json', import.meta.url))); assert.ok(Object.values(raw.ways).every(v => v.highway !== 'construction'));
+  // avoid tolls from an island whose only road has a toll plaza at the far end: no detour through car parks
+  const c = T([-80.1555, 25.7090], [-80.1930, 25.7743], { avoid: { toll: true } }); assert.ok(c.x.steps.length <= 15 && c.x.distance_m < 14000, c.text.join(' | ')); let svc = 0, off = 0; for (const e of c.x.path[0].edges) { off += g.edgeLen[e]; if (off > 1000 && off < c.x.distance_m - 500 && g.edgeClass[e] >= C.service) svc += g.edgeLen[e]; } assert.ok(svc < 50, `${svc} m of service roads`);
+  // the name changes when the route number does
+  const m = T([-80.2204, 25.7780], [-80.1340, 25.7650]); assert.ok(m.text.some(t => /^Continue onto .*MacArthur Causeway/.test(t)), m.text.join(' | '));
+  // far snaps are said aloud
+  assert.deepEqual(w.r.warnings, []); const f = T([-80.142, 25.761], [-80.135, 25.77]).r; assert.equal(f.warnings[0].code, 'FAR_FROM_ROAD'); assert.equal(f.warnings[0].stop, 0); assert.ok(f.snaps[0].distance_m > 200);
+  // wording over many routes
+  const r = rng(77); let un = 0, uturns = 0; for (let i = 0; i < 600; i++) { const S = R.route(rndLL(r), rndLL(r)).routes[0].steps; S.forEach((s, k) => { const p = S[k - 1], q = S[k + 1]; if (s.type === 'uturn') { uturns++; if (!s.name) un++; if (p?.type === 'turn' && q?.type === 'turn' && p.distance_m + s.distance_m < 140) assert.fail(`${p.instruction} | ${s.instruction} | ${q.instruction}`); } if (p && s.instruction === p.instruction && (s.type === 'fork' || s.type === 'roundabout' && p.distance_m < 1000) && s.name && !/next/.test(s.instruction)) assert.fail(`${p.instruction} (${p.distance_m.toFixed(0)} m) twice`); }); }
+  assert.ok(un <= .02 * 600, `${un} unnamed U-turns in 600 routes (${uturns} in all)`);
+});
+test('review fixtures: turning round in a side street, hairpins, repeated forks', () => {
+  const X = { A: [0, -200], X: [0, 0], N: [0, 200], S: [40, 0] }, f = tiny(X, [['A-X', { name: 'Oak Street' }], ['X>N', { name: 'Oak Street' }], ['X-S', { cls: 'service' }]]);
+  const a = f.R.route(f.ll(0, -50), f.ll(0, -150), { heading: 0 }).routes[0].steps.map(s => s.instruction); assert.deepEqual(a.slice(0, -1), ['Head north on Oak Street', 'Make a U-turn to stay on Oak Street']);
+  const h = tiny({ A: [0, -200], X: [0, 0], B: [14, -200] }, [['A>X', { name: 'Oak Street' }], ['X>B', { name: 'Pine Road' }]]), b = h.R.route(h.ll(0, -100), h.ll(14, -150)).routes[0].steps[1]; assert.equal(b.instruction, 'Make a sharp right onto Pine Road');
+});

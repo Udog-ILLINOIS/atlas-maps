@@ -11,6 +11,8 @@ const BIG = new Set(['motorway', 'trunk']);
 const STREET = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'trunk']);
 export const isCar = k => CAR.has(k);
 
+/** Heavy builders are generators so that the main thread can run them in slices when workers are not allowed. */
+export const drain = g => { let r; while (!(r = g.next()).done); return r.value; };
 export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 export const smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 export const hash1 = n => { n = Math.imul(n ^ n >>> 16, 0x45d9f3b); n = Math.imul(n ^ n >>> 16, 0x45d9f3b); return ((n ^ n >>> 16) >>> 0) / 4294967296; };
@@ -127,29 +129,30 @@ class Heap { // binary heap of (key, value)
   get size() { return this.k.length; }
 }
 /** Tile simplification can drop the vertex two streets share. Put it back wherever same-level roads cross or end on each other, so that junctions are solved to one height. */
-function weld(roads) {
+function* weldG(roads) {
   const G = 48, m = new Map(), lev = r => r.tunnel ? -1 : r.bridge, add = new Map();
   roads.forEach((r, a) => { const p = r.pts; for (let i = 0; i + 3 < p.length; i += 2) for (let x = Math.floor((Math.min(p[i], p[i + 2]) - 1) / G); x <= Math.floor((Math.max(p[i], p[i + 2]) + 1) / G); x++) for (let z = Math.floor((Math.min(p[i + 1], p[i + 3]) - 1) / G); z <= Math.floor((Math.max(p[i + 1], p[i + 3]) + 1) / G); z++) { const k = x * 65536 + z, c = m.get(k); if (c) c.push(a, i); else m.set(k, [a, i]); } });
   const put = (a, i, t, x, z) => { const k = a * 65536 + i; let l = add.get(k); if (!l) add.set(k, l = []); for (const q of l) if (Math.hypot(q[1] - x, q[2] - z) < .8) return; l.push([t, x, z]); };
-  for (const c of m.values()) for (let u = 0; u < c.length; u += 2) for (let v = u + 2; v < c.length; v += 2) {
+  yield; for (const c of m.values()) for (let u = 0; u < c.length; u += 2) for (let v = u + 2; v < c.length; v += 2) { yield;
     const A = roads[c[u]], B = roads[c[v]]; if (A === B || lev(A) !== lev(B)) continue; const p = A.pts, q = B.pts, i = c[u + 1], j = c[v + 1], ax = p[i], az = p[i + 1], bx = p[i + 2] - ax, bz = p[i + 3] - az, cx = q[j], cz = q[j + 1], dx = q[j + 2] - cx, dz = q[j + 3] - cz, la = Math.hypot(bx, bz), lb = Math.hypot(dx, dz), det = bx * dz - bz * dx; if (la < .1 || lb < .1) continue;
     let hitX = null; if (Math.abs(det) > .05 * la * lb) { const t = ((cx - ax) * dz - (cz - az) * dx) / det, s = ((cx - ax) * bz - (cz - az) * bx) / det; if (t > -.9 / la && t < 1 + .9 / la && s > -.9 / lb && s < 1 + .9 / lb) hitX = [clamp(t, 0, 1), clamp(s, 0, 1), ax + bx * t, az + bz * t]; } if (!hitX) continue;
     const [t, s, x, z] = hitX, ea = Math.min(t, 1 - t) * la, eb = Math.min(s, 1 - s) * lb; if (ea < .8 && eb < .8) continue; // both already have a vertex there
     const sx = ea < .8 ? p[t < .5 ? i : i + 2] : eb < .8 ? q[s < .5 ? j : j + 2] : x, sz = ea < .8 ? p[t < .5 ? i + 1 : i + 3] : eb < .8 ? q[s < .5 ? j + 1 : j + 3] : z; if (ea >= .8) put(c[u], i, t, sx, sz); if (eb >= .8) put(c[v], j, s, sx, sz);
   }
   const by = new Map(); for (const [k, l] of add) { const a = Math.floor(k / 65536); let o = by.get(a); if (!o) by.set(a, o = new Map()); o.set(k % 65536, l.sort((x, y) => x[0] - y[0])); }
-  for (const [a, o] of by) { const r = roads[a], p = r.pts, n = []; for (let i = 0; i < p.length; i += 2) { n.push(p[i], p[i + 1]); const l = o.get(i); if (l) for (const q of l) n.push(q[1], q[2]); } roads[a] = { ...r, pts: n }; }
+  yield; for (const [a, o] of by) { yield; const r = roads[a], p = r.pts, n = []; for (let i = 0; i < p.length; i += 2) { n.push(p[i], p[i + 1]); const l = o.get(i); if (l) for (const q of l) n.push(q[1], q[2]); } roads[a] = { ...r, pts: n }; }
 }
+export const weld = (...a) => drain(weldG(...a));
 /**
  * Heights for every road near one tile. Depends only on data within MARGIN metres, so neighbouring tiles agree at the seam.
  * 1. street junctions are pinned to the ground; 2. bridges want a clearance per level, limited by a maximum gradient from the pins;
  * 3. approaches fall away from the bridges at the same gradient (rendered as embankments with retaining walls).
  */
-export function solveRoads(tile, around) {
+export function* solveRoadsG(tile, around) {
   const R = [tile.box[0] - MARGIN, tile.box[1] - MARGIN, tile.box[2] + MARGIN, tile.box[3] + MARGIN], roads = [];
   const isLand = (x, z) => { for (const t of around) if (x >= t.box[0] && x < t.box[2] && z >= t.box[1] && z < t.box[3]) { let e = false; for (const p of t.earth) if (x >= p.box[0] && x <= p.box[2] && z >= p.box[1] && z <= p.box[3] && inPoly(p.rings, x, z)) { e = true; break; } if (e) for (const p of t.water) if (x >= p.box[0] && x <= p.box[2] && z >= p.box[1] && z <= p.box[3] && inPoly(p.rings, x, z)) return false; return e; } return false; };
-  for (const t of around) for (const r of t.roads) if (hit(r.box, R)) roads.push(r);
-  weld(roads);
+  yield; for (const t of around) for (const r of t.roads) if (hit(r.box, R)) roads.push(r);
+  yield* weldG(roads);
   const X = [], Z = [], grid = new Map(), adj = [], EPS = 0.75;
   const node = (x, z) => { // merge vertices closer than EPS (tile cuts are quantised separately on each side)
     const gx = Math.floor(x), gz = Math.floor(z);
@@ -157,7 +160,7 @@ export function solveRoads(tile, around) {
     const n = X.length; X.push(x); Z.push(z); adj.push([]); const k = gx * 65536 + gz, c = grid.get(k); if (c) c.push(n); else grid.set(k, [n]); return n;
   };
   const fl = [], street = [], net = [];
-  for (const r of roads) {
+  yield; for (const r of roads) { yield;
     const p = r.pts, ids = [], q = [];
     const lev = r.tunnel ? -1 : r.bridge;
     for (let i = 0; i < p.length; i += 2) {
@@ -170,26 +173,27 @@ export function solveRoads(tile, around) {
   }
   const N = X.length, inf = 1e9, U = new Float32Array(N).fill(inf), H = new Float32Array(N), near = new Float32Array(N).fill(inf), h = new Heap();
   // nodes that a bridge can influence
-  for (let i = 0; i < N; i++) if (fl[i]) { near[i] = 0; h.push(0, i); }
+  yield; for (let i = 0; i < N; i++) if (fl[i]) { near[i] = 0; h.push(0, i); }
   const LIM = 330, reach = [];
-  while (h.size) { const [d, i] = h.pop(); if (d > near[i]) continue; reach.push(i); const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1]; if (e < near[a[k]] && e < LIM) { near[a[k]] = e; h.push(e, a[k]); } } }
+  yield; while (h.size) { const [d, i] = h.pop(); if (d > near[i]) continue; reach.push(i); const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1]; if (e < near[a[k]] && e < LIM) { near[a[k]] = e; h.push(e, a[k]); } } }
   const hard = i => !fl[i] && (street[i] || 0) >= 3;
-  for (const i of reach) if (hard(i)) { U[i] = 0; h.push(0, i); }
-  while (h.size) { const [d, i] = h.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; h.push(e, a[k]); } } }
-  for (const s of [1, -1]) {
+  yield; for (const i of reach) if (hard(i)) { U[i] = 0; h.push(0, i); }
+  yield; while (h.size) { const [d, i] = h.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; h.push(e, a[k]); } } }
+  yield; for (const s of [1, -1]) { yield;
     for (const i of reach) if (fl[i] && Math.sign(fl[i]) === s) { const want = s > 0 ? 6.2 * fl[i] + (isLand(X[i], Z[i]) ? 0 : .6) : 7; const v = Math.min(want, U[i]); if (v > Math.abs(H[i])) { H[i] = v; } h.push(-Math.abs(H[i]), i); }
     while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = -d - a[k + 1] * SLOPE; if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
     if (s < 0) break; for (let i = 0; i < N; i++) if (H[i] === 0) continue;
   }
-  for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
-  for (let it = 0; it < 6; it++) for (const i of reach) { const a = adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
+  yield; for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
+  yield; for (let it = 0; it < 6; it++) for (const i of reach) { const a = adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
   const T = [tile.box[0] - 60, tile.box[1] - 60, tile.box[2] + 60, tile.box[3] + 60], out = [];
-  for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
+  yield; for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
   // junctions: ground-level nodes where three or more street arms meet
   const at = new Map(); for (const r of out) if (!r.lev && r.kind !== 'service' && r.kind !== 'track' && r.kind !== 'unknown') r.ids.forEach((n, i) => { let a = at.get(n); if (!a) at.set(n, a = []); if (i) a.push([r, i, -1]); if (i < r.ids.length - 1) a.push([r, i, 1]); });
   const joints = []; for (const [n, arms] of at) if (arms.length >= 3) joints.push({ x: X[n], z: Z[n], arms });
   return { roads: out, isLand, near: roadIndex(out), joints };
 }
+export const solveRoads = (...a) => drain(solveRoadsG(...a));
 
 // ---------- per-cell physics ----------
 /** Sidewalks: strips beside streets, cut where another carriageway crosses. Returns [x0,z0,y0,x1,z1,y1,halfWidth, ...] */
@@ -240,9 +244,9 @@ export function roadIndex(roads) {
   for (const r of roads) { const w = r.w / 2 + 24, seen = new Set(), p = r.pts; for (let i = 0; i + 3 < p.length; i += 2) for (let a = Math.floor((Math.min(p[i], p[i + 2]) - w) / G); a <= Math.floor((Math.max(p[i], p[i + 2]) + w) / G); a++) for (let b = Math.floor((Math.min(p[i + 1], p[i + 3]) - w) / G); b <= Math.floor((Math.max(p[i + 1], p[i + 3]) + w) / G); b++) { const k = a * 65536 + b; if (seen.has(k)) continue; seen.add(k); const c = m.get(k); if (c) c.push(r); else m.set(k, [r]); } }
   return (x, z) => m.get(Math.floor(x / G) * 65536 + Math.floor(z / G)) || none;
 }
-function buildWalks(solved) {
+function* buildWalksG(solved) {
   const W = [];
-  for (const r of solved.roads) {
+  yield; for (const r of solved.roads) { yield;
     if (r.lev) continue; const m = r.pts.length >> 2 << 1, d = district(r.pts[m], r.pts[m + 1]), ww = walkWidth(r, d); if (!ww) continue;
     for (const s of [-1, 1]) {
       const a = offsetLine(r.pts, s * (r.w / 2 + ww / 2));
@@ -258,25 +262,27 @@ function buildWalks(solved) {
   }
   return W;
 }
+export const buildWalks = (...a) => drain(buildWalksG(...a));
 const SEG = 9; // x0,y0,z0,x1,y1,z1,half width, level, type(0 road, 1 bridge, 2 sidewalk, 3 pier)
 const BN = 16;
 /** Physics for one cell as flat transferable arrays. */
-export function buildCellPhys(cx, cy, T) {
+export function* buildCellPhysG(cx, cy, T) {
   const box = tileBox(CZ, cx, cy), segs = [], B = { v: [], off: [0], h: [], mh: [], kind: [] };
   const M = 14, big = [box[0] - M, box[1] - M, box[2] + M, box[3] + M];
-  for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) segs.push(p[i], r.y[k], p[i + 1], p[i + 2], r.y[k + 1], p[i + 3], w, r.lev, r.lev ? 1 : 0); }
+  yield; for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) segs.push(p[i], r.y[k], p[i + 1], p[i + 2], r.y[k + 1], p[i + 3], w, r.lev, r.lev ? 1 : 0); }
   const W = T.walks; for (let i = 0; i < W.length; i += 8) if (Math.min(W[i], W[i + 3]) < big[2] && Math.max(W[i], W[i + 3]) > big[0] && Math.min(W[i + 1], W[i + 4]) < big[3] && Math.max(W[i + 1], W[i + 4]) > big[1]) segs.push(W[i], W[i + 2], W[i + 1], W[i + 3], W[i + 5], W[i + 4], W[i + 6], 0, 2);
   const addPoly = (r, h, mh, kind) => { for (const v of r) B.v.push(v); B.off.push(B.v.length); B.h.push(h); B.mh.push(mh); B.kind.push(kind); };
-  for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) addPoly(b.rings[0], b.h, b.mh, 0);
+  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) addPoly(b.rings[0], b.h, b.mh, 0);
   // parapets on elevated roads, as thin quads (same intervals as the mesh)
-  for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, lo = Math.min(q[1], q[4]), hi = Math.max(q[1], q[4]); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
+  yield; for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, lo = Math.min(q[1], q[4]), hi = Math.max(q[1], q[4]); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
   const land = [], wat = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };
-  for (const t of T.around) { if (!hit(t.box, box, 2)) continue; for (const p of t.earth) if (hit(p.box, box)) put(land, p.rings); for (const p of t.water) if (p.kind !== 'ocean' && hit(p.box, box)) put(wat, p.rings); for (const p of t.landuse) if (p.kind === 'pier' && hit(p.box, box)) put(piers, p.rings); }
-  const hf = beachField(box, T);
+  yield; for (const t of T.around) { yield; if (!hit(t.box, box, 2)) continue; for (const p of t.earth) if (hit(p.box, box)) put(land, p.rings); for (const p of t.water) if (p.kind !== 'ocean' && hit(p.box, box)) put(wat, p.rings); for (const p of t.landuse) if (p.kind === 'pier' && hit(p.box, box)) put(piers, p.rings); }
+  const hf = yield* beachFieldG(box, T);
   const nw = wat.length; for (const t of T.around) if (hit(t.box, box, 2)) for (const p of t.water) if (p.kind === 'ocean' && hit(p.box, box)) put(wat, p.rings); // the bay itself is drawn by the sea surface
   const phys = { cx, cy, box, nw, segs: Float32Array.from(segs), bv: Float32Array.from(B.v), bo: Uint32Array.from(B.off), bh: Float32Array.from(B.h), bmh: Float32Array.from(B.mh), bk: Uint8Array.from(B.kind), land, wat, piers, hf };
   return index(phys);
 }
+export const buildCellPhys = (...a) => drain(buildCellPhysG(...a));
 function index(p) { // bins as CSR
   const { box } = p, sx = BN / (box[2] - box[0]), sz = BN / (box[3] - box[1]), c = v => clamp(Math.floor(v), 0, BN - 1);
   const bin = (n, get) => { const L = Array.from({ length: BN * BN }, () => []); for (let i = 0; i < n; i++) { const b = get(i); if (b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1]) continue; for (let a = c((b[0] - box[0]) * sx); a <= c((b[2] - box[0]) * sx); a++) for (let d = c((b[1] - box[1]) * sz); d <= c((b[3] - box[1]) * sz); d++) L[d * BN + a].push(i); } const o = new Uint32Array(BN * BN + 1); let t = 0; for (let i = 0; i < L.length; i++) { o[i] = t; t += L[i].length; } o[BN * BN] = t; const l = new Uint16Array(t); t = 0; for (const a of L) for (const i of a) l[t++] = i; return [o, l]; };
@@ -285,17 +291,17 @@ function index(p) { // bins as CSR
   return p;
 }
 /** Beach and near-shore sea bed: a height grid shared by mesh and physics. null where the land is flat. */
-export function beachField(box, T) {
+export function* beachFieldG(box, T) {
   const reach = [box[0] - 170, box[1] - 170, box[2] + 170, box[3] + 170], bs = [], sh = [];
-  for (const t of T.around) for (const p of t.landuse) if ((p.kind === 'beach' || p.kind === 'sand') && hit(p.box, reach)) bs.push(p);
+  yield; for (const t of T.around) for (const p of t.landuse) if ((p.kind === 'beach' || p.kind === 'sand') && hit(p.box, reach)) bs.push(p);
   if (!bs.length) return null;
   // ocean shoreline: earth boundary, minus the artificial edges where polygons were cut at the tile border
-  for (const t of T.around) if (hit(t.box, reach)) for (const p of t.earth) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1]; if (Math.max(ax, bx) < reach[0] || Math.min(ax, bx) > reach[2] || Math.max(az, bz) < reach[1] || Math.min(az, bz) > reach[3]) continue; const e = 1.0; const edge = (v0, v1, lim, s) => s > 0 ? v0 > lim - e && v1 > lim - e : v0 < lim + e && v1 < lim + e; if (edge(ax, bx, t.box[0], -1) || edge(ax, bx, t.box[2], 1) || edge(az, bz, t.box[1], -1) || edge(az, bz, t.box[3], 1)) continue; sh.push(ax, az, bx, bz); }
+  yield; for (const t of T.around) if (hit(t.box, reach)) for (const p of t.earth) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1]; if (Math.max(ax, bx) < reach[0] || Math.min(ax, bx) > reach[2] || Math.max(az, bz) < reach[1] || Math.min(az, bz) > reach[3]) continue; const e = 1.0; const edge = (v0, v1, lim, s) => s > 0 ? v0 > lim - e && v1 > lim - e : v0 < lim + e && v1 < lim + e; if (edge(ax, bx, t.box[0], -1) || edge(ax, bx, t.box[2], 1) || edge(az, bz, t.box[1], -1) || edge(az, bz, t.box[3], 1)) continue; sh.push(ax, az, bx, bz); }
   if (!sh.length) return null;
   const n = HF_N + 1, H = new Float32Array(n * n), be = []; let any = false;
-  for (const p of bs) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; be.push(r[i], r[i + 1], r[j], r[j + 1]); }
+  yield; for (const p of bs) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; be.push(r[i], r[i + 1], r[j], r[j + 1]); }
   const D2 = (L, x, z) => { let m = 1e9; for (let i = 0; i < L.length; i += 4) { const d = segDist(x, z, L[i], L[i + 1], L[i + 2], L[i + 3]); if (d < m) m = d; } return m; };
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+  yield; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { yield;
     const x = box[0] + (box[2] - box[0]) * i / HF_N, z = box[1] + (box[3] - box[1]) * j / HF_N;
     let land = false; for (const t of T.around) { if (land) break; if (x < t.box[0] || x >= t.box[2] || z < t.box[1] || z >= t.box[3]) continue; for (const p of t.earth) if (inPoly(p.rings, x, z)) { land = true; break; } }
     const ds = D2(sh, x, z), inB = bs.some(p => inPoly(p.rings, x, z)), db = D2(be, x, z);
@@ -305,6 +311,7 @@ export function beachField(box, T) {
   }
   return any || true ? H : null;
 }
+export const beachField = (...a) => drain(beachFieldG(...a));
 
 /** Answers ground/collider/water questions from loaded cells. Pure lookups, no allocation except query results. */
 export class PhysIndex {
@@ -377,7 +384,7 @@ export class PhysIndex {
 
 /** Loads tiles and derives cells. `read(path)` returns an ArrayBuffer (core/load.js loadBin by default). */
 export class WorldData {
-  constructor({ read, keep = 24 } = {}) { this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
+  constructor({ read, keep = 24, run } = {}) { this.run = run || drain; this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
   get colliders() { return this.phys.colliders; } get water() { return this.phys.water; } get ground() { return this.phys.ground; }
   async init() { if (!this.read) { const m = await import('../../../core/load.js'); this.read = m.loadBin; } if (!this.index) { const m = await import('../../../core/load.js'); try { this.index = new Set((await m.loadJSON('tiles/index.json')).tiles); } catch { this.index = null; } } return this; }
   async rawTile(tx, ty) {
@@ -390,7 +397,7 @@ export class WorldData {
     const k = tx + '/' + ty; let p = this.done.get(k); if (p) { this.done.delete(k); this.done.set(k, p); return p; }
     p = (async () => {
       const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around };
-      T.solved = solveRoads(around[4], around); T.walks = buildWalks(T.solved); T.parapets = buildParapets(T.solved); return T;
+      T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); T.parapets = await this.run(buildParapetsG(T.solved)); return T;
     })();
     this.done.set(k, p); if (this.done.size > 6) this.done.delete(this.done.keys().next().value); return p;
   }
@@ -407,9 +414,9 @@ export class WorldData {
 export async function loadWorldData({ x = 0, z = 0, r = 800, read } = {}) { const w = new WorldData({ read }); await w.init(); await w.ensure(x, z, r); return w; }
 
 /** Edges of elevated roads that need a parapet: [x0,y0,z0,x1,y1,z1,onBridge]. */
-export function buildParapets(solved) {
+export function* buildParapetsG(solved) {
   const out = [];
-  for (const r of solved.roads) {
+  yield; for (const r of solved.roads) { yield;
     if (!r.y.some(v => v > .35)) continue;
     for (const s of [-1, 1]) {
       const a = offsetLine(r.pts, s * (r.w / 2 + .12));
@@ -421,3 +428,4 @@ export function buildParapets(solved) {
   }
   return out;
 }
+export const buildParapets = (...a) => drain(buildParapetsG(...a));

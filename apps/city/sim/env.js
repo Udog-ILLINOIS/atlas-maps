@@ -47,11 +47,12 @@ export class Env {
         for (const nd of [g.edgeFrom[e], g.edgeTo[e]]) { // long vehicles need the corner of a raised junction clear
           const x = net.nx[nd], z = net.nz[nd], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1); if (Math.hypot(ax + dx * t - x, az + dz * t - z) > 12) continue; const nb = new Set(); for (let i = g.firstOut[nd]; i < g.firstOut[nd + 1]; i++) if (net.cls[g.outEdges[i]] <= 6) nb.add(g.edgeTo[g.outEdges[i]]); for (let i = net.firstIn[nd]; i < net.firstIn[nd + 1]; i++) if (net.cls[net.inEdges[i]] <= 6) nb.add(g.edgeFrom[net.inEdges[i]]); if (nb.size < 3) continue; const y = this.height(x, z, g.edgeLevel[e]); if (y + 1.5 > (q.mh || 0) && y + 0.3 < q.h) return true;
         }
-        for (let l = 0, n = net.lanes(e); l < n; l++) { const P = net.lane(e, l); if (this.along(q, P, ax, az, bx, bz, 2.4)) return true; if (net.g.edgeLen[e] > 0) for (const c of net.connectors(P)) if (this.along(q, c, ax, az, bx, bz, c.turn ? 5.5 : 2.6)) return true; }
+        for (let l = 0, n = net.lanes(e); l < n; l++) { const P = net.lane(e, l); if (this.along(q, P, ax, az, bx, bz, 0.36)) return true; if (!q._soft && this.along(q, P, ax, az, bx, bz, 2.4)) q._soft = true; if (net.g.edgeLen[e] > 0) for (const c of net.connectors(P)) if (this.along(q, c, ax, az, bx, bz, c.turn ? 5.5 : 2.6)) return true; }
       }
     }
     return false;
   }
+  /** Is a point of the parapet within sqrt(r2) of path P, at its height? */
   along(q, P, ax, az, bx, bz, r2) {
     for (let k = 0; k <= 6; k++) { const x = ax + ((bx - ax) * k) / 6, z = az + ((bz - az) * k) / 6; for (let i = 0; i < P.n - 1; i++) { const dx = P.x[i + 1] - P.x[i], dz = P.z[i + 1] - P.z[i], L = dx * dx + dz * dz || 1, t = clamp(((x - P.x[i]) * dx + (z - P.z[i]) * dz) / L, 0, 1), ex = P.x[i] + dx * t - x, ez = P.z[i] + dz * t - z; if (ex * ex + ez * ez > r2) continue; const y = this.height(x + ex, z + ez, P.level); if (y + 1.5 > (q.mh || 0) && y + 0.3 < q.h) return true; } }
     return false;
@@ -67,10 +68,10 @@ export class Env {
     }
   }
   /** Deepest overlap of a circle with polygons. out {x,z contact, nx,nz push direction, pen}. */
-  pushCircle(polys, cx, cz, r, y0, y1, out) {
-    let best = 0;
+  pushCircle(polys, cx, cz, r0, y0, y1, out) {
+    let best = 0, r = r0;
     for (let k = 0; k < polys.length; k++) {
-      const q = polys[k], b = q._bb; if (cx + r < b[0] || cx - r > b[2] || cz + r < b[1] || cz - r > b[3] || y0 + 0.3 > q.h || y1 < (q.mh || 0)) continue;
+      const q = polys[k], b = q._bb; r = q._soft && r0 > 0.36 ? 0.36 : r0; /* a parapet closer to its lane than half a car: keep the car on the deck, let its flank overlap */ if (cx + r < b[0] || cx - r > b[2] || cz + r < b[1] || cz - r > b[3] || y0 + 0.3 > q.h || y1 < (q.mh || 0)) continue;
       const p = q.poly, n = p.length; let bd = 1e18, bx = 0, bz = 0, ex = 0, ez = 0;
       for (let i = 0, j = n - 2; i < n; j = i, i += 2) {
         const ax = p[j], az = p[j + 1], dx = p[i] - ax, dz = p[i + 1] - az, L = dx * dx + dz * dz, t = L > 0 ? clamp(((cx - ax) * dx + (cz - az) * dz) / L, 0, 1) : 0, qx = ax + dx * t, qz = az + dz * t, d = (cx - qx) * (cx - qx) + (cz - qz) * (cz - qz); if (d < bd) { bd = d; bx = qx; bz = qz; ex = dx; ez = dz; }

@@ -47,10 +47,10 @@ float shTap(sampler2DShadow m,vec3 p,float r,float rot){
 }
 float shadow(vec3 P,vec3 N){
   if(uShadowOn<.5) return 1.;
-  float rot=ign(gl_FragCoord.xy)*6.283; vec3 q=(uShM0*vec4(P+N*.05,1.)).xyz; vec2 a=abs(q.xy-.5);
+  float rot=ign(gl_FragCoord.xy)*6.283; vec3 q=(uShM0*vec4(P+N*.085,1.)).xyz; q.z-=.00035; vec2 a=abs(q.xy-.5);
   if(max(a.x,a.y)<.49&&q.z<1.) return shTap(uShadow0,q,uShPar.x*1.6,rot);
-  q=(uShM1*vec4(P+N*.35,1.)).xyz; a=abs(q.xy-.5); float m=max(a.x,a.y); if(m>.5||q.z>1.) return 1.;
-  return mix(shTap(uShadow1,q,uShPar.y*1.3,rot),1.,smoothstep(.42,.5,m));
+  q=(uShM1*vec4(P+N*.55,1.)).xyz; q.z-=.0003; a=abs(q.xy-.5); float m=max(a.x,a.y); if(m>.5||q.z>1.) return 1.;
+  return mix(shTap(uShadow1,q,uShPar.y*2.1,rot),1.,smoothstep(.42,.5,m));
 }
 float cloudShade(vec3 P){ vec2 c=(P.xz+uSunDir.xz/max(uSunDir.y,.15)*900.)*.00016+uWind*uTime*.00022; float d=nz(c).r*.65+nz(c*2.7+.3).a*.35; return mix(1.,.55,smoothstep(.62-uCover*.32,.80-uCover*.25,d)*(1.-uOvercast)); }
 vec3 localLight(vec3 P){ vec2 q=(P.xz-uLightX.xy)*uLightX.z+.5; vec2 e=smoothstep(vec2(0.),vec2(.06),q)*smoothstep(vec2(1.),vec2(.94),q); return textureLod(uLight,q,0.).rgb*uLightX.w*e.x*e.y*exp(-max(P.y-4.5,0.)*.22); }

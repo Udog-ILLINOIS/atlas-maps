@@ -1,8 +1,8 @@
 """Extra raw inputs: building parts and segment->OSM way ids (Overture), OSM lanes/width tags (ODbL, public Overpass mirror).
 Skips files that exist. The rest of the pipeline works without osm_lanes.csv (falls back to class defaults)."""
 import duckdb, os, urllib.request, urllib.parse
-REL=os.environ.get("OVERTURE_RELEASE","2026-12-16.0"); W,S,E,N=-80.290,25.700,-80.110,25.870
-OUT=os.path.join(os.path.dirname(os.path.abspath(__file__)),"..","data","raw")
+REL=os.environ.get("OVERTURE_RELEASE","2026-12-16.0")
+from region import W,S,E,N,RAW as OUT
 for k in ('AWS_ACCESS_KEY_ID','AWS_SECRET_ACCESS_KEY','AWS_SESSION_TOKEN'): os.environ.pop(k,None)
 c=duckdb.connect(); c.execute("install httpfs;load httpfs;install spatial;load spatial;set s3_region='us-west-2'")
 src=lambda th,ty:f"read_parquet('s3://overturemaps-us-west-2/release/{REL}/theme={th}/type={ty}/*',hive_partitioning=1) where bbox.xmin<{E} and bbox.xmax>{W} and bbox.ymin<{N} and bbox.ymax>{S}"

@@ -58,3 +58,9 @@ test('points and labels present', () => {
   assert.ok(c.trees > 8500 && c.lamps > 2000 && c.signals > 2400 && c.housenumbers > 140000 && c.pois > 40000 && c.places > 60, JSON.stringify(c));
   const P = tile(12, ...lonLatToTile(-80.13, 25.78, 12)).pois.features; assert.ok(P.every(f => f.props.name && f.props.cat && f.props.icon && f.props.rank >= 0 && f.props.rank <= 1000 && f.props.id));
 });
+test('roads under construction are not drawn; I-395 west, widened but open, is; no trailer parks among the place labels', () => {
+  const nearest = (lon, lat) => { const p = at(lon, lat, 14); let b = Infinity; for (const f of p.t.roads.features) if (f.props.kind === 'motorway') for (const r of f.geom) b = Math.min(b, segDist(r, p.x, p.y, false)); return b * p.mpu; };
+  assert.ok(nearest(-80.189984, 25.785865) < 2, 'I-395 west');
+  for (const [lon, lat] of [[-80.220013, 25.783381], [-80.202897, 25.788954], [-80.206606, 25.789117]]) assert.ok(nearest(lon, lat) > 4, `unbuilt motorway drawn at ${lon},${lat}: ${nearest(lon, lat).toFixed(1)} m`);
+  for (const k of idx.tiles) { const [z, x, y] = k.split('/').map(Number); for (const f of tile(z, x, y).places?.features || []) assert.ok(!/mobile home|trailer/i.test(f.props.name), f.props.name); }
+});
