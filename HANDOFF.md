@@ -1,14 +1,16 @@
 # Handoff (overwrite, never append; under 30 lines)
-Last active: 2026-12-25T16:06Z. If under 45 min old and you are another session, exit.
-Goal: one product: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, with places recognisable.
-Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps ; work is saved on branch `work`.
-Deadline: 2026-12-25 13:00 Central (19:00Z). Then: leave it working, brief honest report.
-Limits (user): no spending, messaging people, publishing (no gh-pages deploy, no artifact update), no merge to main, no deletes outside the project, tests never weakened. User's name/email must never appear in commits or requests.
-Priorities (user): 1 the most realistic real-world map possible: measured building shapes (nothing hard-coded), real ground/roof colours, trees, terrain, streets, buildings that look like what they are 2 smooth frame rate 3 GTA-like play in free roam anywhere (audit list given to sim and UI agents) 4 travel anywhere in-game 5 decorative graphics last.
-When stuck: go back to research/gta6.md (G01-G30) and the clean-room-loop skill: public evidence -> behaviour -> test. No leaks, binaries, Rockstar assets or names.
-Key decisions: clean-room, open data only. Live tiles = OpenFreeMap; buildings = Overture PMTiles; roofs = USGS laser scans (EPT), ground/roof colour = USGS aerial photos, terrain = AWS terrarium, all streamed by the browser. Street photos dropped. Google 3D tiles rejected (terms, billing).
-Works: live map + search + directions worldwide; Play here drives in Chicago (user ran it: "a little laggy", Wrigley was a box).
-Failed/limits: this box has no GPU (2-3 fps), so real smoothness must be inferred from budgets (draws, triangles, JS tasks).
-Done since: measured shapes (Wrigley, Willis, Mart right), roof/ground colour from photos, real trees, hills, street widths, places by type with real names; police arrive, crashes hurt, locked cars, weather, garage, cover in the sim (UI hookup under way). Map suites pass (maps-ui 16, world 9, engine 82).
-Open for user at the end: approve deploy (dist/site-live needs shapes hosts in CSP + worker/wasm files) ; main's public history holds 446 cached map-tile files (85 MB, data/cache, open data, now untracked on work).
-Next: UI agent runs final suites (city-live, Miami city-ui) and the packaged site run; independent reviewer plays a private copy; fix blockers only, then final report at 19:00Z. World (60/60) and sim (86/86, sim-live 29/29, sim-lots 7/7) are frozen. Browser jobs via tools/turn.sh.
+Last active: 2026-12-25T18:45Z. If under 45 min old and you are another session, exit.
+Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, with real, recognisable places.
+Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Game code final at tag `final-candidate` (3f065c3); later commits change tests and notes only.
+Deadline: 2026-12-25 19:00Z, reached. The autonomous run is over; wait for the user.
+Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Never weaken tests. User's name/email never in commits or requests.
+Priorities (user): 1 realistic real-world map 2 smooth 3 GTA-like play 4 decorative graphics last. When stuck: research/gta6.md.
+Key decisions: clean-room, open data only, streamed by the browser: OpenFreeMap tiles, Overture buildings, USGS + IGN France laser scans for shapes, aerial photos for colours, AWS terrain. Nothing hard-coded per building.
+Works: city-ui 17/17, world 60/60, sim 123/123. city-live 16/16 (18:46Z). Packaged run on software graphics: Play here, theft, hold-up with the money, Paris, back to map.
+Package: dist/site-live (206 files, 46.2 MB, git-ignored; rebuild with `node tools/build.mjs site --live`). Not deployed; the live link is the Dec 24 version. tools/deploy-pages.sh needs the user's approval.
+Speed: triangles in real play halved (medium p95 < 1.0 M, low ~0.6-0.7 M). Never measured on a real GPU; the user's laptop said "a little laggy" on the old version.
+Failed/weak: 2-star escape from the scene 11/17/12 of 20 (target 65 % per city); cars with drivers cannot be pushed. loop/push-occupied-cars.patch fixes that, but a truck then jumped 1.8 m in one test: find that first.
+Also weak: facades and many heights guessed, Chicago Theatre plain, wrong neighbourhood name at the Colosseum, measured shapes only US + mainland France, Photon place search silent from this box (~50 built-in places as fallback).
+Open for user: approve deploy; approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history; delete scheduled task "Atlas check-in" (deletion was blocked here).
+Next: user's impression on a real computer (smoothness first), then the push fix, then 2-star balance.
+Browser jobs go through tools/turn.sh; city-live takes CITY_PORT and CITY_ONLY.
