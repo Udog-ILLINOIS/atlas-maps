@@ -15,7 +15,7 @@ import { measure } from './measure.js';
 import { Store } from './store.js';
 import { findTrees } from '../ground/trees.js';
 
-const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 23;
+const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 28;
 // two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
 const NEAR = [0, 330, 170], NEARBIG = [0, 800, 420], STEP = [0, 2.5, 1.25];
 hooks.buildings = (x, y) => overtureTile(x, y, 60000); // no hurry here, and shapes belong on the real outlines
@@ -51,14 +51,14 @@ async function work({ i, j, p, kind, D, todo }) {
   if (!res) { stats.rejected += todo.length; return finish(got); }
   const { e, N, depth } = res, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * (n.size ? n.size / n.n : BPP)), 0); if (cost > budget()) { stats.why = 'budget'; return false; } const b0 = e.bytes;
   const L = await Promise.all(limit(N, 6, async n => { await calm(); const p = await e.load(n.key, abort.signal, 60); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
-  for (const t of tall.values()) if (t) { let r = lofts.get(t.k); if (r === undefined) { if (hold) await calm(); r = null; try { const top = t.L.reduce((a, b) => b.A > a.A ? b : a), s = loft(top, t.L.map(q => q.rings[0]), gather(L, t.b), { spacing: e.spacing(depth, lat), known: t.H, used: t.L.some(q => q.o.floors || q.o.class || q.o.subtype) }); if (s) r = { s, own: top.id, hide: s.crown ? new Set(t.L.filter(q => q.h > s.crown + 2 && over(q, s.loft[0].r[0]) > .6).map(q => q.id)) : null }; if (r?.hide && !r.hide.has(r.own)) { const o = t.L.filter(q => r.hide.has(q.id)).sort((a, b) => b.A - a.A)[0]; r = o ? { ...r, own: o.id } : null; } if (!r) r = drums(t.L, L); } catch (err) { console.warn('loft', t.k, err); } lofts.set(t.k, r); if (lofts.size > 300) lofts.delete(lofts.keys().next().value); } t.r = r; }
+  for (const t of tall.values()) if (t) { let r = lofts.get(t.k); if (r === undefined) { if (hold) await calm(); r = null; try { const top = t.L.reduce((a, b) => b.A > a.A ? b : a), s = loft(top, t.L.map(q => q.rings[0]), gather(L, t.b), { spacing: e.spacing(depth, lat), known: t.H, used: t.L.some(q => q.o.floors || q.o.class || q.o.subtype) }); if (s) r = { s, own: top.id, hide: s.crown ? new Set(t.L.filter(q => q.h > s.crown + 2 && over(q, s.loft[0].r[0]) > .6).map(q => q.id)) : null }; if (r?.hide && !r.hide.has(r.own)) { const o = t.L.filter(q => r.hide.has(q.id)).sort((a, b) => b.A - a.A)[0]; r = o ? { ...r, own: o.id } : null; } if (!r) r = drums(t.L, L, e.spacing(depth, lat)); } catch (err) { console.warn('loft', t.k, err); } lofts.set(t.k, r); if (lofts.size > 300) lofts.delete(lofts.keys().next().value); } t.r = r; }
   todo.sort((a, b) => b.A - a.A); for (const q of todo) {
     let T = tall.get(q.o?.bid || q.id)?.r; if (Array.isArray(T)) T = T.find(r => r.hide.has(q.id)); if (D.shapes[q.id]?.loft || D.shapes[q.id]?.inner) delete D.shapes[q.id]; /* the thin pass may have seen a taper where there is none */ if (T && (!T.hide || T.hide.has(q.id))) { got[q.id] = q.id === T.own ? T.s : { ...NONE, h: q.h }; stats.lofts = (stats.lofts || 0) + (q.id === T.own ? 1 : 0); continue; }
     if (hold) await calm();
     if (q.o?.parent && q.peak === undefined) { q.peak = 0; for (const p of todo) if (p !== q && p.o?.parent === q.o.parent && p.A <= q.A && p.A > q.A * .04 && p.h > q.h && within(p, q)) q.peak = Math.max(q.peak, p.h); } // tiers stacked on this one belong to what the scan shows
     if (inner(q, todo, got)) { got[q.id] = { ...NONE, h: q.h }; continue; }
     if (tiers(q, todo)) { stats.mapped = (stats.mapped || 0) + 1; continue; }
-    const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(q.depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
+    const pts = beside(q, gather(L, q.want)); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(q.depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
     if (r && SPORT.test(q.o?.class || '')) { const f = field(q, [...(await tile(i >> 3, j >> 3)).values()].flat()); if (f) r.field = f; let a = 0, n = 0; const seats = seating(r, q.rings); for (const f of r.faces) if (f.p) { n += f.A; if (seats.has(f)) a += f.A; } r.stands = a > n * .3; }
     if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++;
   }
@@ -68,11 +68,16 @@ async function work({ i, j, p, kind, D, todo }) {
 /** The map draws many towers as a stack of overlapping parts. The scan sees the finished stack, so what lies on a measured outline is not drawn again. */
 const NONE = { v: new Float32Array(0), faces: [], edges: new Float32Array(0), colliders: [], open: 0, inner: true };
 /** Somebody has drawn this one tier by tier in the map: finer than a scan from the air. */
-const tiers = (q, all) => { const id = q.o?.parent; if (!id) return false; const H = new Set(); for (const p of all) if (p.o?.parent === id && p.o.loose && p.A > 60) return false; for (const p of all) if (p.o?.parent === id && p.mapH) { if (p.mh > 2) return true; H.add(Math.round(p.h / 3)); } return H.size >= 4; };
+const tiers = (q, all) => { const id = q.o?.parent; if (!id || SPORT.test(q.o.class || '') /* stands slope, the map has them flat */) return false; const H = new Set(); for (const p of all) if (p.o?.parent === id && p.o.loose && p.A > 60) return false; for (const p of all) if (p.o?.parent === id && p.mapH) { if (p.mh > 2) return true; H.add(Math.round(p.h / 3)); } return H.size >= 4; };
 /** Round towers among the parts of one building, each with everything that stands inside its outline. -> [{ s, own, hide }] or null */
-function drums(parts, L) {
-  const out = [], taken = new Set(), drawn = tiers(parts[0], parts); for (const q of [...parts].sort((a, b) => b.A - a.A)) { if (q.h < 45 || taken.has(q.id) || !roundness(q.rings[0])) continue; const s = drum(q, gather(L, [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9])); if (!s || drawn && !s.balconies && !s.openFloors) continue; const hide = new Set([q.id]); for (const p of parts) if (p.A <= q.A && over(p, q.rings[0]) > .8) hide.add(p.id); for (const id of hide) taken.add(id); out.push({ s, own: q.id, hide }); }
+function drums(parts, L, spacing) {
+  const out = [], taken = new Set(), drawn = tiers(parts[0], parts); for (const q of [...parts].sort((a, b) => b.A - a.A)) { if (q.h < 45 || taken.has(q.id) || !roundness(q.rings[0])) continue; const s = drum(q, gather(L, [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9]), { spacing }); if (!s || drawn && !s.balconies && !s.openFloors) continue; const hide = new Set([q.id]); for (const p of parts) if (p.A <= q.A && over(p, q.rings[0]) > .8) hide.add(p.id); for (const id of hide) taken.add(id); out.push({ s, own: q.id, hide }); }
   return out.length ? out : null;
+}
+/** What a round tower holds above its neighbours is not theirs, though their outlines run on below it: those points come down to the neighbour's own height. */
+function beside(q, pts) {
+  for (const l of lofts.values()) if (Array.isArray(l)) for (const { s, hide } of l) { const [cx, cz, r] = s.round; if (hide.has(q.id) || q.box[0] > cx + r || q.box[2] < cx - r || q.box[1] > cz + r || q.box[3] < cz - r) continue; const y = Float32Array.from(pts.y), top = s.base + Math.min(q.h || 4, s.mid * .5); for (let i = 0; i < pts.n; i++) if (y[i] > top && Math.hypot(pts.x[i] - cx, pts.z[i] - cz) < r) y[i] = top; pts = { ...pts, y }; }
+  return pts;
 }
 /** The field that the stands of one stadium look at, when it is mapped in pieces: the middle of them all, unless something stands there. */
 function field(q, all) {

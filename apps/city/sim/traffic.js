@@ -3,6 +3,7 @@ import { clamp, wrap, dist, headingOf, removeOf, approach } from './util.js';
 import { LANE_W, DENSITY, RED, AMBER, GREEN } from './roadnet.js';
 import { TYPES, pickType, RAIL, LOOSE, PARKED } from './vehicles.js';
 import { drivePath, resetDrive } from './driver.js';
+import { Lots } from './lots.js';
 
 const EDGE_WEIGHT = [6, 6, 5, 3.5, 2, 0.7, 0.05];
 const _p = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 }, _q = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 }, _lead = { gap: 0, v: 0, npc: null }, _n = {};
@@ -13,7 +14,7 @@ const PUSH = { pushy: true, grip: 0.5 };
 export class Traffic {
   constructor(sim) {
     this.sim = sim; this.net = sim.net; this.cars = []; this.target = 52; this.cx = 1e9; this.cz = 1e9; this.edges = []; this.wts = []; this.wsum = 0; this.tick = 0; this.noLOD = false; this.cap = 0;
-    this.stats = { redStops: 0, redRuns: 0, spawns: 0, despawns: 0, laneChanges: 0, maxFollowerBrake: 0, rage: 0, visSpawn: 0, visDespawn: 0, unstick: 0 }; this.parked = []; this.spots = new Set();
+    this.stats = { redStops: 0, redRuns: 0, spawns: 0, despawns: 0, laneChanges: 0, maxFollowerBrake: 0, rage: 0, visSpawn: 0, visDespawn: 0, unstick: 0 }; this.parked = []; this.spots = new Set(); this.lots = new Lots(sim);
   }
   /** 24 h demand curve for moving traffic. */
   timeFactor() { const h = this.sim.state.time / 3600, g = (c, w, a) => a * Math.exp(-(((((h - c + 36) % 24) - 12) / w) ** 2)); return clamp(0.32 + g(8, 2, 0.6) + g(17.5, 3, 0.72) + g(13, 3.5, 0.42) + g(22, 2.6, 0.38), 0.2, 1.1); }
@@ -248,7 +249,7 @@ export class Traffic {
       const n = this.cars[i]; if (n.v._mission) continue; const d = dist(n.v.x, n.v.z, x, z), vis = sim.visible(n.v.x, n.v.z, d, DESPAWN - 30);
       if (d > DESPAWN || (!vis && d > (sim.live ? 30 : 60) && (n.wait > 42 || n.stuck > 8 || n.dead)) || (!vis && d > 170 && this.cars.length > want + 6)) { if (n.wait > 42) this.stats.unstick++; this.despawn(n); }
     }
-    let tries = sim.warp ? 600 : 5; while (this.cars.length < want && tries-- > 0) this.trySpawn(x, z, sim.warp ? 14 : 70); if (sim.warp || this.tick % 30 === 0) this.parkedCars(x, z);
+    let tries = sim.warp ? 600 : 5; while (this.cars.length < want && tries-- > 0) this.trySpawn(x, z, sim.warp ? 14 : 70); if (sim.warp) this.lots.step(x, z); if (sim.warp || this.tick % 30 === 0) this.parkedCars(x, z);
   }
   /** Kerbside cars on small streets. A fixed hash decides which slots are taken, so they are there when you return. */
   parkedCars(x, z) {
@@ -264,7 +265,7 @@ export class Traffic {
     }
   }
   step(dt) {
-    const T = ++this.tick, C = this.cars, pl = this.sim.state.player; if (T % 6 === 0) this.updateSignals();
+    const T = ++this.tick, C = this.cars, pl = this.sim.state.player; if (T % 6 === 0) this.updateSignals(); this.lots.step(pl.x, pl.z);
     for (let i = 0; i < C.length; i++) { const n = C[i]; if (n.state !== 'rail') continue; const dx = n.v.x - pl.x, dz = n.v.z - pl.z, d2 = dx * dx + dz * dz, k = this.noLOD ? 1 : d2 < 3600 ? 2 : d2 < 22500 ? 4 : 8; n.dtT = k * dt; if ((T + n.id) % k === 0 || !n.boot) { n.boot = true; this.think(n); } }
     for (let i = C.length - 1; i >= 0; i--) { const n = C[i]; if (n.v.horn > 0) n.v.horn -= dt; if (n.state === 'rail') this.move(n, dt); else this.looseThink(n, dt); }
   }

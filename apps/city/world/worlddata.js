@@ -8,7 +8,7 @@ import { tileToLocal, lonLatToWorld, fromLocal, tileBounds, toLocal } from '../.
 export const WATER_Y = -1.3, KERB = 0.13, TZ = 14, CZ = 17, DIV = 8, HF_N = 48;
 const SLOPE = 0.07, MARGIN = 640, SUB = 14;
 const CAR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'service', 'track', 'busway', 'unknown']);
-const BIG = new Set(['motorway', 'trunk']);
+export const BIG = new Set(['motorway', 'trunk']);
 const STREET = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'trunk']);
 export const isCar = k => CAR.has(k);
 
@@ -198,7 +198,7 @@ export function* solveRoadsG(tile, around) {
     for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = grid.get((gx + i) * 65536 + gz + j); if (c) for (const n of c) if (Math.abs(X[n] - x) < EPS && Math.abs(Z[n] - z) < EPS) return n; }
     const n = X.length; X.push(x); Z.push(z); adj.push([]); const k = gx * 65536 + gz, c = grid.get(k); if (c) c.push(n); else grid.set(k, [n]); return n;
   };
-  const fl = [], street = [], net = [];
+  const fl = [], street = [], net = [], sAdj = new Map(), sDeck = [], sLink = (a, b, l) => { const c = sAdj.get(a); if (c) c.push(b, l); else sAdj.set(a, [b, l]); };
   yield; for (const r of roads) { yield;
     const p = r.pts, ids = [], q = [];
     const lev = r.tunnel ? -1 : r.bridge;
@@ -207,10 +207,10 @@ export function* solveRoadsG(tile, around) {
       const id = node(p[i], p[i + 1]); if (ids[ids.length - 1] !== id) ids.push(id);
     }
     if (ids.length < 2) continue;
-    for (let i = 0; i < ids.length; i++) { const a = ids[i]; q.push(X[a], Z[a]); if (lev) fl[a] = Math.abs(lev) > Math.abs(fl[a] || 0) ? lev : fl[a]; if (i) { const b = ids[i - 1], l = Math.hypot(X[a] - X[b], Z[a] - Z[b]); adj[a].push(b, l); adj[b].push(a, l); if (!lev && STREET.has(r.kind) && !r.link) { street[a] = (street[a] || 0) + 1; street[b] = (street[b] || 0) + 1; } } }
+    for (let i = 0; i < ids.length; i++) { const a = ids[i]; q.push(X[a], Z[a]); if (lev) fl[a] = Math.abs(lev) > Math.abs(fl[a] || 0) ? lev : fl[a]; if (i) { const b = ids[i - 1], l = Math.hypot(X[a] - X[b], Z[a] - Z[b]); adj[a].push(b, l); adj[b].push(a, l); if (STREET.has(r.kind) && !r.link) { sLink(a, b, l); sLink(b, a, l); if (lev) sDeck.push(a, b); } if (!lev && STREET.has(r.kind) && !r.link) { street[a] = (street[a] || 0) + 1; street[b] = (street[b] || 0) + 1; } } }
     net.push({ ...r, pts: q, ids, box: ringBox(q), lev, y: null });
   }
-  const N = X.length, inf = 1e9, U = new Float32Array(N).fill(inf), H = new Float32Array(N), near = new Float32Array(N).fill(inf), h = new Heap();
+  const N = X.length, inf = 1e9, /* 64 bit: compared with the heap's keys, and a rounded copy would drop the node from the search */ U = new Float64Array(N).fill(inf), H = new Float64Array(N), near = new Float64Array(N).fill(inf), h = new Heap();
   // nodes that a bridge can influence
   yield; for (let i = 0; i < N; i++) if (fl[i]) { near[i] = 0; h.push(0, i); }
   const LIM = 330, reach = [];
@@ -226,13 +226,16 @@ export function* solveRoadsG(tile, around) {
     if (G) for (let it = 0; it < 4; it++) for (const [i, v] of L) { if (s1.get(i)[1] === i) continue; /* the ends stay on the ground */ const a = adj[i]; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const e = 1 / (a[k + 1] + 1); s += (L.get(a[k]) ?? G[a[k]]) * e; w += e; } if (w) L.set(i, v * .5 + s / w * .5); }
   }
   const lineOf = i => L.get(i) ?? g(i), wants = yield* headroom(net, around, X, Z, fl, lineOf, g, i => [s1.get(i)?.[0] ?? LB, s2.get(i)?.[0] ?? LB]), long = i => fl[i] > 0 && (!s2.has(i) || s1.get(i)[0] + s2.get(i)[0] > 380);
+  // streets first, along streets only: they rise towards a bridge that carries a street, and then stay as they are. A service way, a slip road or a station passage which comes down to a street has to fit it, not lift it
+  const fixed = new Uint8Array(N); { const q = new Heap(), Hs = new Map(), up = (i, v) => { if (v > (Hs.get(i) || 0) + 1e-6) { Hs.set(i, v); q.push(-v, i); } }; for (const i of sDeck) if (fl[i] > 0) up(i, wants[i]); /* the full headroom, even if a junction close by has to rise with the ramp: a deck too low would close the road below */ while (q.size) { const [d, i] = q.pop(); if (-d < Hs.get(i) - 1e-6) continue; const a = sAdj.get(i); for (let k = 0; k < a.length; k += 2) if (!(fl[a[k]] < 0)) up(a[k], -d - a[k + 1] * (long(i) && long(a[k]) ? .012 : SLOPE)); }
+    yield; U.fill(inf); for (const [i, v] of Hs) if (fl[i]) H[i] = v; for (const i of reach) if (street[i] && !fl[i]) { fixed[i] = 1; H[i] = U[i] = Hs.get(i) || 0; q.push(U[i], i); } while (q.size) { const [d, i] = q.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; q.push(e, a[k]); } } } }
   yield; for (const s of [1, -1]) { yield;
     for (const i of reach) if (fl[i] && Math.sign(fl[i]) === s) { const want = s > 0 ? wants[i] : 7; const v = Math.min(want, U[i]); if (v > Math.abs(H[i])) { H[i] = v; } h.push(-Math.abs(H[i]), i); }
-    while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = -d - a[k + 1] * (s > 0 && long(i) && long(a[k]) ? .012 : SLOPE); /* a long viaduct stays up between its crossings */ if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
+    while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { if (fixed[a[k]] && s > 0) continue; const e = Math.min(U[a[k]], -d - a[k + 1] * (s > 0 && long(i) && long(a[k]) ? .012 : SLOPE)); /* a long viaduct stays up between its crossings */ if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
     if (s < 0) break; for (let i = 0; i < N; i++) if (H[i] === 0) continue;
   }
   yield; for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
-  yield; for (let it = 0; it < 6; it++) for (const i of reach) { const a = adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
+  yield; for (let it = 0; it < 6; it++) for (const i of reach) { const a = fixed[i] ? sAdj.get(i) : adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
   if (G) for (const [i, v] of L) H[i] += fl[i] > 0 ? Math.max(0, v - G[i]) : Math.min(0, v - G[i]);
   const T = [tile.box[0] - 60, tile.box[1] - 60, tile.box[2] + 60, tile.box[3] + 60], out = [];
   yield; for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); if (G) r.g = Float32Array.from(r.ids, i => G[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
@@ -322,7 +325,7 @@ export function* buildCellPhysG(cx, cy, T) {
   yield; for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) { const u = r.lev && r.g ? 1 : 0; segs.push(p[i], r.y[k] + (u && r.g[k]), p[i + 1], p[i + 2], r.y[k + 1] + (u && r.g[k + 1]), p[i + 3], w, r.lev, r.lev ? 1 : 0); } }
   const W = T.walks; for (let i = 0; i < W.length; i += 8) if (Math.min(W[i], W[i + 3]) < big[2] && Math.max(W[i], W[i + 3]) > big[0] && Math.min(W[i + 1], W[i + 4]) < big[3] && Math.max(W[i + 1], W[i + 4]) > big[1]) segs.push(W[i], W[i + 2], W[i + 1], W[i + 3], W[i + 5], W[i + 4], W[i + 6], 0, 2);
   const addPoly = (r, h, mh, kind) => { for (const v of r) B.v.push(v); B.off.push(B.v.length); B.h.push(h); B.mh.push(mh); B.kind.push(kind); };
-  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { const f = footOf(b), low = m => (m || 0) + f - (m ? 0 : b.sunk || 0); if (b.shape?.colliders) for (const c of b.shape.colliders) addPoly(c.ring, c.h + f, low(c.mh), 0); else addPoly(b.rings[0], b.h + f, low(b.mh), 0); }
+  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { const f = footOf(b), low = m => (m || 0) + f - (m ? 0 : b.sunk || 0); const cs = b.hull || b.shape?.colliders; if (cs) for (const c of cs) addPoly(c.ring, c.h + f, low(c.mh), 0); else addPoly(b.rings[0], b.h + f, low(b.mh), 0); }
   // parapets on elevated roads, as thin quads (same intervals as the mesh)
   yield; for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, ga = deckLift(T, q[0], q[1], q[2]), gb = deckLift(T, q[3], q[4], q[5]), lo = Math.min(q[1] + ga, q[4] + gb), hi = Math.max(q[1] + ga, q[4] + gb); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
   const land = [], wat = [], wl = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };

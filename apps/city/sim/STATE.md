@@ -63,3 +63,6 @@ net.follow(sim);                                                   // about once
 - Lanes, widths (`live/roadstyle.js`), signals and most speeds are estimates from the class of road.
 
 Miami only: after rebuilding the road graph run `node apps/city/sim/build-widths.mjs`; `tests/sim-loops.test.mjs` fails if the table is stale.
+
+## Cars in parking lots
+Set `sim.stalls = (x, z, r) => [x, z, heading, ...]` (marked bays, nose first; free roam only). `state.lots` then holds up to about 260 plain, motionless cars {id,type,x,y,z,heading,pitch,roll,color,dents}: draw them like vehicles. Those within 45 m move to `state.vehicles` with the same id, type and colour (at most 60 real parked cars, kerb included) and go back when left untouched. Bullets and other cars do not meet plain ones. 30-70 % of bays are taken, by hour and place.

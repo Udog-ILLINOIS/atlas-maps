@@ -32,7 +32,7 @@ export const RAIL = 0, LOOSE = 1, PARKED = 2, WRECK = 3;
 const G = 9.81, _s = { edge: -1, on: false, level: 0 }, _c = { x: 0, z: 0, nx: 0, nz: 0, pen: 0 };
 
 export class VehicleSys {
-  constructor(sim) { this.sim = sim; this.list = sim.state.vehicles; this.hash = new Hash(14, 256, 9); this.nid = 1; this.maxHalf = 6.2; this.loose = []; }
+  constructor(sim) { this.sim = sim; this.list = sim.state.vehicles; this.hash = new Hash(14, 256, 9); this.nid = 1; this.maxHalf = 6.2; this.loose = []; this.awake = []; /* loose ones that are not parked */ }
   create(type, x, z, heading, y = null) {
     const t = TYPES[type], s = this.sim, v = {
       id: this.nid++, type, x, y: 0, z, heading, pitch: 0, roll: 0, steer: 0, wheelSpin: 0, speed: 0, health: t.hp, maxHealth: t.hp, color: s.rng.pick(COLORS), siren: false, driver: null, brake: false, reversing: false, indicator: 0, horn: 0, smoke: 0, fire: 0, wreck: false, lights: false, rpm: 0, gear: 1, slip: 0, surface: 'road', occupants: 0, dents: [0, 0, 0, 0],
@@ -42,7 +42,7 @@ export class VehicleSys {
     v.y = y ?? s.env.height(x, z, 0); if (!t.boat) { this.lean(v); v.pitch = v._gp; v.roll = v._gq; } this.list.push(v); return v;
   }
   remove(v) { const i = this.list.indexOf(v); if (i >= 0) removeAt(this.list, i); if (v._npc) this.sim.traffic.detach(v); v._gone = true; }
-  rebuild() { this.hash.build(this.list); this.loose.length = 0; for (let i = 0; i < this.list.length; i++) if (this.list[i]._mode !== RAIL) this.loose.push(this.list[i]); }
+  rebuild() { this.hash.build(this.list); this.loose.length = this.awake.length = 0; for (let i = 0; i < this.list.length; i++) { const v = this.list[i]; if (v._mode === RAIL) continue; this.loose.push(v); if (v._mode !== PARKED) this.awake.push(v); } }
 
   /** How the ground under the car leans: v._gf rise per metre forward, v._gr to the right; _gp and _gq the same as body angles. */
   lean(v) {
@@ -51,8 +51,8 @@ export class VehicleSys {
   }
   /** Integrate one free vehicle. Controls are in v._thr/_brk (0..1), v._str (-1..1), v._hb. */
   step(v, dt) {
-    if (v._t.boat) return this.stepBoat(v, dt);
-    const idle = v._thr === 0 && v._str === 0 && v.w * v.w + v.vx * v.vx + v.vz * v.vz < 0.004;
+    if (v._mode === PARKED && v._sleep > 200 && !(v.fire > 0)) return; /* long settled */ if (v._t.boat) return this.stepBoat(v, dt);
+    const idle = v._thr === 0 && v._str === 0 && !(v._brk > 0 && v.driver === 'player' && !v._stay) /* backing out from a standstill */ && v.w * v.w + v.vx * v.vx + v.vz * v.vz < 0.004;
     if (idle && !v._air) { if (++v._sleep > 20) { v.vx = v.vz = v.w = 0; v.speed = 0; v.brake = v._brk > 0; v.roll += (v._gq - v.roll) * 0.1; v.pitch += (v._gp - v.pitch) * 0.1; this.burn(v, dt); return; } } else v._sleep = 0;
     const N = v.speed > 18 || v.speed < -8 ? 2 : 1, h = dt / N; for (let i = 0; i < N; i++) this.sub(v, h);
     this.burn(v, dt);
@@ -75,7 +75,7 @@ export class VehicleSys {
     v.reversing = v._rev; v.brake = v._brk > 0.05 && !v._rev;
     let ax = 0, ay = 0, dw = 0;
     if (!v._air) {
-      const Nf = Math.max(0.1, (m * G * t.b - m * v._ax * t.hcg) / t.L), Nr = Math.max(0.1, (m * G * t.a + m * v._ax * t.hcg) / t.L), k = mu * (v._grip ?? 1) * (brk > 0 ? t.brk ?? 1 : 1);
+      const Nf = Math.max(0.1, (m * G * t.b - m * v._ax * t.hcg) / t.L), Nr = Math.max(0.1, (m * G * t.a + m * v._ax * t.hcg) / t.L), k = mu * (v._grip ?? 1) * (v._leanT > sim.t ? 0.12 : 1) * (brk > 0 ? t.brk ?? 1 : 1);
       const cF = t.muF * k * Nf, cR = t.muR * k * Nr, su = u >= 0 ? 1 : -1;
       let fF = Fx * t.drive, fR = Fx * (1 - t.drive); const bT = brk * 0.965 * (cF + cR);
       if (brk > 0 && au > 0.05) { const f = Math.min(1, au / 0.6); fF -= su * bT * (cF / (cF + cR)) * f; fR -= su * bT * (cR / (cF + cR)) * f; }
@@ -96,7 +96,7 @@ export class VehicleSys {
       // below ~3 m/s slip angles are ill-conditioned: blend to rolling without slip
       u = v.vx * sh - v.vz * ch; s = v.vx * ch + v.vz * sh; const lo = 1 - clamp((Math.abs(u) - 1) / 3, 0, 1);
       if (lo > 0) { const kw = (u * Math.tan(v.steer)) / t.L, f = Math.min(1, dt * 16 * lo), ds = -(s - kw * t.b) * f * (v._hb && Math.abs(u) > 2 ? 0.2 : 1); v.vx += ch * ds; v.vz += sh * ds; v.w += (kw - v.w) * f; }
-      if (thr === 0 && Fx === 0) { const st = Math.hypot(v.vx, v.vz); if (st < 0.25 && (brk > 0 || v._hb || !v.driver || v._stay)) { v.vx = v.vz = 0; v.w *= 0.5; } }
+      if (thr === 0 && Fx === 0) { const st = Math.hypot(v.vx, v.vz); if (v._leanT > sim.t) { if (st > 0.001 && st < 4) { const k = Math.max(0, 1 - ((0.9 + 0.9 * st) * dt) / st); v.vx *= k; v.vz *= k; } /* locked wheels scraping along */ } else if (st < 0.25 && (brk > 0 || v._hb || !v.driver || v._stay)) { v.vx = v.vz = 0; v.w *= 0.5; } }
       v.w *= 1 - dt * (0.35 + (v._assist ?? 0)); if (Math.abs(v.w) > 4.5) v.w = Math.sign(v.w) * 4.5;
     }
     v.x += v.vx * dt; v.z += v.vz * dt; v.heading = wrap(v.heading + v.w * dt);
@@ -180,6 +180,7 @@ export class VehicleSys {
     if (b._mode === RAIL) this.sim.traffic.knock(b); if (a._mode === RAIL) this.sim.traffic.knock(a);
     const ma = a._t.mass, mb = b._t.mass, sum = 1 / ma + 1 / mb, cor = Math.max(0, best - 0.01) * 0.7; a.x -= nx * cor * (1 / ma / sum); a.z -= nz * cor * (1 / ma / sum); b.x += nx * cor * (1 / mb / sum); b.z += nz * cor * (1 / mb / sum);
     const rax = px - a.x, raz = pz - a.z, rbx = px - b.x, rbz = pz - b.z, rvx = b.vx - b.w * rbz - a.vx + a.w * raz, rvz = b.vz + b.w * rbx - a.vz - a.w * rax, vn = rvx * nx + rvz * nz;
+    if (a.driver === 'player' && !b.driver && !b._force && (a._thr > 0 || a._rev)) b._leanT = this.sim.t + 0.1; else if (b.driver === 'player' && !a.driver && !a._force && (b._thr > 0 || b._rev)) a._leanT = this.sim.t + 0.1; /* a steady push slides an empty car; police boxing you in hold */
     if (vn >= 0) return true;
     const ra = rax * nz - raz * nx, rb = rbx * nz - rbz * nx, K = 1 / ma + 1 / mb + (ra * ra) / a._t.izz + (rb * rb) / b._t.izz, J = (-1.2 * vn) / K; this.impulse(a, -nx * J, -nz * J, rax, raz); this.impulse(b, nx * J, nz * J, rbx, rbz);
     const tx = -nz, tz = nx, vt = rvx * tx + rvz * tz, Jt = clamp(-vt / K, -0.3 * J, 0.3 * J); this.impulse(a, -tx * Jt, -tz * Jt, rax, raz); this.impulse(b, tx * Jt, tz * Jt, rbx, rbz);

@@ -42,16 +42,24 @@ export class Input {
     });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('wheel', e => { if (!this.enabled) return; e.preventDefault(); if (this.vehicle) this.zoom += Math.sign(e.deltaY); else this.edges.add('weaponNext'); }, { passive: false });
-    document.addEventListener('pointerlockchange', () => { const was = this.locked; this.locked = document.pointerLockElement === canvas; if (was && !this.locked) { this.mouse.l = this.mouse.r = false; if (!this.unlocking) this.emit('unlock'); } this.unlocking = false; });
-    document.addEventListener('pointerlockerror', () => { this.lockRefused = true; });
+    document.addEventListener('pointerlockchange', () => { const was = this.locked; this.locked = document.pointerLockElement === canvas; if (this.locked) this.lockRefused = false; if (this.locked && !this.want) { this.unlocking = true; document.exitPointerLock(); return; } if (was && !this.locked) { this.freed = performance.now(); this.mouse.l = this.mouse.r = false; if (!this.unlocking) this.emit('unlock'); } this.unlocking = false; });
+    document.addEventListener('pointerlockerror', () => this.refused());
   }
   on(name, f) { this.handlers[name] = f; }
   emit(name, v) { this.handlers[name]?.(v); }
   lock() {
-    try { const p = this.canvas.requestPointerLock?.(); if (p?.catch) p.catch(() => { this.lockRefused = true; }); else if (!this.canvas.requestPointerLock) this.lockRefused = true; }
+    this.want = true; // the browser answers later: by then a phone or a map may be open and the mouse is needed there
+    try { const p = this.canvas.requestPointerLock?.(); if (p?.catch) p.catch(() => this.refused()); else if (!this.canvas.requestPointerLock) this.lockRefused = true; }
     catch { this.lockRefused = true; }
   }
-  unlock() { if (this.locked) { this.unlocking = true; try { document.exitPointerLock(); } catch {} } }
+  /** Right after Escape a browser refuses to capture the mouse for about a second: ask again later. Any other refusal is final. */
+  refused() {
+    if (performance.now() - (this.freed ?? -1e9) > 2500) { this.lockRefused = true; return; }
+    clearTimeout(this.again); this.again = setTimeout(() => { if (this.want && this.enabled && !this.locked && this.device === 'keys') this.lock(); }, 1300);
+  }
+  unlock() {
+    this.want = false; clearTimeout(this.again);
+    if (this.locked) { this.unlocking = true; try { document.exitPointerLock(); } catch {} } }
   release() { this.down.clear(); this.mouse.l = this.mouse.r = false; this.drag = null; this.touch.buttons.clear(); this.touch.x = this.touch.y = 0; if (this.wheelHeld) { this.wheelHeld = false; this.emit('wheel', false); } }
   key(e, on) {
     if (this.capture) { if (on) { e.preventDefault(); const c = this.capture; this.capture = null; c(e.code === 'Escape' ? null : e.code); } return; }
@@ -104,6 +112,8 @@ export class Input {
   get firing() { return !this.wheelHeld && !!(this.mouse.l || this.held('attack') || (this.pad && (this.vehicle ? this.pad.lb && this.pad.rb : this.pad.rt > 0.4))); }
   get lookBack() { return this.held('lookBack') || (this.vehicle && this.pad?.b); }
   get focus() { return this.held('focus'); }
+  /** Give back the one-shot presses of a step the sim did not take. */
+  keep(i) { for (const e of EDGE) if (i[e] === true) this.edges.add(e); }
   // Input for one fixed step. Edges are delivered once, in the first step after they happened.
   sample(vehicle) {
     const d = a => this.held(a) ? 1 : 0, p = this.pad, t = this.touch;

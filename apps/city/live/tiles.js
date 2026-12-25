@@ -101,7 +101,7 @@ export function parseLive(buf, tx, ty, tz = 14, better = null, lazy = false) {
     if (F.type !== 2 || p.indoor || p.subclass === 'corridor' || p.subclass === 'platform') continue; const rail = c === 'rail' || c === 'transit', kind = KIND[c] || (rail ? 'rail' : c === 'path' ? p.subclass || 'footway' : c === 'pier' ? 'pier' : null); if (!kind) continue;
     if (rail && (p.brunnel === 'tunnel' || p.service === 'yard') || kind === 'pier') continue; const lev = p.brunnel === 'bridge' ? clamp(p.layer || 1, 1, 4) : 0;
     let gi = -1; for (const g of F.geom) { const m0 = SW?.get(fi, ++gi); for (const s of clipLine(g, [0, 0, E, E])) {
-      const m = Math.max(2, s.length >> 2 << 1), pts = loc(s), r = { pts, box: ringBox(pts), kind, link: !!p.ramp, bridge: lev, tunnel: p.brunnel === 'tunnel', oneway: +p.oneway || 0, lanes: 0, w: 0, name: KIND[c] ? nameAt((s[m] + s[m - 2]) / 2, (s[m + 1] + s[m - 1]) / 2) : '', id: tx * 7919 + ty * 104729 + id++ };
+      const m = Math.max(2, s.length >> 2 << 1), pts = loc(s), r = { pts, box: ringBox(pts), kind, link: !!p.ramp, bridge: lev, tunnel: p.brunnel === 'tunnel', oneway: +p.oneway || 0, aisle: p.service === 'parking_aisle' ? 1 : 0, lanes: 0, w: 0, name: KIND[c] ? nameAt((s[m] + s[m - 2]) / 2, (s[m + 1] + s[m - 1]) / 2) : '', id: tx * 7919 + ty * 104729 + id++ };
       if (KIND[c]) { const st = roadStyle(c, r.oneway, r.link); r.w = st.half * 2; r.lanes = r.oneway || r.link ? st.lanes : st.lanes * 2; if (m0) { r.w = m0.w; r.lanes = r.oneway ? m0.lanes : m0.lanes * 2; r.parking = m0.parking; r.walk = m0.walk; r.verge = m0.verge; } if (c === 'service' && r.tunnel) continue; out.roads.push(r); } else { r.steel = rail && lev && c === 'transit'; if (SW && kind === 'footway' && !lev) { const a = s[m - 2], b = s[m - 1], x = s[m] - a, y = s[m + 1] - b, l = Math.hypot(x, y); if (l && SW.beside(a + x / 2, b + y / 2, x / l, y / l)) { r.side = true; r.w = 1.8; } } out.paths.push(r); }
     } }
   }
@@ -109,7 +109,7 @@ export function parseLive(buf, tx, ty, tz = 14, better = null, lazy = false) {
     buildings(better || feats('building'), out, zone, loc, E); const lands = [];
     for (const F of feats('landuse')) if (F.type === 3) for (const w of rings(F.geom)) { const R = w.map(loc); lands.push({ rings: R, box: ringBox(R[0]), A: Math.abs(ringArea(R[0])), c: F.props.class, name: F.props.name }); }
     for (const F of feats('poi')) for (const g of F.geom) { if (g[0] < -200 || g[1] < -200 || g[0] > E + 200 || g[1] > E + 200) continue; const q = T(g[0], g[1]), a = F.props; out.pois.push({ x: q[0], z: -q[1], c: a.class, s: a.subclass, name: a.name || '' }); }
-    out.identify = () => { out.identify = null; const r = identify(out.buildings, out.pois, lands); out.rich = r.rich; out.rest = r.rest; }; if (lazy) { out.rich = 0; out.rest = []; } else out.identify();
+    out.identify = () => { out.identify = null; const r = identify(out.buildings, out.pois, lands, out.roads); out.rich = r.rich; out.rest = r.rest; }; if (lazy) { out.rich = 0; out.rest = []; } else out.identify();
   } return out;
 }
 function buildings(fs, out, zone, loc, E) {
@@ -120,7 +120,7 @@ function buildings(fs, out, zone, loc, E) {
       const b = ringBox(w[0]); if (b[2] <= 0 || b[0] >= E || b[3] <= 0 || b[1] >= E) continue;
       // a house on the tile edge is in both tiles: the one holding its middle draws it; if either tile holds only a part, both draw their own side
       const ox = b[0] < 0 || b[2] > E, oy = b[1] < 0 || b[3] > E; if (ox || oy) { let whole = ox !== oy, mine = true; if (whole) { const a = ox ? 0 : 1, lo = b[a], hi = b[a + 2], inn = lo < 0 ? hi : E - lo, over = lo < 0 ? -lo : hi - E; if (over >= B - 1) whole = false; else mine = lo < 0 ? inn > over : inn >= over; } if (!whole) { w = clipPoly(w, [0, 0, E, E]); if (!w) continue; } else if (!mine) continue; }
-      const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, po = p.o, hall = po && po.h === undefined && po.floors && A > 3000 && /civic|entertainment|religious/.test(po.subtype), h = hall ? po.floors * 5.5 : +p.render_height || 0, mh = +p.render_min_height || (po?.class === 'roof' && h > 3 ? h - .5 : 0); // palaces and halls count storeys of five metres and more; a `roof` stands on posts
+      const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, po = p.o, hall = po && po.h === undefined && po.floors && A > 3000 && /civic|entertainment|religious/.test(po.subtype), h = hall ? po.floors * 5.5 : +p.render_height || 0, mh = +p.render_min_height || (/^(roof|shelter|carport|canopy)$/.test(po?.class) && h > 2.6 ? h - .5 : 0); // palaces and halls count storeys of five metres and more; a `roof` stands on posts
       const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh && !p.o?.mapH; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (p.hide_3d) { outer.push(o); continue; } if (!o.unk && A > 45) known.push(o); L.push(o);
     }
   }

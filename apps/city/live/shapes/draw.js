@@ -68,7 +68,7 @@ export function drawShape(q, b, d, k) {
     // a tier high above the next one in a stand is a roof over seats, not a solid wall: a bright rim and shade below it
     if (!out && bowl && la - ra > 5 && le - re > 5) { quad(ax, az, bx, bz, ra, re, la - 1.4, le - 1.4, nx, nz, DARK); quad(ax, az, bx, bz, la - 1.4, le - 1.4, la, le, nx, nz, c); continue; }
     // seats right up to the outline: nothing but their frame and walkways below, no front with windows
-    if (out && seats?.has(l) && Math.min(la - ra, le - re) > 5) { rake(ax, az, bx, bz, nx, nz, len, ra, la, le, c); continue; }
+    if (out && seats && (seats.has(l) || s.field && s.stands) && Math.min(la - ra, le - re) > 5) { rake(ax, az, bx, bz, nx, nz, len, ra, la, le, c); continue; }
     if ((la - ra) * (le - re) < -1e-4) { const t = (la - ra) / (la - ra - le + re), mx = ax + (bx - ax) * t, mz = az + (bz - az) * t, my = la + (le - la) * t, um = u0 + (u1 - u0) * t, m = V(ax, ra, az, u0), p = V(ax, la, az, u0), o = V(mx, my, mz, um), f = V(bx, re, bz, u1), g = V(bx, le, bz, u1); b.t[0].push(m, p, o, o, f, g); continue; }
     const m = V(ax, ra, az, u0); V(bx, re, bz, u1); V(bx, le, bz, u1); V(ax, la, az, u0); b.t[0].push(m, m + 2, m + 1, m, m + 3, m + 2);
   }

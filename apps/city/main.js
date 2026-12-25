@@ -42,7 +42,7 @@ const S = () => G.sim?.state;
 const api = { state: S, nav, radio, audio };
 
 const title = new Title(ui, { start: n => start(n), settings: t => openPanel(t), hasSave: () => !!readSave() });
-const map = new PauseMap(ui, { state: () => ({ x: S().player.x, z: S().player.z, heading: S().player.heading, area: S().wanted.searchArea }), blips: () => blips(true), nav, close: () => overlay(null), sound: k => audio.uiSound(k), toMap: AT && (() => toMap()), travel: AT && (() => travel()), finder: AT && new Finder({ at: () => { const l = here(); return [l.lon, l.lat]; }, pois: () => { const l = here(); return around(l.lon, l.lat).then(a => a.pois); }, pick: x => { const [e, n] = toLocal(...x.lonlat); nav.setWaypoint({ x: e, z: -n, name: x.title }); map.lookAt({ x: e, z: -n }); } }), credit: AT && (() => credit()) });
+const map = new PauseMap(ui, { state: () => ({ x: S().player.x, z: S().player.z, heading: S().player.heading, area: S().wanted.searchArea }), blips: () => blips(true), nav, close: () => overlay(null), sound: k => audio.uiSound(k), toMap: AT && (() => toMap()), travel: AT && (() => travel()), blocked: () => (S().wanted.stars ? 'police' : S().mission ? 'job' : ''), finder: AT && new Finder({ at: () => { const l = here(); return [l.lon, l.lat]; }, pois: () => { const l = here(); return around(l.lon, l.lat).then(a => a.pois); }, pick: x => { const [e, n] = toLocal(...x.lonlat); nav.setWaypoint({ x: e, z: -n, name: x.title }); map.lookAt({ x: e, z: -n }); } }), credit: AT && (() => credit()) });
 const phone = new Phone(ui, {
   ...api, place: AT && (() => place.hd || place.st || 'Here'), state: S, close: () => phone.show(false), openMap: () => { phone.show(false); overlay('map'); }, photo: () => { phone.show(false); photo(true); }, waypoint: p => nav.setWaypoint({ x: p.x, z: p.z }), toast: t => hud.toast(t),
   switchChar: () => input.edges.add('switchChar'), abort: () => G.sim.abortMission(), playRadio: i => { audio.start(); if (i < 0) { radio.play(false); G.radioOff = true; } else { G.radioOff = false; G.phoneRadio = true; radio.play(true); radio.set(i); } },
@@ -148,11 +148,12 @@ async function enter(at, own, heat = false) {
       createWorld({ renderer, scene: new THREE.Scene(), camera, quality: qualityOf(), live: { origin, ...cfg.live } }).then(v => { mark('world'); return v; }), m]);
     G.net = net; G.world = w; G.creditKey = ''; if (!G.credits) import('./live/credits.js').then(m => { G.credits = m.sourceCredits; }, e => console.warn('credits', e)); G.routes = nav.R = liveRoutes(cfg); resize();
     G.sim = createSim({ graph: net.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol', story: false, live: true, month: new Date().getMonth(), at: { x, z, heading: at.heading } });
+    G.sim.stalls = (x, z, r) => G.world?.stallsNear?.(x, z, r) ?? []; // parking spaces, for parked cars in lots
     const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
     G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });
     drop.progress(0.4, street(p) || 'Free roam', 'Raising the buildings'); nav.setTarget(null); nav.setWaypoint(at.way || (at.to ? (([e, no]) => ({ x: e, z: -no }))(toLocal(at.to.lon, at.to.lat)) : null));
     hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); hud.el.hidden = true; fade.style.transition = ''; fade.style.opacity = 0; G.fadeV = 0;
-    rig.dropFrom(p, 330, () => { hud.toast(heat && !G.prev ? 'Still driving.' : street(S().player) || 'You are on the road.', 2200); });
+    rig.dropFrom(p, 330, () => { hud.toast(street(S().player) || 'You are on the road.', 2200); });
     let best = 0; const t1 = performance.now(), slow = setInterval(() => { if (id !== G.entering) return clearInterval(slow); if (w.stats.tileError) drop.progress(0, undefined, 'The street map is not answering. Trying again.'); else if (performance.now() - t1 > 12000) drop.progress(0, undefined, 'Still raising the buildings. This takes longer on slow graphics.'); }, 1000); build(id, p);
     try { await w.whenReady(p.x, p.z, NEAR, f => { if (f > best) best = f; drop.progress(0.4 + 0.6 * f); }); await warmed; } finally { clearInterval(slow); } if (id !== G.entering) return;
     G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); w.options.cheap = false; await presented(id);
@@ -180,9 +181,9 @@ async function reframe() {
 }
 /** From the in-game map to the waypoint, however far: the city there is built and the car comes along. */
 async function travel() {
-  const w = nav.way; if (!w || G.moving) return; if (S().wanted.stars) return hud.toast('Lose the police first.'); if (S().mission) return hud.toast('Finish or drop the job first.');
+  const w = nav.way; if (!w || G.moving) return; if (S().wanted.stars) return; if (S().mission) G.sim.abortMission(); // the map's button says so
   G.moving = true; const l = fromLocal(w.x, -w.z), own = pack(G.sim); G.prev = here(); writeFree(own); overlay(null); input.enabled = false; phone.show(false); nav.setWaypoint(null); fade.style.transition = 'opacity .4s'; fade.style.opacity = 1; await new Promise(r => setTimeout(r, 420));
-  if (await enter({ lon: l[0], lat: l[1], heading: 0 }, own, true)) { G.prev = null; try { history.replaceState(null, '', `?at=${l[0].toFixed(6)},${l[1].toFixed(6)},0&from=map`); } catch {} } G.moving = false;
+  if (await enter({ lon: l[0], lat: l[1], heading: 0, to: { lon: l[0], lat: l[1] } }, own, true)) { G.prev = null; try { history.replaceState(null, '', `?at=${l[0].toFixed(6)},${l[1].toFixed(6)},0&from=map`); } catch {} } G.moving = false;
 }
 function openPanel(tab) { title.show(G.mode !== 'title' ? false : false); panel.show(tab); }
 function closePanel() { panel.hide(); if (G.mode === 'title') { title.show(true); title.ready(); } }
@@ -253,6 +254,7 @@ function blips(full) {
   for (const b of s.blips || []) { const d = BL[b.kind] || BL.mission; if (!full && b.kind === 'collectible' && dist(b, s.player) > 250) continue; out.push({ x: b.x, z: b.z, icon: d[0], kind: d[1], group: d[2], label: b.name, pin: b.kind === 'target', big: b.kind === 'target' || b.kind === 'mission' }); }
   const m = s.mission; if (m?.target && m.state === 'active' && !(s.blips || []).some(b => b.kind === 'target')) out.push({ x: m.target.x, z: m.target.z, icon: 'flag', kind: 'target', group: 'Objective', label: m.name, pin: true, big: true });
   if (nav.way && !full) out.push({ x: nav.way.x, z: nav.way.z, icon: 'pin', kind: 'way', group: 'Waypoint', pin: true, big: true });
+  if (s.player.vehicle == null) { const g = G.sim.garage, c = [g?.cars[g.now]?.v, s.vehicles.find(v => v._target), G.sim.lastCar].find(v => v && !v._gone && !v.wreck && v.driver == null && dist(v, s.player) > 4 && dist(v, s.player) < 1500); if (c) out.push({ x: c.x, z: c.z, icon: 'car', kind: 'car', group: 'Your car', label: 'Your car', pin: full }); }
   const o = s.protagonists.find(q => q !== s.player); if (o && o.ai !== 'away' && !(s.blips || []).some(b => b.kind === 'partner') && dist(o, s.player) > 6) out.push({ x: o.x, z: o.z, icon: 'person', kind: 'friend', group: 'Partner', label: o.name, pin: full });
   return out;
 }
@@ -268,10 +270,10 @@ function model(v, dt) {
   G.car = car; const escaping = w.state === 'search' && w.timer != null && w.timerMax;
   return {
     health: p.health / (p.maxHealth || 100), armor: (p.armor || 0) / 100, money: p.money, weapon: wp && { name: wp.kind === 'melee' && !/bat|knife/i.test(wp.id) ? 'Hands' : wp.name, icon: iconOf(wp), mag: wp.magSize ? wp.mag : null, ammo: wp.ammo },
-    inCar, speed: car?.speed || 0, rpm: car?.rpm || 0, carLine: car ? G.names?.[car.type] || '' : '', dev: input.device, street: pl.st, hood: pl.hd, nav: nav.dest ? nav.info : null,
+    inCar, speed: car?.speed || 0, rpm: car?.rpm || 0, carLine: car ? G.names?.[car.type] || '' : '', dev: input.device, street: pl.st, hood: pl.hd, nav: nav.dest && !(nav.info?.direct && nav.info.left > 1e5) ? nav.info : null,
     wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: w.state === 'grey' && Object.values(w.known).some(Boolean) ? 'Police called. They have a description.' : st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
     objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : s.encounter ? { title: 'Close by', text: s.encounter.text, timer: '' } : null,
-    prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || G.carAim, spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
+    prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy && p.anim !== 'enter' ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || G.carAim, spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
     map: { x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) },
   };
 }
@@ -312,6 +314,7 @@ function events() {
     case 'explosion': audio.impact(near(e), 1); audio.shot(near(e), 'shotgun'); if (near2(e) < 60) rig.kick(1 - near2(e) / 70); break; case 'crash': audio.impact(near(e), e.force); if (e.player) { rig.kick(e.force * 0.9); try { if (touch.on && e.force > 0.3) navigator.vibrate?.(e.force * 90); } catch {} } break;
     case 'horn': audio.horn(near(e)); break; case 'enterCar': audio.door(null); G.newCar = true; break; case 'exitCar': audio.door(null); break; case 'carjack': audio.door(null); break; case 'pedHit': audio.impact(near(e), 0.35, 'body'); break; case 'splash': audio.splash(near(e)); break; case 'land': audio.step('hard', true); break;
     case 'report': hud.toast('A witness called the police.'); police('report', 1); break;
+    case 'nearMiss': hud.toast(e.combo > 1 ? `Near miss x${e.combo}` : `Near miss`, 900); break; case 'stunt': hud.toast(`Jump: ${settings.units === 'mph' ? Math.round(e.metres * 3.281) + ' ft' : Math.round(e.metres) + ' m'}, ${e.secs.toFixed(1)} s`, 2200); audio.uiSound('ok'); break; case 'copCarStolen': audio.uiSound('star'); break;
     case 'smash': audio.impact(near(e), 0.6, 'metal'); audio.uiSound('shutter'); break; case 'carAlarm': audio.alarm(near(e)); break; case 'owner': audio.voice(near(e), 'shout', e.female); break; case 'ejected': rig.kick(1); audio.voice(null, 'grunt'); break;
     case 'playerHurt': hud.hurt(Math.min(1, 0.25 + (e.dv || 6) / 40)); break; case 'dodge': case 'vault': audio.step('hard', true); break; case 'combo': rig.kick(0.12 + 0.05 * (e.n || 1)); if (e.counter) hud.toast('Countered', 900); break; case 'cover': audio.step('soft'); break;
     case 'scream': audio.voice(near(e) || e, 'scream', e.look == null ? undefined : !!wardrobe(e.look).fem); break; case 'armed': audio.voice(near(e), 'shout'); break; case 'ownCarStolen': hud.toast('Somebody is driving off in your car.'); audio.uiSound('star'); break; case 'roadRage': audio.voice(near(e), 'shout'); break; case 'spotted': police('spotted', 2); break; case 'lost': police('lost', 2); break; case 'roadblock': police('roadblock', 3); break; case 'dispatch': police(null, e.why === 'call' ? 2 : 3, e.text); break; case 'witnessStopped': hud.toast('The witness will not call.'); break;
@@ -356,7 +359,10 @@ function advance(dt, scale = 1) { // fixed steps; returns number of steps
     if (inp.aim || inp.attack) inp.aimPoint = G.aimP; if (G.slot != null) { inp.weaponSlot = G.slot; G.slot = null; }
     if (rig.busy) { inp.moveX = inp.moveY = inp.throttle = inp.steer = 0; inp.brake = 0; inp.attack = false; }
     if (G.bot?.on) { for (const k in inp) delete inp[k]; Object.assign(inp, G.bot.step(nav.way ? { ...nav.way, r: 8 } : G.botGoal?.(s))); }
+    // The sim ignores input for a moment after a crash and while the ground streams in. A press made then is kept, not lost.
+    const t0 = s.t, veh = p.vehicle, dazed = sim.player.stun > 0;
     interp.before(s); sim.step(STEP, inp); G.acc -= STEP; n++;
+    if (s.t === t0) input.keep(inp); else if (inp.enter && p.vehicle === veh && (dazed || sim.player.stun > 0)) input.edges.add('enter');
   }
   return n;
 }

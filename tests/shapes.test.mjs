@@ -141,3 +141,9 @@ test('stands mapped in pieces: seats rise from the common field, the outer face 
   assert.equal(seating(s()).size, 0); assert.equal(seating({ ...s(), field: [-40, 30] }).size, 1); assert.equal(seating({ ...s(), field: [90, 30] }).size, 0, 'a roof that falls towards the field is no stand');
   const draw = f => { const b = recorder(); drawShape({ rings: [Array.from(v)], o: {}, shape: { ...s(), field: f } }, b, null, kit({ slope: 77, inner: 77 })); return b; }, b = draw([-40, 30]); assert.equal(facing(b), 0); assert.ok(b.V.some(p => p[8] === 77)); const walls = (b, x) => b.V.filter(p => p[8] === 3 && Math.abs(p[0] - x) < 1).length; assert.equal(walls(b, 40), 0); assert.ok(walls(draw(null), 40) > 0);
 });
+test('a tower with rounded setbacks is not a taper', async () => {
+  const { loft } = await import('../apps/city/live/shapes/loft.js'); let seed = 11; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647, P = [], put = (r, a, y, c = 1) => P.push([r * Math.cos(a), y, r * Math.sin(a), c]); const S = [[40, 120], [31, 200], [25, 340]];
+  for (let i = 0; i < 500; i++) put(42 + rnd(), rnd() * 6.283, 0, 2); S.forEach(([r, h], k) => { for (let i = 0; i < 5000; i++) put(r * Math.sqrt(rnd()), rnd() * 6.283, h); for (let i = 0; i < 6000; i++) put(r, rnd() * 6.283, (k ? S[k - 1][1] : 0) + rnd() * (h - (k ? S[k - 1][1] : 0))); });
+  const sq = [-40, -40, 40, -40, 40, 40, -40, 40], pts = { n: P.length, x: Float32Array.from(P, p => p[0]), y: Float32Array.from(P, p => p[1]), z: Float32Array.from(P, p => p[2]), cls: Uint8Array.from(P, p => p[3]), ret: new Uint8Array(P.length).fill(17) };
+  for (const spacing of [1.25, 2.5]) assert.equal(loft({ rings: [sq], A: 6400, box: [-40, -40, 40, 40], h: 340, mapH: true }, [sq], pts, { spacing, known: 340, used: true }), null);
+});
