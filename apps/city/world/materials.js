@@ -61,7 +61,7 @@ void main(){
   else if(m==7) c=grass(p,1.);
   else if(m==8){ c=grass(p,1.)*vec3(.92,1.06,.85); vec2 q=p/9.; float s=step(.5,fract(q.x+q.y)); c*=.93+.14*s; }
   else if(m==9) c=vec3(.10,.235,.062)*(.9+.2*nz(p*.4).r);
-  else if(m==10) c=mix(vec3(.060,.075,.030),vec3(.10,.085,.05),nz(p*.08).r)*(.7+.5*nz(p*.7).g);
+  else if(m==10) c=mix(vec3(.060,.075,.030),vec3(.10,.085,.05),nz(p*.08).r)*(.7+.5*nz(p*.7).g), c=mix(c,grass(p,.6)*.85,smoothstep(.35,.7,nz(p*.05+.3).a));
   else if(m==11){ float f=vUV.x*3.; vec4 g=nz(vec2(floor(f)*.13,vUV.y*.06)); c=mix(vec3(.36,.29,.22),vec3(.52,.45,.36),g.r)*(.75+.35*nz(vec2(f*.05,vUV.y*.7)).g); float fw=fwidth(f)+1e-3; c*=1.-.55*line(abs(fract(f)-.5)-.5,.05,fw)*smoothstep(.8,.2,fw); }
   else if(m==12){ float h=vK.x; vec3 a=h<.33?vec3(.10,.28,.42):h<.66?vec3(.12,.34,.20):vec3(.44,.20,.13); c=h>.85?grass(p,1.)*1.1:a*(.88+.2*nz(p*.3).r); spec=.03; }
   else if(m==13) c=mix(vec3(.42,.35,.26),vec3(.33,.28,.21),nz(p*.05).r)*(.75+.45*nz(p*.6).g);
@@ -103,8 +103,8 @@ float win(vec2 f,vec2 w){ float m=box1(f.x,gW.x,gW.y,w.x)*box1(f.y,gW.z,gW.w,w.y
 vec3 room(vec2 f,vec2 sz,vec3 V,vec3 N,float rnd,out float depth){ // interior mapping: one box behind every pane
   vec3 T=normalize(vec3(-N.z,0.,N.x)); vec3 d=-V; vec3 q=vec3(dot(d,T),d.y,-dot(d,N)); q.z=max(q.z,.05); vec3 o=vec3(f*sz,0.); vec3 room=vec3(sz,4.2);
   vec3 t=(mix(vec3(0.),room,step(0.,q))-o)/(q+vec3(1e-5)); float k=min(t.x,min(t.y,t.z)); vec3 h=o+q*k; depth=h.z/room.z; vec3 wallc=mix(vec3(.80,.72,.60),vec3(.62,.70,.78),fract(rnd*7.)); vec3 c=wallc; 
-  if(k==t.y) c=q.y>0.?vec3(.95):vec3(.32,.25,.20); else if(k==t.z){ c=wallc*.9; vec2 u=h.xy/sz; float fr=step(abs(u.x-fract(rnd*3.7)*.6-.2),.12)*step(abs(u.y-.55),.13); c=mix(c,h23(vec2(rnd*91.,3.)),fr*.8); c*=mix(.55,1.,step(.28,u.y)); if(sz.y>3.55&&sz.y<3.65){ vec2 g=u*vec2(13.,8.),gi=floor(g),gf=fract(g); float it=step(.12,gf.x)*step(gf.x,.88)*step(gf.y,.35+.5*h21(gi+rnd*31.))*step(u.y,.72); vec3 pr=.25+.7*h23(gi+rnd*77.); c=mix(wallc*.8,pr*pr*.9,it*step(.25,h21(gi*1.7))); c*=mix(1.,.45,step(.88,gf.y)*step(u.y,.75)); } }
-  if(sz.y>3.55&&sz.y<3.65&&q.z>.2){ float kz=1.3/q.z; vec2 m=(o+q*kz).xy/sz; float px=abs(m.x-.3-.4*rnd)*sz.x,py=m.y*sz.y; float body=step(px,.20+.05*sin(py*5.))*step(py,1.45)*step(.35,py)+step(length(vec2(px,py-1.62)),.12); if(kz<k&&fract(rnd*5.3)<.6) { c=mix(vec3(.20,.17,.16),h23(vec2(rnd*13.,1.)),step(py,1.4)); depth=.2; } } return c*(1.-.45*depth); }
+  if(k==t.y) c=q.y>0.?vec3(.95):vec3(.32,.25,.20); else if(k==t.z){ c=wallc*.9; vec2 u=h.xy/sz; float fr=step(abs(u.x-fract(rnd*3.7)*.6-.2),.12)*step(abs(u.y-.55),.13); c=mix(c,.16+.55*h23(vec2(rnd*91.,3.)),fr*.8); c*=mix(.55,1.,step(.28,u.y)); if(sz.y>3.55&&sz.y<3.65){ vec2 g=u*vec2(13.,8.),gi=floor(g),gf=fract(g); float it=step(.12,gf.x)*step(gf.x,.88)*step(gf.y,.35+.5*h21(gi+rnd*31.))*step(u.y,.72); vec3 pr=.25+.7*h23(gi+rnd*77.); c=mix(wallc*.8,pr*pr*.9,it*step(.25,h21(gi*1.7))); c*=mix(1.,.45,step(.88,gf.y)*step(u.y,.75)); } }
+  if(sz.y>3.55&&sz.y<3.65&&q.z>.2){ float kz=1.3/q.z; vec2 m=(o+q*kz).xy/sz; float px=abs(m.x-.3-.4*rnd)*sz.x,py=m.y*sz.y; float body=step(px,.20+.05*sin(py*5.))*step(py,1.45)*step(.35,py)+step(length(vec2(px,py-1.62)),.12); if(kz<k&&fract(rnd*5.3)<.6) { c=mix(vec3(.20,.17,.16),(.14+.5*h23(vec2(rnd*13.,1.))),step(py,1.4)); depth=.2; } } return c*(1.-.45*depth); }
 void main(){
   fadeOut(); if(vP.y<uClipY) discard;
   vec3 P=vP,N=normalize(vN); if(!gl_FrontFacing&&vS.x==14) N=-N; vec3 V=normalize(uEye-P); float d=length(uEye-P); int s=vS.x; float seed=float(vS.y)/255.,nf=float(vS.w); vec2 uv=vUV,ce=floor(uv),f=fract(uv),w=fwidth(uv)+1e-4;

@@ -112,15 +112,15 @@ export class AtlasMap {
   schedule(now) {
     const c = this.cam, want = new Set(), out = { base: { under: [], main: [] }, reg: [] }; this.pending = 0; this.holes = [];
     const ask = (id, src, z, x, y, pr, pre) => { const t = this.tile(id, src, z, x, y); if (!t) return null; t.used = this.frameNo; want.add(t.k); if (!pre) t.pre = false; if (t.state === 'idle' && !(t.retryAt > now)) { t.pr = pr; if (!t.queued) { t.queued = true; t.pre = !!pre; this.queue.push(t); } } return t; };
-    const rush = this.zv > 1.2 && this.opt.skip !== false;
+    const top = src => clamp(Math.floor(c.zoom + 1e-6), src.minz, src.maxz), rushing = src => this.opt.skip !== false && (this.goal != null ? top(src) !== clamp(Math.floor(this.goal + 1e-6), src.minz, src.maxz) : this.zv > 1.2);
     const collect = (id, src, list, set, clipTo, passive) => {
-      let whole = true;
+      let whole = true; const rush = rushing(src);
       for (const q of list) {
         // zooming fast: the levels we only pass through are not asked for, just a coarse parent where nothing can stand in
         const have = this.tiles.get(key(id, q.z, q.x, q.y)), skip = !passive && rush && q.z > src.minz && (!have || have.state === 'idle'); if (skip) this.need = true;
         const t = passive || skip ? have : ask(id, src, q.z, q.x, q.y, q.pr), ready = t && t.gpu; if (!ready) { whole = false; if (!passive && !(t?.failed)) this.pending++; }
         const n = 1 / 2 ** q.z, own = [q.x * n, q.y * n, (q.x + 1) * n, (q.y + 1) * n], cut = r => clipTo ? [Math.max(r[0], clipTo[0]), Math.max(r[1], clipTo[1]), Math.min(r[2], clipTo[2]), Math.min(r[3], clipTo[3])] : r, inner = !clipTo || own[0] >= clipTo[0] && own[1] >= clipTo[1] && own[2] <= clipTo[2] && own[3] <= clipTo[3];
-        let f = 1; if (ready) { t.used = this.frameNo; if (t.last !== this.frameNo && t.last !== this.frameNo - 1) t.t0 = now; t.last = this.frameNo; t.shown ||= now; f = this.opt.fade ? ease((now - t.t0) / this.opt.fade) : 1; if (f < 1) this.need = true; set.main.push({ t, f, k: q.k, clip: inner ? null : cut(own) }); }
+        let f = 0; if (ready) { t.used = this.frameNo; if (t.last !== this.frameNo && t.last !== this.frameNo - 1) t.t0 = now; t.last = this.frameNo; t.shown ||= now; f = this.opt.fade ? ease((now - t.t0) / this.opt.fade) : 1; if (f < 1) this.need = true; set.main.push({ t, f, k: q.k, clip: inner ? null : cut(own) }); }
         if (f < 1) {
           whole = false; const clip = cut(own); let found = false;
           for (let z = q.z - 1; z >= src.minz; z--) { const p = this.tiles.get(key(id, z, q.x >> (q.z - z), q.y >> (q.z - z))); if (p?.gpu) { p.used = this.frameNo; set.under.push({ t: p, f: 1, clip, k: q.k }); found = true; break; } }
@@ -160,10 +160,11 @@ export class AtlasMap {
    *  allows downloads a person starts, at most 3,000 tiles, 50 MB and 4 at a time; ours stops far earlier. */
   async preload(onp, max = 400) {
     const list = [], c = this.cam, reg = this.regions.find(r => r.on && r.src), src = reg?.src || this.base, id = reg ? reg.id : 'base';
-    if (reg) for (const k of src.list) list.push(k.split('/').map(Number));
+    if (reg) for (const k of src.list) list.push(k.split('/').map(Number)); const below = []; // and the overview that shows around and under a region's edge
+    if (reg) { const m = .0006; for (let z = this.base.minz; z <= Math.min(this.base.maxz, 9); z++) { const n = 2 ** z; for (let x = Math.floor((reg.wb[0] - m) * n); x <= Math.floor((reg.wb[2] + m) * n); x++) for (let y = Math.floor((reg.wb[1] - m) * n); y <= Math.floor((reg.wb[3] + m) * n); y++) below.push(this.tile('base', this.base, z, x, y)); } }
     else { const f = c.footprint(0), bx = [Math.min(...f.map(p => p[0])), Math.min(...f.map(p => p[1])), Math.max(...f.map(p => p[0])), Math.max(...f.map(p => p[1]))]; const at = z => { const n = 2 ** z, o = []; for (let x = Math.floor(bx[0] * n); x <= Math.floor(bx[2] * n); x++) for (let y = Math.max(0, Math.floor(bx[1] * n)); y <= Math.min(n - 1, Math.floor(bx[3] * n)); y++) o.push([z, ((x % n) + n) % n, y]); return o; };
       for (let z = src.minz; z <= src.maxz; z++) { const l = at(z); if (list.length + l.length > max) break; list.push(...l); this.savedZ = z; } }
-    const T = [...new Set(list.map(([z, x, y]) => this.tile(id, src, z, x, y)).filter(Boolean))]; for (const t of T) t.keep = true; this.opt.cacheBytes = Math.max(this.opt.cacheBytes, 600e6); let done = 0;
+    const T = [...new Set([...below, ...list.map(([z, x, y]) => this.tile(id, src, z, x, y))].filter(Boolean))]; for (const t of T) t.keep = true; this.opt.cacheBytes = Math.max(this.opt.cacheBytes, 600e6); let done = 0;
     while (done < T.length) { for (const t of T) if (t.state === 'idle' && !t.queued && !(t.retryAt > performance.now()) && !t.failed && this.inflight.size < 4) this.send(t); await new Promise(r => setTimeout(r, 40)); done = T.filter(t => t.state === 'ready' || t.failed).length; onp?.(done, T.length); this.need = true; }
     return T.filter(t => t.failed).length;
   }

@@ -13,7 +13,7 @@ const ROOFT = [0xb5653f, 0xa8553a, 0xc27a50, 0x9c5a45, 0xd0c8bb, 0x8d8a86].map(h
 const BRICKS = [0x8f5544, 0x82493b, 0x9c6351, 0x73443a, 0xa87b5e, 0xbd9a78, 0x8a5c4a, 0xb9a386, 0x694038, 0x995443, 0xc7b699, 0x87604f].map(hex), LIME = [0xe6dcc6, 0xded2ba, 0xece4d3, 0xd8cbb2, 0xe9dfc9].map(hex), SIDING = [0xeceae4, 0xcfd6d6, 0xb9c4b2, 0xa9b8c4, 0xd9cdb8, 0x8f9da3, 0xf3f0e8, 0xb7a58d, 0x9fb0a0, 0xe3d9c2].map(hex);
 const PLASTER = [0xe9cf9f, 0xe2b98a, 0xf0e2c6, 0xd9a07c, 0xe8d8b8, 0xf2e9d8, 0xcfae8c, 0xe6c6a8].map(hex), GREYS = [0xd9d8d3, 0xc7c6c0, 0xe8e6e0, 0xb7b2a8, 0xa9a59c, 0xcfc4b2, 0xdedad0, 0x9b9a96].map(hex), SLATE = [0x4c4a48, 0x5a5550, 0x6a5c50, 0x3f4245, 0x73695f].map(hex);
 function flats(q, r, a, h, wall) { // streets of adjoining houses
-  if (q.kind === 'industrial') return S.WAREHOUSE; if (h > 48) return r < .3 ? S.GLASS : S.CONDO; if (a < 62) return S.WAREHOUSE;
+  if (q.kind === 'industrial') return S.WAREHOUSE; if (h > 48) return r < .3 ? S.GLASS : S.CONDO; if (a < 62) return S.PLAIN;
   if (wall === 'brick') return h > 19 ? r < .62 ? S.BRICK : r < .85 ? S.CONDO : S.OFFICE : r < .9 || h > 8 ? S.BRICK : S.HOUSE;
   if (wall === 'stone') return h > 32 ? S.CONDO : h > 8 ? r < .86 ? S.STONE : S.MIDRISE : S.MIDRISE;
   if (wall === 'plaster') return h > 24 ? S.CONDO : r < .93 ? S.MIDRISE : S.OFFICE;

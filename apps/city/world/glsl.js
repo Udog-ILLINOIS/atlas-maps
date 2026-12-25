@@ -90,18 +90,18 @@ export function depthMaterial(name, vs, { fs = 'void main(){o=vec4(1.);}', defin
 }
 
 /** Tiling noise: R fbm, G fine grain, B cellular edges, A second fbm. Made once at start-up. */
-export function noiseTexture(n = 256) {
+export function* noiseTextureG(n = 256) {
   const rnd = new Float32Array(n * n * 2 + 6000); let s = 1234567; for (let i = 0; i < rnd.length; i++) { s = Math.imul(s ^ s >>> 15, 0x2c1b3c6d) + 0x9e3779b9 | 0; rnd[i] = ((s ^ s >>> 13) >>> 0) / 4294967296; }
-  const fb = ch => {
+  const fb = function* (ch) {
     const o = new Float32Array(n * n); let amp = .5;
-    for (let c = 4; c <= 128; c *= 2, amp *= .55) {
+    for (let c = 4; c <= 128; c *= 2, amp *= .55) { yield;
       const off = ch * 40000 + c * 31, g = (i, j) => rnd[off + (j % c) * c + (i % c)];
       for (let y = 0; y < n; y++) { const v = y * c / n, j = v | 0, t = v - j, b = t * t * (3 - 2 * t); for (let x = 0; x < n; x++) { const u = x * c / n, i = u | 0, r = u - i, a = r * r * (3 - 2 * r); o[y * n + x] += amp * ((g(i, j) * (1 - a) + g(i + 1, j) * a) * (1 - b) + (g(i, j + 1) * (1 - a) + g(i + 1, j + 1) * a) * b); } }
     }
     let lo = 1e9, hi = -1e9; for (const v of o) { if (v < lo) lo = v; if (v > hi) hi = v; } return o.map(v => (v - lo) / (hi - lo));
   };
-  const a = fb(0), b = fb(1), px = new Uint8Array(n * n * 4), C = 12;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+  const a = yield* fb(0), b = yield* fb(1), px = new Uint8Array(n * n * 4), C = 12;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { if (!x && !(y & 15)) yield;
     const u = x * C / n, v = y * C / n; let d1 = 9, d2 = 9;
     for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const ci = (u | 0) + i, cj = (v | 0) + j, k = ((cj + C) % C) * C + (ci + C) % C, dx = ci + rnd[k * 2 + 5000] - u, dy = cj + rnd[k * 2 + 5001] - v, d = Math.sqrt(dx * dx + dy * dy); if (d < d1) { d2 = d1; d1 = d; } else if (d < d2) d2 = d; }
     const i = (y * n + x) * 4; px[i] = a[y * n + x] * 255; px[i + 1] = rnd[y * n + x + 77] * 255; px[i + 2] = Math.min(255, (d2 - d1) * 420); px[i + 3] = b[y * n + x] * 255;

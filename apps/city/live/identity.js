@@ -1,0 +1,50 @@
+// What is this building? Order of trust: a place mapped in or right in front of it, the land it stands on, then its own size and neighbours.
+// Every building gets use = { type, name, source: 'data' | 'guess', why, shops: [{ t, name, x, z }], att } and the same input always gives the same answer.
+import { inPoly, ringArea, ringBox, segDist, hash1 } from '../world/worlddata.js';
+
+/** [class/subclass or class] -> type. Fronts are businesses that take a shop front; the others give the whole building its identity. */
+export const FRONT = { restaurant: 'Restaurant', cafe: 'Cafe', fastfood: 'Burgers', bar: 'Bar', bakery: 'Bakery', icecream: 'Ice cream', convenience: 'Mini market', supermarket: 'Supermarket', liquor: 'Wine & spirits', clothes: 'Clothing', shop: 'Shop', beauty: 'Beauty', hair: 'Hair', laundry: 'Laundry', pharmacy: 'Pharmacy', bank: 'Bank', post: 'Post office', clinic: 'Clinic', gallery: 'Gallery', gym: 'Gym', books: 'Books', carshop: 'Auto repair', office: 'Office', hotel: 'Hotel', theatre: 'Theatre', cinema: 'Cinema' };
+export const WHOLE = { school: 'School', university: 'University', hospital: 'Hospital', church: 'Church', mosque: 'Mosque', temple: 'Temple', shrine: 'Shrine', synagogue: 'Synagogue', museum: 'Museum', library: 'Library', civic: 'City hall', police: 'Police', fire: 'Fire station', station: 'Station', stadium: 'Stadium', parking: 'Parking', gas: 'Fuel', warehouse: 'Storage', hotel: 'Hotel', theatre: 'Theatre', cinema: 'Cinema', supermarket: 'Supermarket', gym: 'Gym' };
+export const HOME = new Set(['apartments', 'flats', 'row', 'house', 'garage']);
+const MAP = {
+  restaurant: 'restaurant', 'fast_food': 'fastfood', cafe: 'cafe', 'shop/coffee': 'cafe', 'shop/tea': 'cafe', bar: 'bar', beer: 'bar', bakery: 'bakery', 'shop/pastry': 'bakery', 'shop/confectionery': 'bakery', 'shop/chocolate': 'bakery', ice_cream: 'icecream', 'shop/convenience': 'convenience', 'shop/kiosk': 'convenience', 'shop/newsagent': 'convenience', 'grocery/supermarket': 'supermarket', 'grocery/department_store': 'supermarket', grocery: 'convenience', 'shop/mall': 'supermarket', alcohol_shop: 'liquor', 'shop/tobacco': 'liquor', clothing_store: 'clothes', 'shop/shoes': 'clothes', 'shop/boutique': 'clothes', 'shop/jewelry': 'clothes',
+  hairdresser: 'hair', 'shop/beauty': 'beauty', 'shop/cosmetics': 'beauty', 'shop/perfumery': 'beauty', 'shop/massage': 'beauty', 'shop/tattoo': 'beauty', laundry: 'laundry', pharmacy: 'pharmacy', 'shop/chemist': 'pharmacy', bank: 'bank', 'post/post_office': 'post', 'hospital/clinic': 'clinic', dentist: 'clinic', doctors: 'clinic', veterinary: 'clinic', 'art_gallery/art': 'gallery', 'art_gallery/gallery': 'gallery', sports_centre: 'gym', yoga: 'gym', 'library/books': 'books', music: 'books', shop: 'shop', 'car/car_repair': 'carshop', car: 'carshop', office: 'office',
+  'office/government': 'civic', 'office/diplomatic': 'office', lodging: 'hotel', theatre: 'theatre', cinema: 'cinema', 'hospital/hospital': 'hospital', school: 'school', college: 'university', 'library/library': 'library', museum: 'museum', town_hall: 'civic', 'town_hall/community_centre': 'civic', police: 'police', fire_station: 'fire', stadium: 'stadium', 'parking/parking': 'parking', 'fuel/fuel': 'gas', 'railway/station': 'station', 'bus/bus_station': 'station', ferry_terminal: 'station', 'railway/subway': 'station', castle: 'museum',
+  'place_of_worship/muslim': 'mosque', 'place_of_worship/buddhist': 'temple', 'place_of_worship/hindu': 'temple', 'place_of_worship/sikh': 'temple', 'place_of_worship/taoist': 'temple', 'place_of_worship/shinto': 'shrine', 'place_of_worship/jewish': 'synagogue', place_of_worship: 'church' };
+export const typeOf = (c, s) => MAP[c + '/' + s] || (c === 'art_gallery' || c === 'post' || c === 'fuel' || c === 'library' || c === 'railway' || c === 'bus' || c === 'parking' ? null : MAP[c] || null);
+const LAND = { school: 'school', kindergarten: 'school', university: 'university', college: 'university', hospital: 'hospital', stadium: 'stadium', library: 'library', railway: 'station', bus_station: 'station', industrial: 'warehouse', retail: 'shop', commercial: 'office', theme_park: 'civic', zoo: 'civic', military: 'civic' };
+const clean = s => (s || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+
+/** buildings: parse result; pois: [{ x, z, c, s, name, latin }]; lands: [{ rings, box, c }] of the raw landuse classes. */
+export function identify(buildings, pois, lands, roads) {
+  const S = 60, G = new Map(), key = (x, z) => Math.floor(x / S) * 65536 + Math.floor(z / S), put = q => { for (let i = Math.floor(q.box[0] / S); i <= Math.floor(q.box[2] / S); i++) for (let j = Math.floor(q.box[1] / S); j <= Math.floor(q.box[3] / S); j++) { const k = i * 65536 + j, c = G.get(k); if (c) c.push(q); else G.set(k, [q]); } };
+  const solid = buildings.filter(q => q.A >= 25 && q.mh < 4); for (const q of buildings) { q.use = null; put(q); } const got = new Map(), rest = [];
+  const add = (q, p, t, d) => { const c = got.get(q); if (c) c.push({ ...p, t, d }); else got.set(q, [{ ...p, t, d }]); };
+  let fronts = 0;
+  for (const p of pois) {
+    const t = typeOf(p.c, p.s); if (!t) continue; if (FRONT[t]) fronts++; let best = null, bd = t === 'gas' ? 30 : 12.5; const seen = new Set();
+    for (const a of [-13, 13]) for (const b of [-13, 13]) for (const q of G.get(key(p.x + a, p.z + b)) || []) { if (seen.has(q) || q.A < 25 || q.mh > 4) continue; seen.add(q); const e = q.box, far = Math.max(e[0] - p.x, p.x - e[2], e[1] - p.z, p.z - e[3], 0); if (far > bd) continue; if (inPoly(q.rings, p.x, p.z)) { if (bd > 0 || q.A < best.A) best = q; bd = 0; continue; } const r = q.rings[0]; let d = 1e9; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; d = Math.min(d, segDist(p.x, p.z, r[i], r[i + 1], r[j], r[j + 1])); } if (d < bd) { bd = d; best = q; } }
+    if (best) add(best, p, t, bd); else rest.push({ ...p, t });
+  }
+  const rich = fronts > 60, landAt = (x, z) => { let b = null; for (const l of lands) if (LAND[l.c] && x > l.box[0] && x < l.box[2] && z > l.box[1] && z < l.box[3] && (!b || l.A < b.A) && inPoly(l.rings, x, z)) b = l; return b; };
+  // the biggest building of a church, school or hospital ground carries its name
+  for (const q of buildings) {
+    const c = got.get(q) || [], use = q.use = { type: '', name: '', source: 'guess', why: '', shops: [], att: 0 }; const W = c.filter(p => WHOLE[p.t]), F = c.filter(p => FRONT[p.t]);
+    let w = null; for (const p of W) { const solo = c.length <= 3 || q.A / c.length > 350, fit = p.t === 'supermarket' ? p.s !== 'mall' && F.length < 4 && q.A > 350 : p.t === 'gym' ? F.length === 1 && q.A > 500 : p.t === 'theatre' || p.t === 'cinema' ? q.A > 300 && c.length < 5 : p.t === 'hotel' ? q.A > 120 && F.filter(f => f.t === 'hotel').length * 3 >= F.length : p.t === 'parking' ? c.length === 1 && q.h > 6 && q.A > 500 && (p.d === 0) : p.t === 'gas' ? q.h < 9 && q.A < 900 : p.t === 'station' ? p.s !== 'subway' && q.A > 200 : solo || q.A > 900; if (fit && (!w || (p.name ? 1 : 0) * 2 + (p.d === 0 ? 1 : 0) > (w.name ? 1 : 0) * 2 + (w.d === 0 ? 1 : 0))) w = p; }
+    use.shops = F.filter(p => p !== w).map(p => ({ t: p.t, name: clean(p.name), x: p.x, z: p.z })); if (w) { use.type = w.t; use.name = clean(w.name); use.source = 'data'; use.why = 'place'; use.gas = w.t === 'gas' ? [w.x, w.z] : undefined; continue; }
+    const l = q.A > 60 ? landAt(q.cx, q.cz) : null; if (l && !['retail', 'commercial'].includes(l.c)) { if (l.c === 'railway' || true) { use.type = LAND[l.c]; use.source = 'data'; use.why = 'land'; if (l.c !== 'industrial' && l.c !== 'railway') { use.name = clean(l.name); (l.b ||= []).push(q); } if (l.c === 'railway') use.type = 'warehouse'; continue; } }
+    const n = use.shops.length; if (n) { use.source = 'data'; use.why = 'place'; if (q.h < 7.6 || q.A > 2500 && q.h < 12) { use.type = use.shops[0].t; use.name = use.shops[0].name; continue; } } // taller ones have homes or offices above the shops: decided below
+    use.land = l?.c;
+  }
+  for (const l of lands) if (l.b) { let b = null; for (const q of l.b) if (!b || q.A * q.h > b.A * b.h) b = q; const has = rest.find(p => p.t === LAND[l.c] && inPoly(l.rings, p.x, p.z)); if (has && !b.use.name) b.use.name = clean(has.name); for (const q of l.b) if (q !== b) q.use.name = ''; if (b.A > 60) b.use.main = true; }
+  // homes and offices: attached or free-standing, how high, how large
+  for (const q of buildings) {
+    const u = q.use; if (u.type) continue; const r = q.rings[0], h = q.h, A = q.A; let run = 0, tot = 0; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, x = r[j] - r[i], z = r[j + 1] - r[i + 1], l = Math.hypot(x, z); if (l < 1.5) continue; tot += l; const mx = (r[i] + r[j]) / 2 + z / l * 1.1, mz = (r[i + 1] + r[j + 1]) / 2 - x / l * 1.1; for (const o of G.get(key(mx, mz)) || []) if (o !== q && o.A > 40 && mx > o.box[0] && mx < o.box[2] && mz > o.box[1] && mz < o.box[3] && inPoly(o.rings, mx, mz)) { run += l; break; } }
+    u.att = tot ? run / tot : 0; const biz = u.land === 'commercial' || u.land === 'retail';
+    u.type = A < 62 && h < 5.5 ? 'garage' : h > 70 ? hash1(q.id) < .5 || biz ? 'office' : 'apartments' : biz && !u.shops.length && !rich ? 'shop' : biz && (h > 18 || A > 900) && u.why !== 'place' ? 'office' : h < 9 && A > 1100 ? 'warehouse' : h > 15 || A > 420 ? 'apartments' : u.att > .16 ? h > 8.5 ? 'flats' : 'row' : h > 8.8 || A > 260 ? 'flats' : 'house'; if (!u.why) u.why = u.land ? 'land + size' : 'size'; if (u.shops.length) u.above = true; else if (u.land && u.type !== 'garage') u.source = 'data';
+  }
+  return { rich, rest, solid: solid.length };
+}
+/** Counts for reports: how many buildings of 40 m2 and more are known from data. */
+export function shares(buildings) { const o = { n: 0, data: 0, named: 0, shops: 0, types: {} }; for (const q of buildings) { if (q.A < 40) continue; o.n++; const u = q.use; if (u.source === 'data') o.data++; if (u.name || u.shops.some(s => s.name)) o.named++; o.shops += u.shops.length; o.types[u.type] = (o.types[u.type] || 0) + 1; } return o; }
+export { ringArea, ringBox };

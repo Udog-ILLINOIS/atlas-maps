@@ -45,14 +45,14 @@ function get(z, x, y, want) {
   if (want && !t.state && (!t.again || performance.now() > t.again) && !queue.includes(t)) queue.push(t);
   return t;
 }
-export const zoomFor = pxPerM => Math.max(10, Math.min(18, Math.ceil(Math.log2(pxPerM * 36043000 / PX) - 0.35)));
+export const zoomFor = pxPerM => Math.max(live ? 2 : 10, Math.min(18, Math.ceil(Math.log2(pxPerM * 36043000 / PX) - 0.35)));
 
 /** Draws the base map. The context must already map local metres (e, -n) to pixels. Returns visible labels. */
 export function drawBase(ctx, e, n, radius, pxPerM, { rectW, rectH, labels = false } = {}) {
   const z = zoomFor(pxPerM), rx = rectW ?? radius, ry = rectH ?? radius;
   const [x0, y0] = lonLatToTile(...fromLocal(e - rx, n + ry), z), [x1, y1] = lonLatToTile(...fromLocal(e + rx, n - ry), z);
   const out = labels ? [] : null; let missing = 0; const base = [];
-  queue.length = 0; const cz = Math.max(10, z - 3); if (cz < z) for (let y = y0 >> (z - cz); y <= y1 >> (z - cz); y++) for (let x = x0 >> (z - cz); x <= x1 >> (z - cz); x++) base.push(get(cz, x, y, true)); // one coarse tile covers the view while the fine ones are drawn
+  queue.length = 0; const cz = Math.max(live ? 2 : 10, z - 3); if (cz < z) for (let y = y0 >> (z - cz); y <= y1 >> (z - cz); y++) for (let x = x0 >> (z - cz); x <= x1 >> (z - cz); x++) base.push(get(cz, x, y, true)); // one coarse tile covers the view while the fine ones are drawn
   const o = 0.6 / pxPerM; // overlap hides seams
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
     let t = get(z, x, y, true);

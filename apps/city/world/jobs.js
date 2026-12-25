@@ -1,5 +1,5 @@
 // The jobs a mesh worker runs. Imported by worker.js and, when Workers are unavailable or ablated, by the main thread.
-import { drain, WorldData, buildCellPhysG, parseTile, tileBox, ringBox } from './worlddata.js';
+import { drain, setLook, WorldData, buildCellPhysG, parseTile, tileBox, ringBox } from './worlddata.js';
 import { buildCellMeshG, buildFarG } from './mesher.js';
 import { LiveSource } from '../live/tiles.js';
 import { setBase, loadBin, loadJSON } from '../../../core/load.js';
@@ -9,7 +9,7 @@ let W, base, live = null, run = drain;
 export const setRunner = f => { run = f; if (W) W.run = f; };
 export async function init(url, lv) {
   if (lv) { live = await new LiveSource(lv).init(); W = new WorldData({ tile: (x, y) => live.tile(14, x, y), run }); return; }
-  base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
+  live = null; setLook(null); base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
 export async function cell(cx, cy) {
   const T = await W.tile(cx >> 3, cy >> 3), t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, ms: performance.now() - t0 };
 }

@@ -14,3 +14,18 @@
 - Create the renderer with `{antialias:false,powerPreference:'high-performance'}`; leave tone mapping/output colour space alone; near/far are set here.
 - Read from state when present: `signals` (function(x,z,heading)->'g'|'y'|'r', or array `[{x,z,heading,state}]`), `vehicles[].{type,color,steer,wheelSpin,lights,brake,indicator,siren,health,pitch,roll}`, `peds[].{anim,speed,look,aimPitch}`, `player`, `protagonists` ([0] Marisol, [1] Dex).
   vehicle types: compact sedan suv pickup sports super van taxi bus police moto boat. anims: idle walk run aim fall dead cower drive sit punch phone.
+
+## Any place on earth (live tiles)
+- `createWorld({ ..., live: { origin:[lon,lat], tpl, minz, maxz } })`. `tpl` is an OpenMapTiles z14 template (`openLive()` in core/source.js). Origin rounded to 0.01 degree; the main thread and every worker call `setOrigin` with it.
+- At most 6 tile requests at once (2 per worker), 4 tries each. If the first tiles fail, createWorld rejects with `code: 'TILES'`; later failures show in `stats.tileError` and the cells are asked for again.
+- Headless: `liveWorldData({ origin, tpl, get: async url => ArrayBuffer })` from `live/tiles.js` -> `{ ensure, ground, water, colliders }`.
+- Estimated, because the tiles do not say it: missing building heights (from six similar neighbours), street widths (`live/roadstyle.js`), trees, lamps, signals (junctions of two main streets), shop fronts, wall materials (by region). The ground is flat.
+- Demo: `world/demo.html?at=lon,lat,heading`.
+
+## Start, frame moves, options
+- `await world.warm()` before the first draw: compiles all programs without blocking where the browser can, uploads shared textures; returns `{ programs, ms, longest }`.
+- `world.whenReady(x, z, r = 250, onProgress)` resolves when all cells within r are drawn and solid; they are built first. onProgress gets 0..1.
+- `world.dispose()` frees all GPU objects and removes ours from the scene; then createWorld may be called again on the same renderer. Pending promises of the old world never settle.
+- `world.options`: `cheap` (no reflection, shadows, or trees and props beyond 150 m), `budgetMs` (upload time per frame, 2.5), `sliceMs` (mesh building per frame without workers, 4), `farRadius`.
+- `world.pool.mode`: 'worker', 'blob worker' (opaque iframes) or 'main thread'. `stats.latency`: last 100 cell build times in ms.
+- `entities.hide(id | 'player' | null)` hides one person (first-person view); `entities.marker(x, y, z, r, on)` draws the mission ring.

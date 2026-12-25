@@ -63,10 +63,15 @@ export class Traffic {
   }
   setLead(n, o, d) { _lead.npc = o; _lead.gap = d + o.s - (o.len - o.ov) - n.ov; _lead.v = o.spd; return true; }
 
+  /** Two streams may turn into neighbouring lanes of one road side by side, but not when one of them is a bus or a truck: it needs both. */
+  wide(n, c) {
+    const net = this.net, u = c.node, big = n.len > 8; for (let i = net.firstIn[u]; i < net.firstIn[u + 1]; i++) { const e = net.inEdges[i]; if (e === c.edge) continue; for (let l = net.lanes(e) - 1; l >= 0; l--) { const N = net.lane(e, l).next; if (N) for (const k of N) if (k.resv > 0 && k.to.edge === c.to.edge && (big || this.cars.some((m) => m.len > 8 && m.held.includes(k)))) return true; } } return false;
+  }
   canEnter(n, c, depth) {
     const net = this.net, to = c.to, late = n.wait, sig = net.phase[c.edge], conf = net.conflicts(c), cl = net.cls[c.edge]; n.reason = '';
     if (late < 30 && to.cars.length) { const l0 = to.cars[0], rear = l0.s - (l0.len - l0.ov); if (l0.spd < 2.5 && rear < n.len + 2.5) { n.reason = 'exit'; return false; } } // never block the box
     for (let i = 0; i < conf.length; i++) { const o = conf[i]; let held = o.resv; if (held) for (let h = 0; h < n.held.length; h++) if (n.held[h] === o) held--; if (held > 0 && late < 38) { n.reason = 'resv'; return false; } }
+    if (late < 38 && net.lanes(to.edge) > 1 && this.wide(n, c)) { n.reason = 'wide'; return false; }
     if (late < 14) for (let i = 0; i < conf.length; i++) {
       const o = conf[i]; if (o.edge === c.edge) continue; let yieldTo;
       if (sig === 0 || sig === 1) yieldTo = net.phase[o.edge] === sig && (c.turn < 0 || c.turn === 2) && o.turn >= 0 && o.turn !== 2;
@@ -139,17 +144,22 @@ export class Traffic {
     for (const m of this.sim.vehicles.loose) if (m !== o && m !== n.v && dist(m.x, m.z, o.x + ch * (t - lat), o.z + sh * (t - lat)) < 3.5) return;
     n.latT = t; n.dodge = 5; n.block = 0;
   }
+  /** Station on another lane of the same road right beside the car (not the same share of its length: lanes differ in bends); _p.off: how far to the side the car is of it. */
+  beside(n, q) {
+    const p = n.path; let s = (n.s / p.len) * q.len; _p.seg = 0; p.at(n.s, _p); const x = _p.px + Math.cos(_p.ph) * n.lat, z = _p.pz + Math.sin(_p.ph) * n.lat;
+    for (let k = 0; k < 4; k++) { _p.seg = 0; q.at(s, _p); s = clamp(s + (x - _p.px) * Math.sin(_p.ph) - (z - _p.pz) * Math.cos(_p.ph), 0.1, q.len - 0.1); } _p.seg = 0; q.at(s, _p); _p.off = (x - _p.px) * Math.cos(_p.ph) + (z - _p.pz) * Math.sin(_p.ph); return s;
+  }
   mobil(n, lim) {
     const p = n.path, e = p.edge; if (p.kind !== 0 || n.ci > 0 || n.dodge > 0 || p.len - n.s < (n.block > 1.2 ? 12 : 30) || n.s < 6 || Math.abs(n.lat) > 0.2) return; const N = this.net.lanes(e); if (N < 2) return;
     const free = n.a * (1 - (n.spd / lim) ** 4), cur = n.block > 1.2 ? -4 : this.leader(n, 80) ? this.idm(n, n.spd, _lead.gap, n.spd - _lead.v, lim) : free; let best = 0.25 + (n.temper < 0.3 ? 0.4 : 0), bl = null, bf = 0;
     for (let d = -1; d <= 1; d += 2) {
-      const l = p.lane + d; if (l < 0 || l >= N) continue; const q = this.net.lane(e, l), s = (n.s / p.len) * q.len; let f = null, a = null; for (let i = 0; i < q.cars.length; i++) { if (q.cars[i].s <= s) f = q.cars[i]; else { a = q.cars[i]; break; } }
+      const l = p.lane + d; if (l < 0 || l >= N) continue; const q = this.net.lane(e, l), s = this.beside(n, q); let f = null, a = null; for (let i = 0; i < q.cars.length; i++) { if (q.cars[i].s <= s) f = q.cars[i]; else { a = q.cars[i]; break; } }
       let mine = free, theirs = 0; if (a) { const g = a.s - (a.len - a.ov) - s - n.ov; if (g < 4) continue; mine = Math.min(mine, this.idm(n, n.spd, g, n.spd - a.spd, lim)); }
       if (f) { const g = s - (n.len - n.ov) - f.s - f.ov; if (g < 4) continue; theirs = this.idm(f, f.spd, g, f.spd - n.spd, Math.max(f.path.speed * f.v0, f.spd)); if (theirs < -3) continue; }
       else if (s < 40 && this.feeding(q)) continue;
       if (mine < -2.5) continue; const gain = mine - cur + 0.15 * Math.min(0, theirs); if (gain > best) { best = gain; bl = q; bf = theirs; }
     }
-    if (!bl) return; this.stats.laneChanges++; this.stats.maxFollowerBrake = Math.max(this.stats.maxFollowerBrake, -bf); const d = bl.lane - p.lane, s = (n.s / p.len) * bl.len; this.leave(n); n.old = p; n.path = bl; n.s = s; n.seg = 0; n.lat = this.net.laneOffset(p.edge, p.lane) - this.net.laneOffset(p.edge, bl.lane); n.latT = 0; n.q.length = 0; this.insert(n); this.extend(n); n.v.indicator = d * this.net.sd; n.laneT = 2.5;
+    if (!bl) return; this.stats.laneChanges++; this.stats.maxFollowerBrake = Math.max(this.stats.maxFollowerBrake, -bf); const d = bl.lane - p.lane, s = this.beside(n, bl), side = _p.off; this.leave(n); n.old = p; n.path = bl; n.s = s; n.seg = 0; n.lat = side; n.latT = 0; n.q.length = 0; this.insert(n); this.extend(n); n.v.indicator = d * this.net.sd; n.laneT = 2.5;
   }
   feeding(q) { // is a car on a connector that ends in lane q?
     const net = this.net, u = net.g.edgeFrom[q.edge]; for (let i = net.firstIn[u]; i < net.firstIn[u + 1]; i++) { const ls = net._lanes[net.inEdges[i]]; if (ls) for (let l = 0; l < ls.length; l++) { const nx = ls[l]?.next; if (nx) for (let k = 0; k < nx.length; k++) if (nx[k].to === q && nx[k].resv > 0) return true; } } return false;

@@ -28,7 +28,7 @@ In a car: moveY/moveX are used when throttle/brake/steer are absent. In a boat t
 - `wanted` `{stars 0..6, state, style:'none'|'grey'|'hollow'|'solid'|'flash'|'heat'|'heatHollow', heat 0..1 within the current star, searchArea:{x,z,r,inner}|null, timer, timerMax (escape countdown), hidden, seenBy, known:{face,outfit,vehicle,weapon,partner,cctv}, knownVehicle, knownOutfit, zones:[{x,z,r,stars,left,total,who}]}`
   states: `clear` no police · `grey` report in, officers coming, nobody knows it is you · `unknown` they chase a suspect they cannot name (hollow) · `identified` in sight and known (solid) · `search` lost you (flash) · `heat` you are in a heat zone and they hold your details · `heatHollow` in a zone, current looks not held.
 - `prompt` null or `{key:'enter'|'interact'|'surrender'|'mask', text, hold?:0..1}`
-- `mission` null or `{id,name,kind:'story'|'robbery'|'delivery'|'taxi'|'race',giver,objective, target:{x,z,r,y}|null, targetId (ped/vehicle id)|null, timer|null, step, steps, checklist:[{text,done}], state:'active'|'passed'|'failed', reason, checkpoints?, position?}`
+- `mission` null or `{id,name,kind:'story'|'robbery'|'delivery'|'taxi'|'race'|'chase',giver,objective, target:{x,z,r,y}|null, targetId (ped/vehicle id)|null, timer|null, step, steps, checklist:[{text,done}], state:'active'|'passed'|'failed', reason, checkpoints?, position?}`
 - `jobs[]` offered now `{id,kind,name,x,z,blip,desc,who?,locked}` · `blips[]` `{id,kind:'gun'|'clothes'|'respray'|'store'|'safehouse'|'hospital'|'police'|'mission'|'job'|'race'|'target'|'collectible'|'partner', name,x,z,r}`
 - `stores[]` `{id,name,x,y,z,heading,clerk:pedId,till:{x,z,open},safe:{x,z,open},alarm:{x,z,ringing,cut},camera:{x,z,broken},cool}`: walk-up counters on the pavement, in front of a real facade.
 - `shop` null or `{kind,name,items:[{id,name,price,owned}]}` when the player stands at a shop; buy with `sim.buy(itemId)` -> `{ok,reason}`.
@@ -39,4 +39,19 @@ In a car: moveY/moveX are used when throttle/brake/steer are absent. In a boat t
 `buy(id)`, `startJob(id)`, `abortMission()`, `switchTo(i)`, `setWeather(w)`, `setTime(s)`, `setDifficulty(d)`, `teleport(x,z,heading)`, `routeTo(x,z) -> Float32Array|null` flat x,z lane points for the game GPS (own A*, <10 ms), `serialize()`, `restore(o)`, `drainEvents()`.
 
 ## events `{type, t, x?,y?,z?, ...}`
-say{who,text,dur} · gunshot{weapon,by} · impact{kind:'wall'|'body'|'car'|'ground'} · melee · reload · dry · explosion{r} · crash{force 0..1,what,player} · horn{vehicle} · vehicleFire · enterCar{vehicle} · exitCar · carjack · roadRage · pedHit{force} · scream · splash · bark{ped,text} · witness{ped,left s} · witnessStopped · report · stars{from,to} · spotted · lost · wantedClear · recognised · arrestStart · busted{fee} · wasted{fee} · respawn · money{amount,why} · pickup{kind,name} · alarm{on} · safe{progress} · till · mission{phase:'start'|'step'|'passed'|'failed',id,name,text,reward} · checkpoint{i,n} · switch{to,ms,apart} · respray · outfit · mask{on} · shopEnter · feed{who,text} · nearMiss · npcIncident{kind} · jump · land · radio · toast{text}
+say{who,text,dur} · gunshot{weapon,by} · impact{kind:'wall'|'body'|'car'|'ground'} · melee · reload · dry · explosion{r} · crash{force 0..1,what,player} · horn{vehicle} · vehicleFire · enterCar{vehicle} · exitCar · carjack · roadRage · pedHit{force} · scream · splash · bark{ped,text} · witness{ped,left s} · witnessStopped · report · stars{from,to} · spotted · lost · wantedClear · recognised · arrestStart · busted{fee} · wasted{fee} · respawn · money{amount,why} · pickup{kind,name} · alarm{on} · safe{progress} · till{store} · mission{phase:'start'|'step'|'passed'|'failed',id,name,text,reward} · checkpoint{i,n} · switch{to,ms,apart} · respray · outfit · mask{on} · shopEnter{kind,name} · police{from,to} (search state changed) · roadblock{x,z} · officersOut{vehicle} · save (autosave now) · cut{x,z,name} (story jumps to a place: fade) · feed{who,text} · nearMiss · npcIncident{kind} · jump · land · radio · toast{text}
+
+## Free roam anywhere
+```js
+setOrigin(lon0, lat0);                                             // rounded to 0.01 degree; first of all, everywhere
+const net = await growGraph({ lon, lat, radius: 1500, live: { tpl }, worker: () => Worker });   // live/graph.js; worker runs live/graph-worker.js; null = this thread
+const sim = createSim({ graph: net.graph, colliders, water, ground, seed, story: false, live: true, at: { x, z, heading } });
+net.follow(sim);                                                   // about once a second, no await needed; true when the roads changed
+```
+- Starts in a sedan on the nearest drivable street. No story, no switching, no collectibles. Everything else works as in Miami.
+- `net.graph` has the shape of R.graph plus `edgeHalf`, `alive`, `leftHand`, `nodeSignal`, `pois`, `version`. Growing: roads that did not change keep their ids; `alive[e] === 0` marks dead ones. The heavy part runs in the worker; `graph.adopt()` and `sim.growRoads(patch)` belong in one turn. `net.log` has the times, `net.error` the last failure (tried again after 4 s).
+- Traffic keeps left where the country does (`live/driving-side.js`, border accuracy about 5 km).
+- Places are invented per 800 m square from its position alone: the same for everyone, never a real business name. `sim.setPlaces([{kind,name,x,z}])` replaces them; `sim.setPlaces(null)` tops them up (growing does that itself). Kinds: gun clothes respray safehouse store hospital police, and the jobs race delivery taxi chase.
+- Lanes, widths (`live/roadstyle.js`), signals and most speeds are estimates from the class of road.
+
+Miami only: after rebuilding the road graph run `node apps/city/sim/build-widths.mjs`; `tests/sim-loops.test.mjs` fails if the table is stale.

@@ -41,7 +41,7 @@ export class Phone {
   }
   app_contacts(s) {
     const o = s.protagonists.find(p => p.id !== s.player.id), c = (who, note, btns) => h('div', { class: 'item' }, h('b', {}, who), h('small', {}, note), h('div', { class: 'row', style: 'margin-top:8px' }, btns.map(([t, f]) => h('button', { class: 'btn', onclick: f }, t))));
-    return [o && c(o.name, o.ai === 'follow' ? 'With you' : `${this.dist(s, o)} away`, [[`Switch to ${o.name}`, () => { this.api.close(); this.api.switchChar(); }]]), c('Yolanda, repairs', `Brings a clean car to you for ${money(250)}`, [['Order a car', () => this.api.call('car')]]), c('Bay Cabs', 'Takes you to your waypoint', [['Order a ride', () => this.api.call('taxi')]])];
+    return [o && o.ai !== 'away' && c(o.name, o.ai === 'follow' ? 'With you' : `${this.dist(s, o)} away`, [[`Switch to ${o.name}`, () => { this.api.close(); this.api.switchChar(); }]]), c('Yolanda, repairs', `Brings a clean car to you for ${money(250)}`, [['Order a car', () => this.api.call('car')]]), c('Bay Cabs', 'Takes you to your waypoint', [['Order a ride', () => this.api.call('taxi')]])];
   }
   app_messages() { this.unread = 0; const by = this.msgs.slice(-40); return by.length ? by.map((m, i) => [(!i || by[i - 1].who !== m.who || by[i - 1].mine !== m.mine) && !m.mine ? h('small', {}, `${m.who}, ${clock(m.t)}`) : null, h('div', { class: 'bub' + (m.mine ? ' me' : '') }, m.text)]) : h('p', { class: 'item' }, 'No messages yet. People write when they want something.'); }
   app_feed(s) {

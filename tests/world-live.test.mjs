@@ -1,0 +1,27 @@
+// The driveable world built from live street tiles: land/water split, ground, junctions, houses on tile edges. Oracles are written here, not imported.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { tile } from './live-tiles.mjs'; import { landOf, complementAny, strip, liveWorldData, lookOf } from '../apps/city/live/tiles.js';
+import { decodeTile } from '../core/mvt.js'; import { toLocal, lonLatToTile } from '../core/geo.js';
+const cross = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+const inside = (rings, x, y) => rings.reduce((c, r) => c !== cross(r, x, y), false), area = r => { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; return a / 2; };
+const wrong = (W, L, E, n = 90) => { let bad = 0; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { const x = (i + .53) * E / n, y = (j + .47) * E / n; if (W.some(p => inside(p, x, y)) === L.some(p => inside(p, x, y))) bad++; } return bad; };
+let seed = 7; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+test('land is exactly the tile minus the water, for overlapping random lakes', () => {
+  const E = 4096; for (let t = 0; t < 40; t++) { const W = []; for (let k = 0; k < 1 + t % 9; k++) { const cx = rnd() * E, cy = rnd() * E, n = 3 + (rnd() * 12 | 0), r = []; for (let i = 0; i < n; i++) { const R = 200 + rnd() * 1500, a = i / n * 6.2832; r.push(Math.round(cx + Math.cos(a) * R), Math.round(cy + Math.sin(a) * R)); } W.push([r]); } for (const f of [landOf, complementAny]) { const b = wrong(W, f(W, E), E); assert.ok(b <= 3, `${f.name} case ${t}: ${b} of 8100 points wrong`); } }
+});
+for (const [name, lon, lat] of [['Chicago lake front', -87.63, 41.942], ['Venice', 12.335, 45.436]]) test('land and water of a real tile: ' + name, async () => {
+  const [x, y] = lonLatToTile(lon, lat, 14), L = decodeTile(strip(new Uint8Array(await tile(14, x, y)))), W = []; for (const F of L.water.features) if (F.type === 3 && F.props.class !== 'swimming_pool') { let cur = null; for (const g of F.geom) { const r = Array.from(g), a = area(r); if (!a) continue; if (a > 0 || !cur) W.push(cur = [a > 0 ? r : r.reverse()]); else cur.push(r); } }
+  assert.ok(W.length); const b = wrong(W, landOf(W, 4096), 4096); assert.ok(b <= 4, b + ' of 8100 points wrong');
+});
+const world = async (lon, lat) => { const w = await liveWorldData({ origin: [Math.round(lon * 100) / 100, Math.round(lat * 100) / 100], tpl: '{z}/{x}/{y}', get: u => tile(...u.split('/').map(Number)) }), [e, n] = toLocal(lon, lat); return { w, x: e, z: -n }; };
+test('Lakeview: streets are solid, meet without steps, and stay within the grade', async () => {
+  const { w, x, z } = await world(-87.652, 41.942); await w.ensure(x, z, 350); const T = await w.tile(...lonLatToTile(-87.652, 41.942, 14)); let n = 0, wet = 0, at = new Map(), step = 0, steep = 0, segs = 0;
+  for (const r of T.solved.roads) { const p = r.pts; for (let i = 0; i < p.length; i += 2) { const px = p[i], pz = p[i + 1]; assert.ok(Number.isFinite(r.y[i / 2])); if (i) { const l = Math.hypot(px - p[i - 2], pz - p[i - 1]); if (l > 2) { segs++; if (Math.abs(r.y[i / 2] - r.y[i / 2 - 1]) / l > .085) steep++; } } if ((i === 0 || i === p.length - 2) && !r.bridge && !r.tunnel) { const k = px.toFixed(1) + ',' + pz.toFixed(1), o = at.get(k); if (o !== undefined && Math.abs(o - r.y[i / 2]) > .1) step++; at.set(k, r.y[i / 2]); } if (Math.hypot(px - x, pz - z) < 300 && !r.bridge && !r.tunnel) { n++; if (!(w.ground.height(px, pz, 0) > -.3)) wet++; } } }
+  assert.ok(n > 60, 'only ' + n + ' street points'); assert.equal(wet, 0); assert.equal(step, 0); assert.ok(steep / segs < .01, `${steep} of ${segs} too steep`);
+});
+test('houses on a tile edge are drawn once and none is lost', async () => {
+  const { w } = await world(-87.652, 41.942), [tx, ty] = lonLatToTile(-87.652, 41.942, 14), A = await w.rawTile(tx, ty), B = await w.rawTile(tx, ty + 1), edge = A.box[3], near = t => t.buildings.filter(b => Math.abs(b.cz - edge) < 40); const a = near(A), b = near(B); assert.ok(a.length + b.length > 60);
+  let double = 0; for (const p of a) for (const q of b) if (inside(q.rings, p.cx, p.cz) && inside(p.rings, q.cx, q.cz)) double++; assert.equal(double, 0);
+  const raw = decodeTile(strip(new Uint8Array(await tile(14, tx, ty)))).building.features; let crossing = 0, found = 0; const mx = A.box[2] - A.box[0], mz = A.box[3] - A.box[1], all = [...a, ...b]; for (const F of raw) for (const g of F.geom) { if (area(g) <= 120) continue; let lo = 1e9, hi = -1e9, sx = 0; for (let i = 0; i < g.length; i += 2) { lo = Math.min(lo, g[i + 1]); hi = Math.max(hi, g[i + 1]); sx += g[i]; } if (!(lo < 4096 && hi > 4096)) continue; const c = sx / (g.length / 2); if (c < 80 || c > 4016) continue; crossing++; const zz = A.box[1] + (lo + 4096) / 2 / 4096 * mz, xx = A.box[0] + c / 4096 * mx; if (all.some(q => xx > q.box[0] - 3 && xx < q.box[2] + 3 && zz > q.box[1] - 3 && zz < q.box[3] + 3)) found++; } assert.ok(crossing > 3); assert.equal(found, crossing);
+});
+test('the look follows the place', () => { assert.equal(lookOf(-87.65, 41.94).wall, 'brick'); assert.equal(lookOf(2.35, 48.86).wall, 'stone'); assert.ok(lookOf(-87.65, 41.94).climate >= 2); assert.equal(lookOf(103.8, 1.3).climate, 0); });

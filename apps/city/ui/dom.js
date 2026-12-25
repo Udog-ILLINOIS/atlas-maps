@@ -21,7 +21,7 @@ export function icon(name, cls = '') { const v = I[name] || I.pin, st = v[0] ===
 const paths = {};
 export function drawIcon(g, name, x, y, size, col) { const v = I[name] || I.pin; const p = paths[name] ??= new Path2D(v.slice(2)); const s = size / 24; g.save(); g.translate(x - size / 2, y - size / 2); g.scale(s, s); if (v[0] === 's') { g.strokeStyle = col; g.lineWidth = 2.6; g.lineCap = g.lineJoin = 'round'; g.stroke(p); } else { g.fillStyle = col; g.fill(p, 'evenodd'); } g.restore(); }
 export const KEY = c => ({ Space: 'Space', ShiftLeft: 'Shift', ShiftRight: 'Right shift', ControlLeft: 'Ctrl', ControlRight: 'Right ctrl', ArrowUp: '↑', ArrowDown: '↓', ArrowLeft: '←', ArrowRight: '→', Tab: 'Tab', Escape: 'Esc', Enter: 'Enter', Backquote: '`' }[c] || c.replace(/^Key|^Digit/, ''));
-export const money = n => (n < 0 ? '−$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US');
+export const money = n => (n < 0 ? '−$' : '$') + String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+$)/g, ','); // not toLocaleString: its first call costs 150 ms
 const AB = { Northwest: 'NW', Northeast: 'NE', Southwest: 'SW', Southeast: 'SE', Street: 'St', Avenue: 'Ave', Terrace: 'Ter', Boulevard: 'Blvd', Court: 'Ct', Place: 'Pl', Drive: 'Dr', Road: 'Rd', Expressway: 'Expy', Causeway: 'Cswy', Highway: 'Hwy', Lane: 'Ln', Parkway: 'Pkwy' };
 /** Street names the way Miami signs write them: "NW 11th Ter". */
 export const shortStreet = s => (s || '').replace(/[A-Z][a-z]+/g, (w, i) => (AB[w] && (i > 0 || /^(North|South)(west|east)$/.test(w)) ? AB[w] : w));

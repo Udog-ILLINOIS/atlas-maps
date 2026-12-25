@@ -49,10 +49,6 @@ urb={s:[({"class":"residential"},p) for r in ne(s+"_urban_areas") for p in poly(
 for z in range(4,8): t.polys("landuse",urb[scale(z)],z,4,4)
 parks=[({"class":"national_park","name":r["unit_name"]},p) for r in ne("10m_parks_and_protected_lands") if r["g"].geom_type.endswith("Polygon") for p in poly(r["g"])]
 for z in range(5,8): t.polys("park",[({"class":"national_park"},p) for _,p in parks],z,4,12)
-if os.path.exists(RAW+"/cover.parquet"):     # soft background: forest and bare desert, very generalised
-    K={"forest":{"class":"wood"},"barren":{"class":"sand"}}; cv=[(K[k],p) for k,w in con.execute(f"select subtype,wkb from '{RAW}/cover.parquet'").fetchall() for p in poly(shapely.from_wkb(bytes(w)))]
-    log("cover shapes",len(cv))
-    for z in range(1,8): t.polys("landcover",cv,z,10 if z<7 else 14,60 if z<7 else 120)
 log("land done")
 
 # ---------- borders

@@ -8,7 +8,7 @@ export class Input {
     el.addEventListener('wheel', e => this.wheel(e), { passive: false }); el.addEventListener('contextmenu', e => e.preventDefault()); el.addEventListener('keydown', e => this.key(e)); el.addEventListener('keyup', e => this.held?.delete(e.key)); el.addEventListener('blur', () => this.held?.clear());
   }
   xy(e) { const r = this.el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
-  stop() { this.anim?.(); this.anim = null; this.wheelTarget = null; }
+  stop() { this.anim?.(); this.anim = null; this.wheelTarget = null; this.zt = undefined; this.map.goal = null; }
   user() { this.map.emit('usermove'); }
   down(e) {
     this.stop(); this.el.setPointerCapture?.(e.pointerId); const p = this.xy(e); this.ptr.set(e.pointerId, p); this.el.focus({ preventScroll: true });
@@ -45,20 +45,20 @@ export class Input {
   }
   wheel(e) {
     e.preventDefault(); const m = this.map, c = m.cam, p = this.xy(e); let d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 300 : 1); if (e.ctrlKey) d *= 4; this.user(); const dz = -clamp(d, -240, 240) / 300;
-    this.wheelAt = p; if (this.wheelTarget === null) { this.stop(); this.wheelTarget = c.zoom; this.anim = m.animate((t, dt) => { const at = this.wheelAt, w = c.unproject(...at), f = 1 - Math.exp(-dt / 70), dz = this.wheelTarget - c.zoom; c.zoom += Math.abs(dz) < .002 ? dz : dz * f; c.update(); c.pin(w, ...at); m.clampCam(); m.need = true; if (Math.abs(dz) < .002) { this.wheelTarget = null; this.anim = null; return false; } }); }
-    this.wheelTarget = clamp(this.wheelTarget + dz, m.minZoom, m.maxZoom);
+    this.wheelAt = p; if (this.wheelTarget === null) { this.stop(); this.wheelTarget = c.zoom; this.anim = m.animate((t, dt) => { const at = this.wheelAt, w = c.unproject(...at), f = 1 - Math.exp(-dt / 70), dz = this.wheelTarget - c.zoom; c.zoom += Math.abs(dz) < .002 ? dz : dz * f; c.update(); c.pin(w, ...at); m.clampCam(); m.need = true; if (Math.abs(dz) < .002) { m.goal = this.wheelTarget = null; this.anim = null; return false; } }); }
+    m.goal = this.wheelTarget = clamp(this.wheelTarget + dz, m.minZoom, m.maxZoom);
   }
   zoomBy(d, at) { const c = this.map.cam; at ||= [c.ox, c.oy]; const w = c.unproject(...at); this.ease({ zoom: clamp((this.zt ?? c.zoom) + d, this.map.minZoom, this.map.maxZoom) }, 260, () => c.pin(w, ...at)); }
   ease(to, ms = 400, each) {
-    this.stop(); const m = this.map, c = m.cam, from = { zoom: c.zoom, bearing: c.bearing, pitch: c.pitch, x: c.x, y: c.y }; if (to.bearing !== undefined) to.bearing = from.bearing + ((to.bearing - from.bearing + 540) % 360 + 360) % 360 - 180; if (RM()) ms = 1; let t = 0; this.zt = to.zoom;
-    return new Promise(res => { this.anim = m.animate((n, dt) => { t += dt / ms; const q = Math.min(1, t), k = 1 - (1 - q) ** 3; for (const i in to) c[i] = from[i] + (to[i] - from[i]) * k; c.update(); each?.(); m.clampCam(); m.need = true; if (q >= 1) { this.anim = null; this.zt = undefined; res(); return false; } }); });
+    this.stop(); const m = this.map, c = m.cam, from = { zoom: c.zoom, bearing: c.bearing, pitch: c.pitch, x: c.x, y: c.y }; if (to.bearing !== undefined) to.bearing = from.bearing + ((to.bearing - from.bearing + 540) % 360 + 360) % 360 - 180; if (RM()) ms = 1; let t = 0; this.zt = to.zoom; m.goal = to.zoom ?? null;
+    return new Promise(res => { this.anim = m.animate((n, dt) => { t += dt / ms; const q = Math.min(1, t), k = 1 - (1 - q) ** 3; for (const i in to) c[i] = from[i] + (to[i] - from[i]) * k; c.update(); each?.(); m.clampCam(); m.need = true; if (q >= 1) { this.anim = null; this.zt = undefined; m.goal = null; res(); return false; } }); });
   }
   /** to: {x,y,zoom,bearing,pitch} world units */
   fly(to, max = 2200) {
-    this.stop(); const m = this.map, c = m.cam; to = { zoom: c.zoom, bearing: c.bearing, pitch: c.pitch, ...to }; to.zoom = clamp(to.zoom, m.minZoom, m.maxZoom); if (to.x === undefined) to.x = c.x; if (to.y === undefined) to.y = c.y; to.x += Math.round(c.x - to.x); const x0 = c.x, y0 = c.y, z0 = c.zoom, b0 = c.bearing, p0 = c.pitch, db = ((to.bearing - b0 + 540) % 360 + 360) % 360 - 180;
+    this.stop(); const m = this.map, c = m.cam; to = { zoom: c.zoom, bearing: c.bearing, pitch: c.pitch, ...to }; m.goal = to.zoom = clamp(to.zoom, m.minZoom, m.maxZoom); if (to.x === undefined) to.x = c.x; if (to.y === undefined) to.y = c.y; to.x += Math.round(c.x - to.x); const x0 = c.x, y0 = c.y, z0 = c.zoom, b0 = c.bearing, p0 = c.pitch, db = ((to.bearing - b0 + 540) % 360 + 360) % 360 - 180;
     const R = 1.42, w0 = Math.max(c.w, c.h), w1 = w0 * 2 ** (z0 - to.zoom), u1 = Math.hypot(to.x - x0, to.y - y0) * c.ws, r2 = R * R; if (RM()) max = 1;
     const b = i => { const q = (w1 * w1 - w0 * w0 + (i ? -1 : 1) * r2 * r2 * u1 * u1) / (2 * (i ? w1 : w0) * r2 * u1); return Math.log(Math.sqrt(q * q + 1) - q); }; const flat = u1 < .5, r0 = flat ? 0 : b(0), S = flat ? Math.abs(Math.log(w1 / w0)) / R : (b(1) - r0) / R, W = s => flat ? Math.exp((w1 < w0 ? -1 : 1) * R * s) : Math.cosh(r0) / Math.cosh(r0 + R * s), U = s => flat ? 0 : w0 * (Math.cosh(r0) * Math.tanh(r0 + R * s) - Math.sinh(r0)) / r2 / u1;
-    const ms = clamp(S * 700, Math.min(350, max), max); let t = 0; return new Promise(res => { this.anim = m.animate((n, dt) => { t += dt / ms; const q = Math.min(1, t), k = q < .5 ? 4 * q ** 3 : 1 - (-2 * q + 2) ** 3 / 2, s = k * S; if (q >= 1) { c.x = to.x; c.y = to.y; c.zoom = to.zoom; c.bearing = to.bearing; c.pitch = to.pitch; } else { const f = U(s); c.zoom = Math.max(m.minZoom, z0 - Math.log2(W(s))); c.x = x0 + (to.x - x0) * f; c.y = y0 + (to.y - y0) * f; c.bearing = b0 + db * k; c.pitch = p0 + (to.pitch - p0) * k; } m.clampCam(); c.update(); m.need = true; if (q >= 1) { this.anim = null; res(); return false; } }); });
+    const ms = clamp(S * 700, Math.min(350, max), max); let t = 0; return new Promise(res => { this.anim = m.animate((n, dt) => { t += dt / ms; const q = Math.min(1, t), k = q < .5 ? 4 * q ** 3 : 1 - (-2 * q + 2) ** 3 / 2, s = k * S; if (q >= 1) { c.x = to.x; c.y = to.y; c.zoom = to.zoom; c.bearing = to.bearing; c.pitch = to.pitch; } else { const f = U(s); c.zoom = Math.max(m.minZoom, z0 - Math.log2(W(s))); c.x = x0 + (to.x - x0) * f; c.y = y0 + (to.y - y0) * f; c.bearing = b0 + db * k; c.pitch = p0 + (to.pitch - p0) * k; } m.clampCam(); c.update(); m.need = true; if (q >= 1) { this.anim = null; m.goal = null; res(); return false; } }); });
   }
   key(e) {
     const m = this.map, c = m.cam, k = e.key; if (e.metaKey || e.ctrlKey || e.altKey) return; const P = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];

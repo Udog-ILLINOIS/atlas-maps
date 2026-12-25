@@ -100,7 +100,7 @@ export async function around(lon, lat) {
   await Promise.all([-1, 0, 1].flatMap(j => [-1, 0, 1].map(async i => {
     const x = cx + i, y = cy + j, t = await tile(14, x, y); if (!t) return; const loc = tileToLocal(14, x, y, 1);
     for (const f of t.places?.features || []) { const E = t.places.extent, k = f.props.kind, u = f.geom[0][0] / E, v = f.geom[0][1] / E; if (!/suburb|neighbourhood|village|town|hamlet|city/.test(k) || u < 0 || v < 0 || u >= 1 || v >= 1) continue; const [e, n] = loc(u, v); hoods.set(f.props.name, { name: f.props.name, kind: k, e, n }); }
-    for (const f of t.pois?.features || []) { const E = t.pois.extent, u = f.geom[0][0] / E, v = f.geom[0][1] / E; if (u < 0 || v < 0 || u >= 1 || v >= 1) continue; const [lo, la] = worldToLonLat((x + u) / 16384, (y + v) / 16384); pois.push({ cat: String(f.props.cat), lon: lo, lat: la }); }
+    for (const f of t.pois?.features || []) { const E = t.pois.extent, u = f.geom[0][0] / E, v = f.geom[0][1] / E; if (u < 0 || v < 0 || u >= 1 || v >= 1) continue; const [lo, la] = worldToLonLat((x + u) / 16384, (y + v) / 16384); pois.push({ cat: String(f.props.cat), name: f.props.name, lon: lo, lat: la }); }
   })));
   pois.sort((a, b) => a.lon - b.lon || a.lat - b.lat); return { hoods: [...hoods.values()], pois };
 }

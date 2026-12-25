@@ -1,10 +1,10 @@
 // createWorld: streams the city around a focus point and renders it. See API.md.
 import * as THREE from 'three';
-import { U, noiseTexture } from './glsl.js';
+import { U, noiseTextureG } from './glsl.js';
 import { Sky, WEATHER } from './sky.js';
 import { PhysIndex, cellAt, tileBox, CZ, WATER_Y } from './worlddata.js';
 import { groundMaterial, buildMaterial, staticDepth, waterMaterial, waterGeometry, splatMaterial, glowMaterial, rainMaterial } from './materials.js';
-import { PropField, signAtlas } from './props.js';
+import { PropField, signAtlasG } from './props.js';
 import { setOrigin } from '../../../core/geo.js';
 import { getBase } from '../../../core/load.js';
 import { Post } from './post.js';
@@ -41,7 +41,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   if (live) { setOrigin(...live.origin); live = { parallel: 2, ...live }; } // each of three workers fetches two tiles at a time
   const outside = new Set(scene.children), texs = []; let dead = false; U.uSeaClamp.value = live ? 1 : 0;
   let Q = { ...QUALITY[quality] || QUALITY.med, ...options.q }; const gl = renderer.getContext(), phys = new PhysIndex(), opt = { timeSlice: true, budgetMs: 2.5, dynamicRes: true, ...options };
-  U.uNoise.value = noiseTexture(256); U.uSigns.value = signAtlas(); renderer.info.autoReset = false; renderer.shadowMap.enabled = false;
+  const inSlices = async g => { for (let t = performance.now(), r; ;) { r = g.next(); if (r.done) return r.value; if (performance.now() - t > 6) { await new Promise(k => setTimeout(k)); t = performance.now(); } } }; const noise = await inSlices(noiseTextureG(256)), signs = await inSlices(signAtlasG()); U.uNoise.value = noise; U.uSigns.value = signs; renderer.info.autoReset = false; renderer.shadowMap.enabled = false;
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; for (const k of ['uLight', 'uPlanar', 'uSea', 'uMask']) U[k].value = black;
   const sky = new Sky(renderer, scene, Q), post = new Post(renderer, Q), stats = { drawCalls: 0, triangles: 0, chunks: 0, loadMs: 0, updateMs: 0, uploadMs: 0, queued: 0, bytes: 0, latency: [], scale: 1 };
   const mats = { g: groundMaterial(Q), b: buildMaterial(Q), gf: groundMaterial(Q, true), bf: buildMaterial(Q, true), depth: staticDepth(), water: waterMaterial(Q) }; for (const m of [mats.b, mats.bf]) m.side = THREE.DoubleSide;
@@ -131,7 +131,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   const SH = [0, 1].map(() => { const rt = new THREE.WebGLRenderTarget(Q.sh, Q.sh, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); rt.depthTexture = new THREE.DepthTexture(Q.sh, Q.sh, THREE.UnsignedIntType); rt.depthTexture.compareFunction = THREE.LessEqualCompare; rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.LinearFilter; return { rt, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 1000), c: new THREE.Vector3(1e9, 0, 0), sun: new THREE.Vector3() }; });
   U.uShadow0.value = SH[0].rt.depthTexture; U.uShadow1.value = SH[1].rt.depthTexture; U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); const bias = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1), tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), rgt = new THREE.Vector3(), up = new THREE.Vector3(); let frame = 0, clock = 0;
   function shadows(eye) {
-    const strength = Math.max(U.uSunCol.value.x, U.uSunCol.value.y); U.uShadowOn.value = strength > .012 ? 1 : 0; if (!U.uShadowOn.value) return; const sun = U.uSunDir.value; camera.getWorldDirection(fwd); const alt = Math.max(0, eye.y - 20);
+    const strength = Math.max(U.uSunCol.value.x, U.uSunCol.value.y); U.uShadowOn.value = strength > .012 && !opt.cheap ? 1 : 0; if (!U.uShadowOn.value) return; const sun = U.uSunDir.value; camera.getWorldDirection(fwd); const alt = Math.max(0, eye.y - 20);
     for (let i = 0; i < 2; i++) {
       const s = SH[i], R = (i ? Q.sh1 : 34) * (1 + alt / 60), res = Q.sh; tmp.copy(eye).addScaledVector(fwd, R * (i ? .72 : .78)); if (tmp.y < 0 || i) { tmp.y = Math.max(0, Math.min(tmp.y, i ? 10 : tmp.y)); }
       if (i && frame & 1 && s.sun.distanceTo(sun) < .002 && s.c.distanceTo(tmp) < R * .12 && !opt.everyShadow) continue; // the wide map refreshes every other frame
@@ -144,7 +144,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   // ---- planar reflection for bay and wet streets
   const vcam = new THREE.PerspectiveCamera(); let plRT = null; vcam.layers.set(1); vcam.matrixAutoUpdate = false; vcam.matrixWorldAutoUpdate = false;
   function reflection(eye) {
-    const use = Q.planar > 0 && eye.y < 260 && (U.uWet.value > .05 || nearWater(eye)); U.uPlanarOn.value = use ? 1 : 0; if (!use) return; if (frame & 1 && plRT && !opt.everyShadow) return;
+    const use = Q.planar > 0 && !opt.cheap && eye.y < 260 && (U.uWet.value > .05 || nearWater(eye)); U.uPlanarOn.value = use ? 1 : 0; if (!use) return; if (frame & 1 && plRT && !opt.everyShadow) return;
     const w = Math.round(post.w * Q.planar), h = Math.round(post.h * Q.planar); if (!plRT || plRT.width !== w || plRT.height !== h) { plRT?.dispose(); plRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }); }
     const Y = eye.y < 6 && U.uWet.value > .05 && phys.ground.height(eye.x, eye.z, 0) > -.5 ? 0 : WATER_Y, f = fwd.set(0, 0, -1).transformDirection(camera.matrixWorld), uu = up.set(0, 1, 0).transformDirection(camera.matrixWorld); vcam.position.set(eye.x, 2 * Y - eye.y, eye.z); tmp.set(-f.x, f.y, -f.z); uu.set(-uu.x, uu.y, -uu.z); rgt.crossVectors(uu, tmp).normalize(); vcam.matrixWorld.makeBasis(rgt, uu, tmp).setPosition(vcam.position); vcam.matrix.copy(vcam.matrixWorld); vcam.matrixWorldInverse.copy(vcam.matrixWorld).invert(); vcam.projectionMatrix.copy(camera.projectionMatrix); vcam.projectionMatrixInverse.copy(camera.projectionMatrixInverse); U.uPlM.value.multiplyMatrices(vcam.projectionMatrix, vcam.matrixWorldInverse);
     const e0 = U.uEye.value.clone(), inv = sky.inv.value.clone(); U.uEye.value.copy(vcam.position); sky.inv.value.copy(U.uPlM.value).invert(); U.uClipY.value = Y + .05; U.uMaskOn.value = 0; U.uPlanar.value = black; U.uPlanarOn.value = 0; renderer.setRenderTarget(plRT); renderer.setClearColor(0, 1); renderer.clear(); renderer.render(scene, vcam); renderer.setRenderTarget(null); U.uEye.value.copy(e0); sky.inv.value.copy(inv); U.uClipY.value = -1e5; U.uMaskOn.value = 1; U.uPlanar.value = plRT.texture; U.uPlanarOn.value = 1;
@@ -154,7 +154,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   // ---- rain
   const rg = new THREE.InstancedBufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3)); rg.setIndex([0, 1, 2, 0, 2, 3]); rg.boundingSphere = quad.boundingSphere; { const n = 5200, a = new Float32Array(n * 3); for (let i = 0; i < a.length; i++) a[i] = (Math.sin(i * 127.1 + 3) * 43758.5453) % 1 + (Math.sin(i * 127.1 + 3) < 0 ? 1 : 0); rg.setAttribute('iP', new THREE.InstancedBufferAttribute(a, 3)); rg.instanceCount = n; } const rain = new THREE.Mesh(rg, rainMaterial()); rain.frustumCulled = false; rain.renderOrder = 80; rain.visible = false; scene.add(rain);
 
-  const field = new PropField(scene, Q, shadowScene), entities = new Entities({ scene, shadowScene, q: Q, phys, camera }); let propsDirty = true; const pEye = new THREE.Vector3(1e9, 0, 0), pDir = new THREE.Vector3(), frustum = new THREE.Frustum(), PV = new THREE.Matrix4(), bx = new THREE.Box3();
+  const field = new PropField(scene, Q, shadowScene), entities = new Entities({ scene, shadowScene, q: Q, phys, camera }); let propsDirty = true, wasCheap = false; const pEye = new THREE.Vector3(1e9, 0, 0), pDir = new THREE.Vector3(), frustum = new THREE.Frustum(), PV = new THREE.Matrix4(), bx = new THREE.Box3();
   // ---- per frame
   let speed = { x: 0, z: 0 }, fx0 = null, planT = 0, W = 0, Hh = 0, acc = 16, last = { x: 0, z: 0 }, todLocked = false; const size = new THREE.Vector2(), waiters = []; const farOff = 24000;
   const cpu = []; let curFrame = 0;
@@ -178,8 +178,8 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
       const L = d < 170 && (wet || true); for (const o of [c.b, c.d]) if (o) L ? o.layers.enable(1) : o.layers.disable(1);
     }
     for (const f of fars) { const b = f.box; bx.min.set(b[0], -5, b[1]); bx.max.set(b[2], 330, b[3]); const v = !!f.live && frustum.intersectsBox(bx); /* a real boolean: three only skips objects whose visible is exactly false */ if (f.g) f.g.visible = v; if (f.b) { f.b.visible = v; if (f.tall !== undefined && f.k) { const n = eye.y > 24 ? f.all : f.tall; f.b.geometry.setDrawRange(0, n); if (!n) f.b.visible = false; } } }
-    camera.getWorldDirection(fwd); if (propsDirty || pEye.distanceTo(eye) > 6 || pDir.dot(fwd) < .995) { propsDirty = false; pEye.copy(eye); pDir.copy(fwd); // widen the frustum a little so small turns need no rebuild
-      if (opt.noLod) { Q.treeNear = Q.treeMid = Q.treeFar = 1300; frustum.planes.forEach(p => { p.constant = 1e9; }); } const near = [...cells.values()].filter(c => c.state === 'live'); stats.props = field.rebuild(near, eye, frustum, 1); } field.updateSignals(entities.signals, clock);
+    camera.getWorldDirection(fwd); if (!!opt.cheap !== wasCheap) { wasCheap = !!opt.cheap; propsDirty = true; } if (propsDirty || pEye.distanceTo(eye) > 6 || pDir.dot(fwd) < .995) { propsDirty = false; pEye.copy(eye); pDir.copy(fwd); // widen the frustum a little so small turns need no rebuild
+      if (opt.noLod) { Q.treeNear = Q.treeMid = Q.treeFar = 1300; frustum.planes.forEach(p => { p.constant = 1e9; }); } const near = [...cells.values()].filter(c => c.state === 'live' && (!opt.cheap || distBox(c.box, eye.x, eye.z) < 150)); stats.props = field.rebuild(near, eye, frustum, 1); } field.updateSignals(entities.signals, clock);
     const step = eye.y > 60 ? 8 : 2; mats.water.uniforms.uOff.value.set(Math.round(eye.x / step) * step, Math.round(eye.z / step) * step); rain.visible = U.uRain.value > .02 && eye.y < 300;
   }
   function render(target = null) {
@@ -196,6 +196,14 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     update, render, ready, whenReady, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt, mats, field, pool,
     setTimeOfDay(s) { sky.time = ((s % 86400) + 86400) % 86400; }, setWeather(w, snap) { sky.setWeather(w); if (snap) sky.snap(); }, lockSky(v) { todLocked = v; }, setSize(w, h, dpr = 1) { W = Math.round(w * dpr); Hh = Math.round(h * dpr); renderer.setPixelRatio(1); renderer.setSize(W, Hh, false); }, lightning: () => sky.strike,
     setQuality(q) { const n = QUALITY[q]; if (!n) return; const keep = Q; Q = Object.assign(Q, n); void keep; post.q = Q; post.w = 0; for (const m of [mats.g, mats.b, mats.gf, mats.bf, field.mat]) { m.defines.SH_TAPS = Q.taps; m.needsUpdate = true; } for (const s of SH) { s.rt.setSize(Q.sh, Q.sh); s.c.set(1e9, 0, 0); } U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); lightRT.setSize(Q.light, Q.light); planT = 0; propsDirty = true; quality = q; }, get quality() { return quality; },
+    /** Compiles every shader without blocking where the browser can (KHR_parallel_shader_compile). Await it before the first draw. */
+    async warm() {
+      const set = new Set([...Object.values(mats), post.down, post.up, post.final]), add = o => { for (const m of [o.material].flat()) if (m) set.add(m); }; for (const o of mine) o.traverse(add); for (const q of [shadowScene, lightScene, sky.lutScene, sky.cloudScene]) q?.traverse(add);
+      const s = new THREE.Scene(), g = new THREE.BufferGeometry(), cam = new THREE.PerspectiveCamera(), t = performance.now(), list = [...set].filter(m => m.isMaterial); let blocked = 0; const jobs = []; for (const m of list) { if (dead) return; s.clear(); s.add(new THREE.Mesh(g, m)); const a = performance.now(); jobs.push(renderer.compileAsync(s, cam)); const d = performance.now() - a; blocked = Math.max(blocked, d); if (d > 4) await new Promise(k => setTimeout(k)); }
+      await Promise.all(jobs); const step = async f => { const a = performance.now(); f(); const d = performance.now() - a; blocked = Math.max(blocked, d); if (d > 4) await new Promise(k => setTimeout(k)); };
+      for (const p of [...renderer.info.programs]) { if (dead) return; await step(() => { p.getUniforms(); p.getAttributes(); }); } for (const k in U) if (U[k].value?.isTexture && !U[k].value.isRenderTargetTexture && !U[k].value.isDepthTexture) { if (dead) return; await step(() => renderer.initTexture(U[k].value)); }
+      return stats.warm = { programs: list.length, ms: Math.round(performance.now() - t), longest: +blocked.toFixed(1) };
+    },
     /** Frees everything this world made on the GPU and in the scene; createWorld may then be called again on the same renderer. */
     dispose() {
       if (dead) return; dead = pool.dead = true; pool.w.forEach(w => w.terminate()); for (const c of [...cells.values()]) drop(c); for (const f of [...fars]) dropFar(f); uploads.length = arrived.length = waiters.length = 0;

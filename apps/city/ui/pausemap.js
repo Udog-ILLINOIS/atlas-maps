@@ -4,16 +4,17 @@ import { h, icon, drawIcon, shortStreet } from './dom.js';
 import { blipCol, arrowPath } from './minimap.js';
 import { fmtDist } from './nav.js';
 import { settings } from './settings.js';
+import { toLocal } from '../../../core/geo.js';
 const LIM = { x0: -9000, x1: 9000, z0: -9400, z1: 9400 };
-/** Free roam: the map has no edge, but one route reaches 45 km at most. */
-export function openLimits() { LIM.x0 = LIM.z0 = -45000; LIM.x1 = LIM.z1 = 45000; LIM.k = 0.012; }
+/** Free roam: the whole earth. Call after every setOrigin; far from here shapes look stretched, positions stay right. */
+export function openLimits() { const a = toLocal(-180, 84), c = toLocal(180, -84); LIM.x0 = a[0]; LIM.x1 = c[0]; LIM.z0 = -a[1]; LIM.z1 = -c[1]; LIM.k = 4e-5; }
 export class PauseMap {
   constructor(root, api) { // api: {state(), blips(), nav, close(), sound()}
     this.api = api; this.open = false; this.k = 0.12; this.x = 0; this.z = 0; this.off = new Set(); this.ptr = new Map(); this.ms = 0;
     this.cv = h('canvas', { class: 'fullmap', tabindex: 0, 'aria-label': 'City map. Drag to move, scroll to zoom, click to set a waypoint.' }); this.g = this.cv.getContext('2d');
     this.legend = h('div', { class: 'legend' }); this.info = h('p', { class: 'mapinfo', role: 'status' });
     this.el = h('section', { class: 'mapscreen', hidden: true, 'aria-label': 'Map' }, this.cv,
-      h('div', { class: 'mapside' }, h('h2', {}, 'Map'), this.info, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.home() }, 'Find me'), this.clr = h('button', { class: 'btn', onclick: () => { api.nav.setWaypoint(null); this.dirty = true; } }, 'Clear waypoint'), api.toMap && h('button', { class: 'btn', onclick: () => api.toMap() }, 'Back to Atlas Maps')), this.legend),
+      h('div', { class: 'mapside' }, h('h2', {}, 'Map'), api.finder?.el, this.info, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.home() }, 'Find me'), this.clr = h('button', { class: 'btn', onclick: () => { api.nav.setWaypoint(null); this.dirty = true; } }, 'Clear waypoint'), api.travel && (this.trv = h('button', { class: 'btn main', disabled: true, onclick: () => api.travel() }, 'Go there now')), api.toMap && h('button', { class: 'btn', onclick: () => api.toMap() }, 'Back to Atlas Maps')), this.legend),
       api.credit && h('p', { class: 'mapcredit' }, api.credit()),
       h('div', { class: 'mapzoom' }, h('button', { class: 'btn sq', 'aria-label': 'Zoom in', onclick: () => this.zoom(1.6) }, '+'), h('button', { class: 'btn sq', 'aria-label': 'Zoom out', onclick: () => this.zoom(1 / 1.6) }, '−')),
       h('button', { class: 'btn sq mapclose', 'aria-label': 'Close map', onclick: () => api.close() }, icon('close')));
@@ -37,6 +38,8 @@ export class PauseMap {
   at(sx, sy) { return { x: this.x + (sx - this.w / 2) / this.k, z: this.z + (sy - this.hh / 2) / this.k }; }
   setAt(sx, sy) { const p = this.at(sx, sy), near = (b, r) => Math.hypot((b.x - p.x) * this.k, (b.z - p.z) * this.k) < r, hit = this.api.blips().find(b => !b.dot && !this.off.has(b.group) && near(b, 16)), n = this.api.nav; if (n.way && near(n.way, 14)) n.setWaypoint(null); else n.setWaypoint(hit ? { x: hit.x, z: hit.z } : p); this.api.sound?.('ok'); this.dirty = true; }
   show(on) { this.open = on; this.el.hidden = !on; if (on) { this.k = 0.16; this.home(); this.buildLegend(); this.cv.focus({ preventScroll: true }); this.dirty = true; } }
+  /** Look at a spot, zoomed so that streets show. */
+  lookAt(p, k = 0.35) { this.x = p.x; this.z = p.z; this.k = Math.max(this.k, k); this.vel = null; this.clamp(); this.dirty = true; }
   buildLegend() {
     const groups = new Map(); for (const b of this.api.blips()) if (b.group && !b.dot) { const e = groups.get(b.group) || { b, n: 0 }; e.n++; groups.set(b.group, e); }
     this.legend.replaceChildren(...[...groups].map(([g, { b, n }]) => { const i = h('input', { type: 'checkbox', onchange: e => { e.target.checked ? this.off.delete(g) : this.off.add(g); this.dirty = true; } }); i.checked = !this.off.has(g); return h('label', { class: 'leg' }, i, h('span', { class: 'dot', style: `background:${blipCol(b)}` }, icon(b.icon || 'flag')), h('span', {}, g), h('span', { class: 'num' }, n)); }));
@@ -45,8 +48,8 @@ export class PauseMap {
     if (!this.open) return; const c = this.cv, d = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, hh = c.clientHeight; this.w = w; this.hh = hh;
     if (c.width !== Math.round(w * d) || c.height !== Math.round(hh * d)) { c.width = Math.round(w * d); c.height = Math.round(hh * d); this.dirty = true; }
     if (!this.ptr.size && this.vel && Math.hypot(...this.vel) > 0.4) { this.x -= this.vel[0] / this.k; this.z -= this.vel[1] / this.k; this.vel = this.vel.map(v => v * Math.exp(-7 * dt)); this.clamp(); this.dirty = true; }
-    const nav = this.api.nav; this.clr.disabled = !nav.way;
-    const txt = nav.way ? (nav.route ? `Waypoint ${fmtDist(nav.info?.left ?? nav.route.total, settings.units)} by road` : nav.error ? 'No road reaches that point. Pick another place.' : 'Finding a route') : `${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere to set a waypoint.`; if (txt !== this.txt) this.info.textContent = this.txt = txt;
+    const nav = this.api.nav; this.clr.disabled = !nav.way; if (this.trv) this.trv.disabled = !nav.way;
+    const txt = nav.way ? (nav.route ? `Waypoint ${fmtDist(nav.info?.left ?? nav.route.total, settings.units)} by road` : nav.error ? nav.error === 'TOO_LONG' || nav.error === 'TOO_FAR' ? 'Too far to drive from here.' : 'No road reaches that point. Pick another place.' : 'Finding a route') : `${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere to set a waypoint.`; if (txt !== this.txt) this.info.textContent = this.txt = txt;
     if (nav.route !== this.lr) { this.lr = nav.route; this.dirty = true; }
     if (!this.dirty && !this.missing) return; this.dirty = false;
     const t0 = performance.now(), g = this.g, k = this.k * d, W = c.width, H = c.height, s = this.api.state();
@@ -60,7 +63,7 @@ export class PauseMap {
     const text = (t, x, y, col, lw) => { g.lineWidth = lw * d; g.strokeStyle = 'rgba(7,37,43,.85)'; g.strokeText(t, x, y); g.fillStyle = col; g.fillText(t, x, y); };
     const bl = this.api.blips().filter(b => !b.dot && !this.off.has(b.group)); for (const b of bl) boxes.push([sx(b.x), sy(b.z), 22 * d, 22 * d]);
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; const seen = new Set();
-    for (const l of r.labels.filter(q => q.t === 'place').sort((a, b) => a.rank - b.rank)) { if (seen.has(l.name)) continue; const big = /city|town|locality/.test(l.kind), fs = (big ? 17 : 13.5) * d; g.font = `${big ? 800 : 700} ${fs}px Overpass`; const x = sx(l.e), y = sy(-l.n); if (!free(x, y, g.measureText(l.name).width + 14 * d, fs * 1.4)) continue; seen.add(l.name); text(l.name, x, y, '#f3f6ef', 4); }
+    for (const l of r.labels.filter(q => q.t === 'place').sort((a, b) => a.rank - b.rank)) { if (seen.has(l.name)) continue; const big = /city|town|locality|country|state/.test(l.kind), fs = (big ? 17 : 13.5) * d; g.font = `${big ? 800 : 700} ${fs}px Overpass`; const x = sx(l.e), y = sy(-l.n); if (!free(x, y, g.measureText(l.name).width + 14 * d, fs * 1.4)) continue; seen.add(l.name); text(l.name, x, y, '#f3f6ef', 4); }
     if (this.k > 0.1) {
       g.font = `600 ${11.5 * d}px Overpass`;
       for (const l of r.labels.filter(q => q.t === 'road').sort((a, b) => b.r - a.r || b.l - a.l)) {

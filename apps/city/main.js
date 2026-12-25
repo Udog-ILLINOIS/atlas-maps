@@ -21,6 +21,7 @@ import { Interp } from './ui/interp.js';
 import { Bot } from './ui/bot.js';
 import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
 import { openLive, LIVE_CREDIT } from '../../core/source.js';
+import { Finder } from './live/find.js';
 import { parseAt, frameOf, mapHref, explain, pack, unpack, Drop, REFRAME } from './live/session.js';
 
 const STEP = 1 / 60, MAX_STEPS = 6, T0 = performance.now();
@@ -38,7 +39,7 @@ const S = () => G.sim?.state;
 const api = { state: S, nav, radio, audio };
 
 const title = new Title(ui, { start: n => start(n), settings: t => openPanel(t), hasSave: () => !!readSave() });
-const map = new PauseMap(ui, { state: () => ({ x: S().player.x, z: S().player.z, heading: S().player.heading, area: S().wanted.searchArea }), blips: () => blips(true), nav, close: () => overlay(null), sound: k => audio.uiSound(k), toMap: AT && (() => toMap()), credit: AT && (() => credit()) });
+const map = new PauseMap(ui, { state: () => ({ x: S().player.x, z: S().player.z, heading: S().player.heading, area: S().wanted.searchArea }), blips: () => blips(true), nav, close: () => overlay(null), sound: k => audio.uiSound(k), toMap: AT && (() => toMap()), travel: AT && (() => travel()), finder: AT && new Finder({ at: () => { const l = here(); return [l.lon, l.lat]; }, pois: () => { const l = here(); return around(l.lon, l.lat).then(a => a.pois); }, pick: x => { const [e, n] = toLocal(...x.lonlat); nav.setWaypoint({ x: e, z: -n, name: x.title }); map.lookAt({ x: e, z: -n }); } }), credit: AT && (() => credit()) });
 const phone = new Phone(ui, {
   ...api, state: S, close: () => phone.show(false), openMap: () => { phone.show(false); overlay('map'); }, photo: () => { phone.show(false); photo(true); }, waypoint: p => nav.setWaypoint({ x: p.x, z: p.z }), toast: t => hud.toast(t),
   switchChar: () => input.edges.add('switchChar'), abort: () => G.sim.abortMission(), playRadio: i => { audio.start(); if (i < 0) { radio.play(false); G.radioOff = true; } else { G.radioOff = false; G.phoneRadio = true; radio.play(true); radio.set(i); } },
@@ -56,7 +57,15 @@ const shop = new Shop(ui, { state: S, buy: id => { const r = G.sim.buy(id); even
 const renderer = (() => { try { return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { return null; } })();
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 9000), rig = new CameraRig(camera);
 const touchy = matchMedia('(pointer: coarse)').matches;
-const qualityOf = () => (settings.quality === 'auto' ? (touchy ? 'low' : 'high') : settings.quality);
+// Automatic quality: starts from what the graphics driver says it is and steps down when frames stay slow (see govern).
+const software = (() => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return /swiftshader|llvmpipe|software|basic render/i.test(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return false; } })();
+let autoQ = touchy || software ? 'low' : 'high', autoRes = software ? 0.6 : 1;
+const qualityOf = () => (settings.quality === 'auto' ? autoQ : settings.quality);
+const gov = { t: 0, n: 0, skip: 0 };
+function govern(dt) { // average over 2.5 s of play; the first seconds after a start or a change do not count
+  if (settings.quality !== 'auto' || G.overlay || G.hold || rig.busy || dt > 2) { gov.t = gov.n = 0; return; } if ((gov.skip -= dt) > 0) return; gov.t += dt; gov.n++; if (gov.t < 2.5) return; const ms = gov.t / gov.n * 1000; gov.t = gov.n = 0; if (ms < 38) return;
+  if (autoQ !== 'low') { autoQ = autoQ === 'high' ? 'med' : 'low'; G.world.setQuality(autoQ); } else if (autoRes > 0.5) { autoRes = Math.max(0.5, autoRes - 0.2); resize(); } else return; gov.skip = 3; stats.auto = [autoQ, autoRes, Math.round(ms)];
+}
 
 async function boot() {
   if (AT) return bootLive();
@@ -109,7 +118,7 @@ const here = () => { const p = S()?.player, l = p ? fromLocal(p.x, -p.z) : [AT.l
 const backHref = () => { const l = here(); return mapHref(mapLink?.getAttribute('href') || '../maps/index.html', l.lon, l.lat, l.heading); };
 function toMap() { save(); location.assign(backHref()); }
 async function bootLive() {
-  title.show(false); await loadFonts(); document.body.classList.add('fonts'); document.title = 'Free roam'; openLimits(); drop.show(true); if (!renderer) return drop.fail('This game needs WebGL 2', 'Turn on hardware acceleration in your browser, or try another browser.', [['Back to map', backHref()]]);
+  title.show(false); await loadFonts(); document.body.classList.add('fonts', 'roam'); document.title = 'Free roam'; drop.show(true); if (!renderer) return drop.fail('This game needs WebGL 2', 'Turn on hardware acceleration in your browser, or try another browser.', [['Back to map', backHref()]]);
   addEventListener('keydown', () => audio.start(), { once: true }); resize(); requestAnimationFrame(tick); await enter(AT, readFree());
 }
 const TJ = (() => { try { const u = new URLSearchParams(location.search).get('tilejson'), v = u && new URL(u, location.href); return v && v.origin === location.origin ? v.href : undefined; } catch { return undefined; } })(); // tests only: tiles from this same server
@@ -117,7 +126,7 @@ const TJ = (() => { try { const u = new URLSearchParams(location.search).get('ti
 async function enter(at, own, heat = false) {
   const id = G.entering = (G.entering || 0) + 1, t0 = performance.now(), mark = k => { stats.boot[k] = Math.round(performance.now() - t0); }; let ok = true; G.mode = 'drop'; G.hold = true; drop.v = 0; drop.progress(0.04, 'Finding the street', '');
   try {
-    G.routes?.close(); G.world?.dispose(); G.world = G.sim = null; const origin = frameOf(at.lon, at.lat); setOrigin(...origin);
+    G.routes?.close(); G.world?.dispose(); G.world = G.sim = null; const origin = frameOf(at.lon, at.lat); setOrigin(...origin); openLimits();
     const live = await openLive({ url: TJ }).catch(e => { throw Object.assign(e, { code: 'TILES' }); }); mark('tilejson'); drop.progress(0.1); const cfg = { live: { tpl: live.tpl, minz: live.minz, maxz: live.maxz }, origin };
     const [x, n] = toLocal(at.lon, at.lat), z = -n; const [{ createWorld }, { createSim }, { growGraph }] = await Promise.all([import('./world/world.js'), import('./sim/index.js'), import('./live/graph.js')]); G.createSim = createSim; mark('code');
     const m = initMap(cfg), [net, w] = await Promise.all([
@@ -126,17 +135,23 @@ async function enter(at, own, heat = false) {
     G.net = net; G.world = w; G.routes = nav.R = liveRoutes(cfg); resize();
     G.sim = createSim({ graph: net.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol', story: false, live: true, at: { x, z, heading: at.heading } });
     const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
-    G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); G.acc = 0; places(true);
+    G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });
     drop.progress(0.4, street(p) || 'Free roam', 'Raising the buildings'); nav.setTarget(null); nav.setWaypoint(at.way || (at.to ? (([e, no]) => ({ x: e, z: -no }))(toLocal(at.to.lon, at.to.lat)) : null));
     hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); hud.el.hidden = true; fade.style.transition = ''; fade.style.opacity = 0; G.fadeV = 0;
     rig.dropFrom(p, 330, () => { hud.toast(heat ? 'Still driving.' : street(S().player) || 'You are on the road.', 2200); });
-    let last = performance.now(), best = 0; const slow = setInterval(() => { if (performance.now() - last > 25000) { last = performance.now(); drop.progress(0, undefined, 'Still loading. The street map is answering slowly.'); } }, 2000);
-    try { await w.whenReady(p.x, p.z, NEAR, f => { if (f > best) { best = f; last = performance.now(); } drop.progress(0.4 + 0.6 * f); }); } finally { clearInterval(slow); } if (id !== G.entering) return;
-    G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); const f0 = G.frame; await new Promise(q => { const f = () => (G.frame > f0 + 2 ? q() : setTimeout(f, 8)); f(); });
+    let best = 0; const t1 = performance.now(), slow = setInterval(() => { if (id !== G.entering) return clearInterval(slow); if (w.stats.tileError) drop.progress(0, undefined, 'The street map is not answering. Trying again.'); else if (performance.now() - t1 > 12000) drop.progress(0, undefined, 'Still raising the buildings. This takes longer on slow graphics.'); }, 1000); build(id, p);
+    try { await w.whenReady(p.x, p.z, NEAR, f => { if (f > best) best = f; drop.progress(0.4 + 0.6 * f); }); await warmed; } finally { clearInterval(slow); } if (id !== G.entering) return;
+    G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); w.options.cheap = false; G.drawn = 0; await new Promise(q => { const f = () => (G.drawn > 0 ? q() : setTimeout(f, 8)); f(); });
     drop.show(false); input.enabled = true; input.edges.clear(); hud.el.hidden = false; touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true }); if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; } rig.release(); G.hold = false; G.acc = 0; stats.boot.ready ??= Math.round(performance.now() - T0);
-  } catch (e) { ok = false; if (id !== G.entering) return; console.warn('free roam', e); G.mode = 'failed'; const [a, b] = explain(e); drop.fail(a, b, [e.code !== 'NO_ROADS' && !e.blocked && ['Try again', () => enter(at, own, heat)], ['Back to map', backHref()]].filter(Boolean)); }
+  } catch (e) { ok = false; if (id !== G.entering) return; console.warn('free roam', e); G.mode = 'failed'; const [a, b] = explain(e); drop.fail(a, b, [e.code !== 'NO_ROADS' && !e.blocked && ['Try again', () => enter(at, own, heat)], G.prev && ['Back to where I was', () => { const q = G.prev; G.prev = null; enter(q, own, true); }], ['Back to map', backHref()]].filter(Boolean)); }
   return ok;
 }
+/** While the city is built, building does not wait for drawing: cells are finished on a timer, and a slow graphics chip gets a new picture only now and then. */
+function build(id, p) {
+  let t = performance.now(); const w = G.world, f = { x: p.x, z: p.z, y: p.y, vx: 0, vz: 0 }, go = () => { if (id !== G.entering || !G.hold || w !== G.world) return; const n = performance.now(), dt = Math.min(0.1, (n - t) / 1000); t = n; try { w.update(dt, f, G.view); if (!G.anyLive) for (const c of w.cells.values()) if (c.state === 'live') { G.anyLive = true; break; } } catch (e) { console.error(e); } setTimeout(go, 6); }; go();
+}
+const hang = { at: 0, gap: 0, was: 0 };
+function mayDraw() { const n = performance.now(); if (hang.was) { hang.gap = n - hang.was; hang.was = 0; } if (G.drawn === 0) { hang.was = n; return true; } if (software || !G.anyLive || !G.warm) return false; if (hang.gap > 45 && n - hang.at < Math.min(6000, hang.gap * 4)) return false; hang.at = hang.was = n; return true; }
 const street = p => { try { const s = G.sim.phone.street(p.x, p.z); return /^(a side street|the waterfront)$/.test(s) ? '' : s; } catch { return ''; } };
 function places(now) { const l = here(), q = G.placeAt; if (!now && q && Math.hypot(q.x - S().player.x, q.z - S().player.z) < 900) return; G.placeAt = { x: S().player.x, z: S().player.z }; const w = G.world; around(l.lon, l.lat).then(a => { if (w === G.world) G.places = a.hoods.filter(o => !/city|town/.test(o.kind)).concat(a.hoods.filter(o => /city|town|village/.test(o.kind)).map(o => ({ ...o, far: 1 }))); }, () => { G.placeAt = q || null; }); }
 /** About once a second: more roads ahead, new neighbourhood names, and a new frame when the old one is too far away. */
@@ -148,6 +163,12 @@ function liveStep(p) {
 async function reframe() {
   G.moving = true; const l = here(), w = nav.way && fromLocal(nav.way.x, -nav.way.z), own = pack(G.sim); writeFree(own); fade.style.transition = 'opacity .5s'; fade.style.opacity = 1; await new Promise(r => setTimeout(r, 520));
   phone.show(false); overlay(null); input.enabled = false; await enter({ ...l, to: w && { lon: w[0], lat: w[1] } }, own, true); G.moving = false;
+}
+/** From the in-game map to the waypoint, however far: the city there is built and the car comes along. */
+async function travel() {
+  const w = nav.way; if (!w || G.moving) return; if (S().wanted.stars) return hud.toast('Lose the police first.'); if (S().mission) return hud.toast('Finish or drop the job first.');
+  G.moving = true; const l = fromLocal(w.x, -w.z), own = pack(G.sim); G.prev = here(); writeFree(own); overlay(null); input.enabled = false; phone.show(false); nav.setWaypoint(null); fade.style.transition = 'opacity .4s'; fade.style.opacity = 1; await new Promise(r => setTimeout(r, 420));
+  if (await enter({ lon: l[0], lat: l[1], heading: 0 }, own, true)) { G.prev = null; try { history.replaceState(null, '', `?at=${l[0].toFixed(6)},${l[1].toFixed(6)},0&from=map`); } catch {} } G.moving = false;
 }
 function openPanel(tab) { title.show(G.mode !== 'title' ? false : false); panel.show(tab); }
 function closePanel() { panel.hide(); if (G.mode === 'title') { title.show(true); title.ready(); } }
@@ -206,7 +227,7 @@ canvas.addEventListener('pointerdown', () => { audio.start(); if (G.mode === 'pl
 canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (G.mode === 'play') save(); G.lost = true; hud.toast('The graphics driver was reset. Reload the page: your game is saved.', 60000); });
 ui.addEventListener('click', e => { if (e.target.closest?.('button')) audio.start(); });
 
-function resize() { const d = Math.min(touchy ? 1.6 : 2, devicePixelRatio || 1) * settings.resScale; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (G.world?.setSize) G.world.setSize(innerWidth, innerHeight, d); else if (renderer) { renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); } hud.resize(); map.dirty = true; }
+function resize() { const d = Math.min(touchy ? 1.6 : 2, devicePixelRatio || 1) * settings.resScale * (settings.quality === 'auto' ? autoRes : 1); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (G.world?.setSize) G.world.setSize(innerWidth, innerHeight, d); else if (renderer) { renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); } hud.resize(); map.dirty = true; }
 addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 120));
 onSetting((k, v) => { if (k === 'resScale') resize(); if (k === 'quality') G.world?.setQuality?.(qualityOf()); if (k === 'difficulty') G.sim?.setDifficulty?.(v); if (k === 'reducedMotion') document.body.classList.toggle('reduced', v); if (k === 'touch') { touch.enable(v === 'on' || (v === 'auto' && touchy)); hud.resize(); } });
 document.body.classList.toggle('reduced', settings.reducedMotion); touch.onchange = () => hud.resize();
@@ -218,7 +239,7 @@ function blips(full) {
   for (const b of s.blips || []) { const d = BL[b.kind] || BL.mission; if (!full && b.kind === 'collectible' && dist(b, s.player) > 250) continue; out.push({ x: b.x, z: b.z, icon: d[0], kind: d[1], group: d[2], label: b.name, pin: b.kind === 'target', big: b.kind === 'target' || b.kind === 'mission' }); }
   const m = s.mission; if (m?.target && m.state === 'active' && !(s.blips || []).some(b => b.kind === 'target')) out.push({ x: m.target.x, z: m.target.z, icon: 'flag', kind: 'target', group: 'Objective', label: m.name, pin: true, big: true });
   if (nav.way && !full) out.push({ x: nav.way.x, z: nav.way.z, icon: 'pin', kind: 'way', group: 'Waypoint', pin: true, big: true });
-  const o = s.protagonists.find(q => q !== s.player); if (o && !(s.blips || []).some(b => b.kind === 'partner') && dist(o, s.player) > 6) out.push({ x: o.x, z: o.z, icon: 'person', kind: 'friend', group: 'Partner', label: o.name, pin: full });
+  const o = s.protagonists.find(q => q !== s.player); if (o && o.ai !== 'away' && !(s.blips || []).some(b => b.kind === 'partner') && dist(o, s.player) > 6) out.push({ x: o.x, z: o.z, icon: 'person', kind: 'friend', group: 'Partner', label: o.name, pin: full });
   return out;
 }
 const WST = { grey: ['called', 'Police called. They have no description.'], unknown: ['unknown', 'They see a suspect, not you by name.'], identified: ['seen', 'They see you.'], search: ['search', 'They lost you. Stay out of sight.'], heat: ['zoneknown', 'This area knows you. Leave, or change your look.'], heatHollow: ['zone', 'This area is on alert. You look different now.'] };
@@ -248,7 +269,7 @@ function coach(p, inCar) {
   if (rig.busy || t < 1 || s_busy()) return null;
   if (inCar) { T.add('walk'); tip('drive', dev === 'touch' ? [[['=Stick'], 'Steer'], [['=Pedals'], 'Go and brake']] : dev === 'pad' ? [[['forward'], 'Go'], [['back'], 'Brake'], [['=A'], 'Handbrake']] : [[['forward'], 'Go'], [['back'], 'Brake'], [['left', 'right'], 'Steer'], [['jump'], 'Handbrake']], 7); if (t > 45) tip('car2', dev === 'touch' ? [[['=Drag right side'], 'Look around']] : [[['radio'], 'Radio'], [['camera'], 'Camera'], [['lookBack'], 'Look back']], 6); }
   else { tip('walk', dev === 'touch' ? [[['=Left thumb'], 'Walk'], [['=Right thumb'], 'Look']] : dev === 'pad' ? [[['=Left stick'], 'Walk'], [['=Right stick'], 'Look'], [['sprint'], 'Run']] : [[['forward', 'left', 'back', 'right'], 'Walk'], [['=Mouse'], input.lockRefused ? 'Drag to look' : 'Look'], [['sprint'], 'Run']], 9); if (S().wanted.state !== 'clear') tip('fight', dev === 'touch' ? [[['=Aim'], 'then attack']] : [[['wheel'], 'Hold for weapons'], [['=Right mouse'], 'Aim'], [['=Left mouse'], 'Fire']], 7); }
-  if (S().stats?.missions > 0 && S().wanted.state === 'clear') tip('free', dev === 'touch' ? [[['=Map'], 'Find more jobs'], [['=Phone'], 'Call people']] : [[['map'], 'Map'], [['phone'], 'Phone'], [['switchChar'], 'Switch character']], 9);
+  if (S().stats?.missions > 0 && S().wanted.state === 'clear') tip('free', dev === 'touch' ? [[['=Map'], 'Find more jobs'], [['=Phone'], 'Call people']] : [[['map'], 'Map'], [['phone'], 'Phone'], ...(AT ? [] : [[['switchChar'], 'Switch character']])], 9);
   return c;
 }
 const s_busy = () => !hud.e.result.hidden;
@@ -321,9 +342,11 @@ function frame(dt) {
     camera.updateMatrixWorld(); if (!inCar && p.aiming) G.aimP = aimPoint(p); else { G.aimP = undefined; G.hot = false; }
     G.world.entities?.hide?.(inCar && rig.view === 2 && G.overlay !== 'photo' && !rig.busy ? car.id : null);
     const k = Math.min(1, dt * 6); vel.x += ((rig.pos.x - focus.x) / Math.max(dt, 0.004) - vel.x) * k; vel.z += ((rig.pos.z - focus.z) / Math.max(dt, 0.004) - vel.z) * k; focus = G.hold ? { x: p.x, z: p.z, y: p.y, vx: 0, vz: 0 } : rig.busy && rig.move && rig.move.t > 0.3 ? { x: rig.move.target.x, z: rig.move.target.z, y: rig.pos.y, vx: 0, vz: 0 } : rig.busy ? { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: 0, vz: 0 } : { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: clamp(vel.x, -90, 90), vz: clamp(vel.z, -90, 90) };
-    G.world.update(rig.move?.drop ? dt : stop ? 0 : dt * G.slow, focus, v); G.world.render(); c2 = performance.now();
+    if (G.hold && rig.move?.drop) { if (mayDraw()) { G.world.render(); if (G.drawn != null) G.drawn++; } G.frame++; return; } // build() does the rest
+    G.world.options.budgetMs = clamp(dt * 150, 2.5, 30); // at 3 frames a second the queue must still drain
+    G.world.update(stop ? 0 : dt * G.slow, focus, v); G.world.render(); govern(dt); c2 = performance.now();
     // GPS follows the waypoint, or the job when there is none
-    const m = s.mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); if (!stop) { nav.update(dt, p, inCar); if (nav.arrived) { nav.arrived = null; hud.toast('You have arrived.', 1800); } }
+    const m = s.mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); if (!stop) { nav.update(dt, p, inCar); if (nav.arrived) { nav.arrived = null; hud.toast('You have arrived.', 1800); } } else if (map.open) nav.update(0, p, inCar); // a route appears while the map is open and the game waits
     hud.update(model(v, dt), dt); hud.coach(coach(p, inCar), input.device); map.frame(dt);
     if (!G.hold && !G.overlay) { const f = Math.round(Math.max(rig.busy ? 0 : s.fade || 0, 0) * 50) / 50; if (f !== G.fadeV) { G.fadeV = f; fade.style.opacity = f; } } if (s.flash > 0.02) hud.hurt(s.flash * dt * 8);
     if (G.cardT > 0 && (G.cardT -= dt) <= 0) hud.result(null);

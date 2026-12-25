@@ -21,10 +21,23 @@ export function tilesAround(lon, lat, radius) {
 }
 const POI = { hospital: 'hospital', clinic: 'hospital', police: 'police', clothing_store: 'clothes', fuel: 'respray', car: 'respray', car_repair: 'respray', shop: 'store', grocery: 'store', convenience: 'store', supermarket: 'store', alcohol_shop: 'store', bakery: 'store', kiosk: 'store', lodging: 'stay', restaurant: 'food', fast_food: 'food', cafe: 'food', bar: 'food', railway: 'stop', bus: 'stop', park: 'park', attraction: 'sight', museum: 'sight', stadium: 'sight' };
 
-/** Two streets that cross at a point both lines own are one junction: cut both there. (network() finds crossings inside segments and line ends only.) */
-function shared(parts) {
-  const at = new Map(), k = (l, i) => l.lv + '|' + l.g[i] + '|' + l.g[i + 1]; for (const p of parts) for (const l of p.lines) for (let i = 0; i < l.g.length; i += 2) { const q = k(l, i), o = at.get(q); if (o === undefined) at.set(q, l); else if (o !== l) at.set(q, null); }
-  return parts.map((p) => ({ ...p, lines: p.lines.flatMap((l) => { const out = []; let a = 0; for (let i = 2; i < l.g.length - 2; i += 2) if (at.get(k(l, i)) === null) { out.push({ ...l, g: l.g.slice(a, i + 2) }); a = i; } if (!a) return [l]; out.push({ ...l, g: l.g.slice(a) }); return out; }) }));
+const NEED = new Set(['transportation', 'transportation_name', 'traffic_signals']);
+/** The same tile without the layers we never read (buildings, land, labels are most of its weight): they are cut out unopened. */
+function only(b) {
+  const u = b instanceof Uint8Array ? b : new Uint8Array(b), keep = []; let p = 0, n = 0; const vi = () => { let v = 0, m = 1, c; do { c = u[p++]; v += (c & 127) * m; m *= 128; } while (c > 127); return v; };
+  while (p < u.length) { const a = p; if (vi() !== 26) return u; const l = vi(), e = p + l; let name = null; while (p < e && name === null) { const t = vi(), w = t & 7; if (t === 10) { const k = vi(); name = String.fromCharCode(...u.subarray(p, p + k)); } else if (w === 0) vi(); else if (w === 2) { const k = vi(); p += k; } else if (w === 5) p += 4; else if (w === 1) p += 8; else return u; } p = e; if (NEED.has(name)) { keep.push(u.subarray(a, e)); n += e - a; } }
+  const o = new Uint8Array(n); n = 0; for (const k of keep) { o.set(k, n); n += k.length; } return o;
+}
+/** Points of interest as [class, subclass, x, y]: reads two tags and one point of each and leaves its name in fifty languages alone. */
+export function poisOf(b) {
+  const u = b instanceof Uint8Array ? b : new Uint8Array(b), out = [], txt = new TextDecoder(); let p = 0; const vi = () => { let v = 0, m = 1, c; do { c = u[p++]; v += (c & 127) * m; m *= 128; } while (c > 127); return v; }, skip = (w) => { if (w === 0) vi(); else if (w === 2) { const k = vi(); p += k; } else p += w === 5 ? 4 : 8; };
+  while (p < u.length) {
+    const t0 = vi(); if (t0 !== 26) { skip(t0 & 7); continue; } const l = vi(), e = p + l, keys = [], vals = [], F = []; let name = ''; while (p < e) { const t = vi(); if ((t & 7) !== 2) { skip(t & 7); continue; } const k = vi(), a = p; p += k; if (t === 10) { name = txt.decode(u.subarray(a, p)); if (name !== 'poi') break; } else if (t === 18) F.push(a, p); else if (t === 26) keys.push(txt.decode(u.subarray(a, p))); else if (t === 34) vals.push(a, p); }
+    if (name !== 'poi') { p = e; continue; } const kc = keys.indexOf('class'), ks = keys.indexOf('subclass'), seen = new Map(), str = (i) => { let v = seen.get(i); if (v === undefined) { p = vals[2 * i]; v = vi() === 10 ? txt.decode(u.subarray((vi(), p), vals[2 * i + 1])) : undefined; seen.set(i, v); } return v; };
+    for (let f = 0; f < F.length; f += 2) { p = F[f]; const end = F[f + 1]; let c = -1, s = -1, type = 0, x = 0, y = 0, ok = false; while (p < end) { const t = vi(); if (t === 18) { const k = vi(), z = p + k; while (p < z) { const a = vi(), v = vi(); if (a === kc) c = v; else if (a === ks) s = v; } } else if (t === 24) type = vi(); else if (t === 34) { const k = vi(), z = p + k; vi(); x = vi(); y = vi(); x = x % 2 ? -(x + 1) / 2 : x / 2; y = y % 2 ? -(y + 1) / 2 : y / 2; ok = true; p = z; } else skip(t & 7); } if (ok && type === 1) out.push([c < 0 ? undefined : str(c), s < 0 ? undefined : str(s), x, y]); }
+    p = e;
+  }
+  return out;
 }
 export class Roads {
   /** get(z,x,y) -> unpacked tile bytes or null. */
@@ -35,14 +48,14 @@ export class Roads {
     if (this.parts.size > 60) { const keep = new Set(tiles.map((t) => t[0] + '/' + t[1])); for (const k of this.parts.keys()) if (!keep.has(k) && this.parts.size > 40) this.parts.delete(k); }
   }
   part(b, x, y) {
-    const t0 = performance.now(); if (!b) return { lines: [], names: [], pois: [] }; const T = decodeTile(b), p = roadsOf(T, x, y), pois = [];
+    const t0 = performance.now(); if (!b) return { lines: [], names: [], pois: [] }; const T = decodeTile(only(b)), p = roadsOf(T, x, y), pois = [];
     p.lines = p.lines.filter((l) => l.c <= C.alley && !(l.fl & FLAG.TUNNEL && l.layer < 0)); // the game has no underground, nor needs every parking aisle
-    for (const q of T.poi?.features ?? []) { const kind = POI[q.props.class] ?? POI[q.props.subclass]; if (kind && q.type === 1) { const g = q.geom[0]; if (g[0] >= 0 && g[1] >= 0 && g[0] < E && g[1] < E) pois.push({ kind, sub: q.props.subclass || q.props.class, x: x * E + g[0], y: y * E + g[1] }); } }
+    for (const [c, sub, gx, gy] of poisOf(b)) { const kind = POI[c] ?? POI[sub]; if (kind && gx >= 0 && gy >= 0 && gx < E && gy < E) pois.push({ kind, sub: sub || c, x: x * E + gx, y: y * E + gy }); }
     this.ms.decode = (this.ms.decode ?? 0) + performance.now() - t0; return { ...p, pois };
   }
   async build(tiles) { this.ms = {}; await this.load(tiles); const L = await Promise.all(tiles.map((t) => this.parts.get(t[0] + '/' + t[1]))); return this.table(L, tiles); }
   table(parts, tiles) {
-    const t0 = performance.now(), lat0 = latOf((tiles[0][1] + 0.5) * E), net = network(shared(parts)), t1 = performance.now(), { t, names } = tables(net, 'car', lat0), t2 = performance.now();
+    const t0 = performance.now(), lat0 = latOf((tiles[0][1] + 0.5) * E), net = network(parts), t1 = performance.now(), { t, names } = tables(net, 'car', lat0), t2 = performance.now();
     // chains: a node with exactly two links of one kind is only a bend (tile edges, side paths that were left out)
     const L = net.links, n = L.length, deg = Array.from({ length: net.pts.length }, () => []); for (let i = 0; i < n; i++) { deg[t.from[i]].push(i); deg[t.to[i]].push(i); }
     const used = new Uint8Array(n), out = [], same = (a, b) => t.cls[a] === t.cls[b] && t.level[a] === t.level[b] && t.name[a] === t.name[b] && ((t.flags[a] ^ t.flags[b]) & (FLAG.LINK | FLAG.BRIDGE)) === 0;
