@@ -5,6 +5,7 @@ import { decodeTile } from '../../../core/mvt.js';
 import { tileToLocal, setOrigin, lonLatToTile, fromLocal } from '../../../core/geo.js';
 import { D, WorldData, tileBox, clipLine, clipPoly, ringBox, ringArea, inPoly, hash1, clamp, setLook } from '../world/worlddata.js';
 import { identify } from './identity.js';
+import { hooks } from './hooks.js';
 import { roadStyle } from './roadstyle.js';
 
 const WANT = new Set(['building', 'landcover', 'landuse', 'transportation', 'transportation_name', 'water', 'aeroway', 'poi']), DEC = new TextDecoder();
@@ -22,7 +23,8 @@ export function lookOf(lon, lat) {
   const dry = na && lon < -103 && lon > -119 && lat < 40 || lon > -16 && lon < 62 && lat > 14 && lat < 34 || lat < -20 && lat > -31 && lon > 118 && lon < 145;
   const climate = dry ? 4 : a < 24 || na && lat < 28.5 ? 0 : a < (eu ? 43 : na && lon < -115 ? 38 : 34.5) ? 1 : a < 57 ? 2 : 3;
   const uk = lon > -11 && lon < 2 && lat > 49.8 && lat < 60, wall = na && lat > 34 && lon > -100 || uk || eu && lon > 3 && lon < 9 && lat > 50.7 ? 'brick' : eu && lat > 43 && lat < 50 && lon < 8 ? 'stone' : eu ? 'plaster' : ea ? 'tile' : 'stucco';
-  return { climate, wall, na, eu, ea, uk };
+  const region = na ? climate === 2 || climate === 3 ? 'midwest' : 'sunbelt' : uk ? 'uk' : wall === 'stone' ? 'paris' : lon > 128 && ea ? 'tokyo' : eu ? 'euro' : 'generic';
+  return { climate, wall, region, na, eu, ea, uk };
 }
 let LOOK = lookOf(-87.65, 41.94), grid = new Map(), big = null;
 /** District of a point, from the statistics of its z17 cell. */
@@ -77,7 +79,7 @@ const USE = { pitch: 'pitch', playground: 'playground', track: 'track', cemetery
 const KIND = { motorway: 'motorway', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', minor: 'residential', service: 'service', busway: 'service', track: 'track' };
 const hexOf = s => { const m = /^#([0-9a-f]{6})$/i.exec(s || ''); if (!m) return null; const v = parseInt(m[1], 16); return [v >> 16, v >> 8 & 255, v & 255]; };
 
-export function parseLive(buf, tx, ty, tz = 14) {
+export function parseLive(buf, tx, ty, tz = 14, better = null) {
   const box = tileBox(tz, tx, ty), out = { tx, ty, box, earth: [], water: [], landuse: [], roads: [], paths: [], buildings: [], trees: [], lamps: [], signals: [], pois: [], live: true };
   let L = {}; if (buf && buf.byteLength) try { L = decodeTile(strip(new Uint8Array(buf))); } catch (e) { console.warn('tile', tz, tx, ty, e.message); }
   const E = 4096, T = tileToLocal(tz, tx, ty, E), feats = n => L[n] ? L[n].features : [], loc = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { const q = T(r[i], r[i + 1]); o[i] = q[0]; o[i + 1] = -q[1]; } return o; };
@@ -101,7 +103,7 @@ export function parseLive(buf, tx, ty, tz = 14) {
     }
   }
   if (tz === 14) {
-    buildings(feats('building'), out, zone, loc, E); const lands = [];
+    buildings(better || feats('building'), out, zone, loc, E); const lands = [];
     for (const F of feats('landuse')) if (F.type === 3) for (const w of rings(F.geom)) { const R = w.map(loc); lands.push({ rings: R, box: ringBox(R[0]), A: Math.abs(ringArea(R[0])), c: F.props.class, name: F.props.name }); }
     for (const F of feats('poi')) for (const g of F.geom) { if (g[0] < -200 || g[1] < -200 || g[0] > E + 200 || g[1] > E + 200) continue; const q = T(g[0], g[1]), a = F.props; out.pois.push({ x: q[0], z: -q[1], c: a.class, s: a.subclass, name: a.name || '' }); }
     const r = identify(out.buildings, out.pois, lands); out.rich = r.rich; out.rest = r.rest;
@@ -116,7 +118,7 @@ function buildings(fs, out, zone, loc, E) {
       // a house on the tile edge is in both tiles: the one holding its middle draws it; if either tile holds only a part, both draw their own side
       const ox = b[0] < 0 || b[2] > E, oy = b[1] < 0 || b[3] > E; if (ox || oy) { let whole = ox !== oy, mine = true; if (whole) { const a = ox ? 0 : 1, lo = b[a], hi = b[a + 2], inn = lo < 0 ? hi : E - lo, over = lo < 0 ? -lo : hi - E; if (over >= B - 1) whole = false; else mine = lo < 0 ? inn > over : inn >= over; } if (!whole) { w = clipPoly(w, [0, 0, E, E]); if (!w) continue; } else if (!mine) continue; }
       const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, h = +p.render_height || 0, mh = +p.render_min_height || 0;
-      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; o.unk = h <= 5 && h !== 4 && !mh; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (!o.unk && A > 45) known.push(o); L.push(o);
+      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (!o.unk && A > 45) known.push(o); L.push(o);
     }
   }
   // height unknown (more than half of all houses): borrow one from the six nearest houses of similar size that have one
@@ -153,7 +155,7 @@ export class LiveSource {
     const n = 2 ** z; if (y < 0 || y >= n) return null; const u = this.live.tpl.replace('{z}', z).replace('{x}', (x % n + n) % n).replace('{y}', y), max = this.live.parallel || 6; while (this.q >= max) await new Promise(r => this.wq.push(r)); this.q++;
     try { let err; for (let i = 0; i < 4; i++) { try { const b = await this.get(u); this.ok++; return b; } catch (e) { err = e; await new Promise(r => setTimeout(r, 300 << i)); } } this.failed++; throw Object.assign(new Error(`map tile ${z}/${x}/${y}: ${err.message}`), { code: 'TILES' }); } finally { this.q--; this.wq.shift()?.(); }
   }
-  async tile(z, x, y) { return parseLive(await this.raw(z, x, y), x, y, z); }
+  async tile(z, x, y) { const [b, f] = await Promise.all([this.raw(z, x, y), z === 14 && hooks.buildings ? hooks.buildings(x, y) : null]); return parseLive(b, x, y, z, f); }
   /** Moves the frame, chooses the look, finds the big water. Call before anything else, in every worker. */
   async init() {
     const [lon, lat] = this.live.origin; setOrigin(lon, lat); LOOK = lookOf(lon, lat); grid = new Map(); big = null; setLook({ ...LOOK, district });

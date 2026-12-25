@@ -20,7 +20,7 @@ export class Finder {
     this.inp = h('input', { type: 'search', class: 'find', placeholder: 'Search the world', 'aria-label': 'Search the world', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search', maxlength: 120 });
     this.inp.addEventListener('input', () => { clearTimeout(this.t); this.ctl?.abort(); const q = this.inp.value.trim(); if (!q) return this.show([], ''); if (q.length > 2 || parsePoint(q)) this.t = setTimeout(() => this.run(q), 400); });
     this.inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); if (this.res?.length && this.done === this.inp.value.trim()) this.choose(this.res[0]); else { clearTimeout(this.t); if (this.inp.value.trim()) this.run(this.inp.value.trim(), true); } } if (e.key === 'Escape') { if (this.inp.value) { this.inp.value = ''; this.show([], ''); } else this.inp.blur(); } });
-    this.chips = h('div', { class: 'chips', 'aria-label': 'Nearest' }, NEAR.map(([t, re]) => h('button', { class: 'chip', onclick: () => this.near(t, re) }, t))); this.el = h('div', { class: 'finder' }, this.inp, this.chips, this.msg, this.list);
+    this.chips = h('div', { class: 'chips', 'aria-label': 'Nearest' }, NEAR.map(([t, re]) => h('button', { class: 'chip', onclick: () => this.near(t, re) }, t))); this.el = h('div', { class: 'finder' }, this.inp, this.chips, this.msg);
   }
   async run(q, first) {
     this.ctl?.abort(); const c = this.ctl = new AbortController(), t = setTimeout(() => c.abort(), 9000); this.say('Searching');
@@ -28,6 +28,6 @@ export class Finder {
   }
   async near(t, re) { this.inp.value = ''; this.ctl?.abort(); this.ctl = null; this.say('Looking around you'); try { const r = nearest(await this.api.pois(), re, this.api.at()); this.show(r, r.length ? '' : `No ${t.toLowerCase()} on the map near you.`); if (r[0]) this.choose(r[0], true); } catch { this.show([], 'The street map does not answer. Try again in a moment.'); } }
   say(t) { this.msg.textContent = t; }
-  show(r, t) { this.res = r; this.say(t); const at = this.api.at(); this.list.replaceChildren(...r.map(x => h('button', { class: 'hit', role: 'listitem', onclick: () => this.choose(x) }, h('b', {}, x.title), h('small', {}, [x.subtitle, fmtDist(haversine(at, x.lonlat), settings.units)].filter(Boolean).join(', '))))); }
+  show(r, t) { this.res = r; this.say(t); const at = this.api.at(); this.list.replaceChildren(...r.map(x => h('button', { class: 'placehit', role: 'listitem', onclick: () => this.choose(x) }, h('b', {}, x.title), h('small', {}, [x.subtitle, fmtDist(haversine(at, x.lonlat), settings.units)].filter(Boolean).join(', '))))); }
   choose(x, keep) { if (!keep) { this.show([], ''); this.inp.value = x.title; this.done = x.title; } this.inp.blur(); this.api.pick(x); }
 }

@@ -24,7 +24,8 @@ void main(){vec2 v=u;vec3 c=samp(v);
   size(w, h) {
     w = Math.max(16, w | 0); h = Math.max(16, h | 0); if (w === this.w && h === this.h) return; this.w = w; this.h = h; this.main?.dispose(); this.pyr?.forEach(p => p.dispose());
     this.main = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, samples: this.q.msaa, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
-    this.pyr = []; let a = w, b = h; for (let i = 0; i < 6; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); this.pyr.push(new THREE.WebGLRenderTarget(a, b, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })); }
+    this.pyr = []; const q4 = this.q.mp < 2 ? 1 : 0; let a = w >> q4, b = h >> q4; for (let i = 0; i < 6 - q4; i++) // glow starts at a quarter of the size on lighter settings
+      { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); this.pyr.push(new THREE.WebGLRenderTarget(a, b, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })); }
   }
   pass(m, src, dst) { m.uniforms.t.value = src.texture; m.uniforms.px.value.set(1 / src.width, 1 / src.height); this.mesh.material = m; this.r.setRenderTarget(dst); this.r.render(this.scene, this.cam); }
   finish(target, sunY) {

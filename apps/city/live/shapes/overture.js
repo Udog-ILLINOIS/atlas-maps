@@ -1,0 +1,45 @@
+// Overture Maps buildings (footprints, parts, heights, class, names) streamed from the public PMTiles archive, one z14 tile at a time,
+// as features in the form live/tiles.js already understands. Any failure returns null and the map falls back to its own buildings.
+import { decodeTile } from '../../../../core/mvt.js';
+import { PMTiles } from './pmtiles.js';
+
+const HOST = 'https://overturemaps-extras-us-west-2.s3.amazonaws.com', KNOWN = '2026-12-16.0', FLOOR = 3.3;
+export const ATTRIBUTION = '© OpenStreetMap contributors, Overture Maps Foundation (ODbL)';
+const wait = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('timeout')), ms); })]).finally(() => clearTimeout(t)); };
+const range = async (url, o, l) => { const r = await fetch(url, { headers: { Range: `bytes=${o}-${o + l - 1}` }, credentials: 'omit' }); if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status); if (r.status === 200 && +r.headers.get('content-length') > l * 4) { r.body?.cancel(); throw new Error('no range support'); } return new Uint8Array(await r.arrayBuffer()); };
+
+/** Releases live about 60 days, so the newest is looked up in the bucket's own listing; the date we know is only the second choice. */
+export async function release(getText = async u => (await fetch(u, { credentials: 'omit' })).text()) {
+  try { const s = await wait(getText(`${HOST}/?list-type=2&prefix=tiles/&delimiter=/`), 5000), L = [...s.matchAll(/<Prefix>tiles\/(\d{4}-\d\d-\d\d\.\d+)\/<\/Prefix>/g)].map(m => m[1]).sort((a, b) => a.slice(0, 10).localeCompare(b.slice(0, 10)) || parseInt(a.slice(11)) - parseInt(b.slice(11))); if (L.length) return L.reverse(); } catch { /* use the known one */ }
+  return [KNOWN];
+}
+let opening = null, dead = 0; const memo = new Map();
+export const source = { range, release }; // replaced in tests
+const open = () => opening ||= (async () => { let err; for (const r of (await source.release()).slice(0, 3)) { const p = new PMTiles(`${HOST}/tiles/${r}/buildings.pmtiles`, source.range); try { await p.open(); p.release = r; return p; } catch (e) { err = e; } } throw err; })().catch(e => { opening = null; throw e; });
+export const archive = () => open();
+
+const num = v => v === undefined || v === null || v === '' || !isFinite(+v) ? undefined : +v, hex = s => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s) ? s : typeof s === 'string' && /^#[0-9a-f]{3}$/i.test(s) ? '#' + [...s.slice(1)].map(c => c + c).join('') : undefined;
+/** Decoded archive tile -> [{ type: 3, geom, props: { render_height, render_min_height, colour, hide_3d, o } }], geometry in 0..4096. */
+export function features(L) {
+  const out = [], B = L.building?.features || [], P = L.building_part?.features || [], k = 4096 / (L.building?.extent || L.building_part?.extent || 4096), ps = new Map();
+  for (const f of P) { if (f.type !== 3 || f.props.is_underground) continue; const c = ps.get(f.props.building_id); if (c) c.push(f); else ps.set(f.props.building_id, [f]); }
+  const area = g => { let s = 0; for (const r of g) { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; s += a / 2; } return Math.abs(s); };
+  const conv = (f, parent, hide) => {
+    const p = f.props, q = parent?.props, fl = num(p.num_floors), mf = num(p.min_floor), h = num(p.height) ?? (fl ? fl * FLOOR + .6 : undefined), mh = num(p.min_height) ?? (mf ? mf * FLOOR : 0), g = k === 1 ? f.geom : f.geom.map(r => Array.from(r, v => v * k));
+    const props = { o: { uid: p.id, parent: q?.id, name: p['@name'] || q?.['@name'] || '', class: p.class || q?.class || '', subtype: p.subtype || q?.subtype || '', floors: fl, h: num(p.height), mapH: h !== undefined, src: p['@height_source'], roof: p.roof_shape ? { shape: p.roof_shape, h: num(p.roof_height), dir: num(p.roof_direction), across: p.roof_orientation === 'across', colour: hex(p.roof_color), material: p.roof_material } : p.roof_color ? { colour: hex(p.roof_color), material: p.roof_material } : null, material: p.facade_material || q?.facade_material } };
+    const c = hex(p.facade_color) || hex(q?.facade_color); if (c) props.colour = c; if (h !== undefined) props.render_height = h; if (mh) props.render_min_height = Math.min(mh, h ?? 1e9); if (hide) props.hide_3d = true; return { type: 3, geom: g, props };
+  };
+  for (const f of B) {
+    if (f.type !== 3 || f.props.is_underground) continue; const parts = ps.get(f.props.id); let hide = false;
+    // parts replace the whole when they stand on the ground and cover it; loose parts (a scoreboard on a stand) are added to it
+    if (parts) { let low = 0; for (const p of parts) if (!num(p.props.min_height) && !num(p.props.min_floor)) low += area(p.geom); hide = low > area(f.geom) * .7; if (hide) { const top = Math.max(...parts.map(p => num(p.props.height) ?? 0)); for (const p of parts) if (num(p.props.height) === undefined && !num(p.props.num_floors) && !top && num(f.props.height)) p.props.height = f.props.height; } for (const p of parts) if (hide || num(p.props.height) || num(p.props.num_floors)) out.push(conv(p, f)); }
+    if (!hide) out.push(conv(f));
+  }
+  return out;
+}
+/** Buildings of one z14 tile, or null. Never throws. */
+export function overtureTile(x, y, ms = 9000) {
+  const k = x + '/' + y; let p = memo.get(k); if (p) return p; if (dead > Date.now()) return Promise.resolve(null);
+  p = wait((async () => { const a = await open(), u = await a.tile(14, x, y); return u ? features(decodeTile(u)) : []; })(), ms).then(f => f.length ? f : null, e => { memo.delete(k); if (!opening || /timeout|fetch/i.test(e.message)) dead = Date.now() + 20000; return null; });
+  memo.set(k, p); if (memo.size > 24) memo.delete(memo.keys().next().value); return p;
+}

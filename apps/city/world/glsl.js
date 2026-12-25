@@ -67,7 +67,11 @@ vec3 fogIt(vec3 c,vec3 P){
 }
 vec3 planar(vec3 P,vec2 off,float lod,out float ok){ vec4 c=uPlM*vec4(P,1.); vec2 q=c.xy/c.w*.5+.5; ok=uPlanarOn*step(0.,c.w)*step(abs(q.x-.5),.5)*step(abs(q.y-.5),.5); return textureLod(uPlanar,clamp(q+off,.002,.998),lod).rgb; }
 float lampOn(){ return clamp(uNight*1.4+uOvercast*.55,0.,1.); }
-void put(vec3 c,float a){ if(uTone>.5) c=srgb(aces(c*uExposure)); oC=vec4(c,a); }
+void put(vec3 c,float a){ if(uTone>.5) c=srgb(aces(c*uExposure)); oC=vec4(c,a);
+#ifdef COUNT
+oC=COUNT;
+#endif
+}
 float ggx(vec3 N,vec3 H,float r){ float a=r*r,n=max(dot(N,H),0.),d=n*n*(a*a-1.)+1.; return a*a/(3.1416*d*d); }
 // Direct sun/moon + hemisphere + street-light map. ao darkens only the ambient part.
 vec3 lit(vec3 alb,vec3 N,vec3 P,float rough,float spec,float ao,float sh){

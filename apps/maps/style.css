@@ -171,8 +171,9 @@ a.btn{text-decoration:none;color:inherit}a.btn.hot{color:var(--hot-ink)}.go{flex
 
 #beyond{position:fixed;z-index:5;left:50%;top:16px;transform:translateX(-50%);background:var(--bg);color:var(--ink);font-size:14px;font-weight:600;padding:9px 14px 8px;border-radius:9px;box-shadow:0 2px 10px rgb(0 0 0/.16);max-width:calc(100vw - 24px);width:max-content}
 #beyond[hidden]{display:none}#beyond a{color:var(--sea);font-weight:800;white-space:nowrap}
-@media (min-width:901px){#beyond{left:calc(50% + 200px);max-width:calc(100vw - 440px)}}
+@media (min-width:721px){#beyond{left:calc(50% + 200px);max-width:calc(100vw - 440px)}}
 @media (max-width:720px){#beyond{top:34px;text-align:center}}
 body.navving #beyond{display:none}
-@media (min-width:901px){#city-link{left:calc(50% + 200px)}#toast{bottom:92px}}
+@media (min-width:721px){#city-link{left:calc(50% + 200px)}#toast{bottom:92px}}
 @media (max-width:720px){#city-link{bottom:calc(min(var(--sheet),56dvh) + 14px);font-size:16px;padding:12px 16px 11px}#toast{bottom:calc(var(--sheet) + 74px)}}
+@media (min-width:721px) and (max-width:900px){#city-link{bottom:54px}}

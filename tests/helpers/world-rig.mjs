@@ -10,7 +10,7 @@ async function real(url, name) {
   if (!existsSync(f)) return [Buffer.alloc(0), 0]; const b = readFileSync(f); return [b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b, b.length];
 }
 const TPL = 'https://tiles.openfreemap.org/planet/test/{z}/{x}/{y}.pbf';
-export async function rig({ source = 'own', port = 8475, w = 1280, h = 800, query = '', delay = 0, down = false, prep } = {}) {
+export async function rig({ source = 'own', port = 20000 + Math.floor(Math.random() * 30000), w = 1280, h = 800, query = '', delay = 0, down = false, prep } = {}) {
   const srv = spawn('node', [root + 'tools/serve.mjs'], { env: { ...process.env, PORT: port } }); await new Promise((ok, no) => { srv.stdout.once('data', ok); srv.once('exit', () => no(new Error(`port ${port} is taken`))); });
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] }), ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: 'light' }), p = await ctx.newPage(), log = [], own = [], errors = [], state = { down };
   p.on('pageerror', e => errors.push(e.message)); p.on('request', r => { const m = /127\.0\.0\.1:\d+\/(data\/.*)/.exec(r.url()); if (m) own.push(m[1]); });
