@@ -112,8 +112,10 @@ export function reliefOf(cx, cy) {
 /** Height of the bare ground; everything else in the world is built relative to it. */
 export function surf(x, z) { if (!hooks.terrain) return 0; if (!rl || x < rl.box[0] || x >= rl.box[2] || z < rl.box[1] || z >= rl.box[3]) rl = reliefOf(...cellAt(x, z)); return rl.g ? gridAt(rl.g, rl.box, x, z) : 0; }
 const lowest = r => { let m = 1e9; for (let i = 0; i < r.length; i += 2) m = Math.min(m, surf(r[i], r[i + 1])); return m; };
-/** Buildings stand level on their lowest corner, ponds and rivers lie level at their lowest bank (0 near the big water). */
-export const footOf = q => !hooks.terrain ? 0 : q.foot ??= lowest(q.rings[0]);
+/** A palace or a hall reaches over ground of many heights: it stands at the middle height along its outline and gets a plinth down to the lowest (q.sunk metres). */
+const middle = q => { const r = q.rings[0], H = []; let all = 0; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]), n = Math.max(1, Math.ceil(l / 12)); for (let k = 0; k < n; k++) H.push([surf(r[i] + (r[j] - r[i]) * k / n, r[i + 1] + (r[j + 1] - r[i + 1]) * k / n), l / n]); all += l; } H.sort((a, b) => a[0] - b[0]); let s = 0; for (const [h, l] of H) if ((s += l) >= all * .5) { q.sunk = Math.max(0, h - H[0][0]); return h; } return H[0][0]; };
+/** Other buildings stand level on their lowest corner, ponds and rivers lie level at their lowest bank (0 near the big water). */
+export const footOf = q => !hooks.terrain ? 0 : q.foot ??= Math.hypot(q.box[2] - q.box[0], q.box[3] - q.box[1]) > 90 && q.mh < 1 ? middle(q) : lowest(q.rings[0]);
 export const pondOf = p => { if (!hooks.terrain) return 0; if (p.pond === undefined) { const h = lowest(p.rings[0]); p.pond = h < .8 ? 0 : h; } return p.pond; };
 /** Ground height under the centre line of the bridge or tunnel that passes (x, y, z), so that a deck does not roll with the slope beside it. */
 export function deckLift(T, x, y, z) { let b = null, bd = 1e9; if (hooks.terrain && (y > .3 || y < -.6)) for (const r of T.solved.near(x, z)) { if (!r.lev || !r.g) continue; const p = r.pts; for (let i = 0; i + 3 < p.length; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = dx * dx + dz * dz || 1, t = clamp(((x - p[i]) * dx + (z - p[i + 1]) * dz) / l, 0, 1), d = Math.hypot(p[i] + dx * t - x, p[i + 1] + dz * t - z); if (d > r.w / 2 + 2.5) continue; const k = i / 2, Y = r.y[k] + (r.y[k + 1] - r.y[k]) * t, e = d + Math.abs(Y - y) * 3; if (e < bd) { bd = e; b = r.g[k] + (r.g[k + 1] - r.g[k]) * t; } } } return b === null ? surf(x, z) : b; }
@@ -163,9 +165,26 @@ function* weldG(roads) {
   yield; for (const [a, o] of by) { yield; const r = roads[a], p = r.pts, n = []; for (let i = 0; i < p.length; i += 2) { n.push(p[i], p[i + 1]); const l = o.get(i); if (l) for (const q of l) n.push(q[1], q[2]); } roads[a] = { ...r, pts: n }; }
 }
 export const weld = (...a) => drain(weldG(...a));
+/** Metres every bridge node must rise above the line between its ends, so that what is mapped below can pass. */
+function* headroom(net, around, X, Z, fl, line, g, ends) {
+  const W = new Float32Array(X.length), C = 40, m = new Map(), key = (x, z) => Math.floor(x / C) * 65536 + Math.floor(z / C), segs = [];
+  const put = (x0, z0, x1, z1, lev, a, b, room, name = '') => { const n = segs.length; segs.push([x0, z0, x1, z1, lev, a, b, room, name]); for (let x = Math.floor(Math.min(x0, x1) / C); x <= Math.floor(Math.max(x0, x1) / C); x++) for (let z = Math.floor(Math.min(z0, z1) / C); z <= Math.floor(Math.max(z0, z1) / C); z++) { const k = x * 65536 + z, c = m.get(k); if (c) c.push(n); else m.set(k, [n]); } };
+  for (const r of net) if (r.lev >= 0) for (let i = 1; i < r.ids.length; i++) { const a = r.ids[i - 1], b = r.ids[i]; put(X[a], Z[a], X[b], Z[b], r.lev, a, b, 5, r.name); }
+  yield; for (const t of around) for (const r of t.paths || []) if (r.kind === 'rail' && !r.tunnel && !r.bridge) for (let i = 0; i + 3 < r.pts.length; i += 2) put(r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3], 0, -1, -1, 6.4);
+  const wet = (x, z) => { for (const t of around) if (x >= t.box[0] && x < t.box[2] && z >= t.box[1] && z < t.box[3]) for (const p of t.water) if (x >= p.box[0] && x <= p.box[2] && z >= p.box[1] && z <= p.box[3] && inPoly(p.rings, x, z)) return p; return null; };
+  for (let lev = 1; lev <= 4; lev++) for (const r of net) if (r.lev === lev) { yield; for (let i = 0; i < r.ids.length; i++) {
+    const a = r.ids[i], w = wet(X[a], Z[a]); if (w) W[a] = Math.max(W[a], Math.min(pondOf(w) + WATER_Y + 5.2 - line(a), Math.min(...ends(a)) * .03)); // over water a gentle arch that leaves the banks alone
+    if (!i) continue; const b = r.ids[i - 1], ax = X[a], az = Z[a], bx = X[b] - ax, bz = Z[b] - az, la = Math.hypot(bx, bz); if (la < .5) continue; const seen = new Set();
+    for (const [qx, qz] of [[ax, az], [X[b], Z[b]], [ax + bx / 2, az + bz / 2]]) for (const n of m.get(key(qx, qz)) || []) { if (seen.has(n)) continue; seen.add(n); const q = segs[n]; if (q[4] >= lev || q[5] >= 0 && (q[5] === a || q[5] === b || q[6] === a || q[6] === b)) continue;
+      const dx = q[2] - q[0], dz = q[3] - q[1], lb = Math.hypot(dx, dz), det = bx * dz - bz * dx; if (Math.abs(det) < .3 * la * lb) continue; const t = ((q[0] - ax) * dz - (q[1] - az) * dx) / det, s = ((q[0] - ax) * bz - (q[1] - az) * bx) / det; if (t < 0 || t > 1 || s < 0 || s > 1) continue; const [e0, e1] = ends(a), de = Math.min(e0, e1); if (q[8] && q[8] === r.name || de < 16 && de < (e0 + e1) * .3) continue; // a slip lane at the head of the bridge does not pass under it
+      const x = q[0] + dx * s, z = q[1] + dz * s, under = q[4] && q[5] >= 0 ? (line(q[5]) + W[q[5]]) * (1 - s) + (line(q[6]) + W[q[6]]) * s : hooks.terrain ? surf(x, z) : 0; for (const e of [a, b]) W[e] = Math.max(W[e], under + q[7] - line(e)); }
+  } }
+  return W;
+}
 /**
  * Heights for every road near one tile. Depends only on data within MARGIN metres, so neighbouring tiles agree at the seam.
- * 1. street junctions are pinned to the ground; 2. bridges want a clearance per level, limited by a maximum gradient from the pins;
+ * 1. a deck follows the line between the ground at its two ends; street junctions are pinned to the ground;
+ * 2. it rises above that line only where a road, a railway or water below needs headroom, limited by a maximum gradient from the pins;
  * 3. approaches fall away from the bridges at the same gradient (rendered as embankments with retaining walls).
  */
 export function* solveRoadsG(tile, around) {
@@ -199,20 +218,22 @@ export function* solveRoadsG(tile, around) {
   const hard = i => !fl[i] && (street[i] || 0) >= 3;
   yield; for (const i of reach) if (hard(i)) { U[i] = 0; h.push(0, i); }
   yield; while (h.size) { const [d, i] = h.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; h.push(e, a[k]); } } }
+  // over a valley a deck keeps the line between its two ends, a tunnel does the same under a hill
+  const G = hooks.terrain ? Float32Array.from(X, (x, i) => surf(x, Z[i])) : null, g = i => G ? G[i] : 0, L = new Map(), LB = 560, s1 = new Map(), s2 = new Map(); yield; {
+    const q = new Heap(), lab = []; for (let i = 0; i < N; i++) if (fl[i]) { const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (!fl[a[k]]) { lab.push([i, i]); q.push(0, lab.length - 1); break; } }
+    while (q.size) { const [d, v] = q.pop(), [i, s] = lab[v]; if (d > LB) continue; const a1 = s1.get(i); if (!a1) s1.set(i, [d, s]); else if (a1[1] !== s && !s2.has(i)) s2.set(i, [d, s]); else continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (fl[a[k]] && !s2.has(a[k])) { lab.push([a[k], s]); q.push(d + a[k + 1], lab.length - 1); } }
+    yield; for (const [i, [d1, a]] of s1) { const c = s2.get(i); L.set(i, c ? (g(a) * c[0] + g(c[1]) * d1) / (d1 + c[0]) : g(a) + (g(i) - g(a)) * d1 / LB); }
+    if (G) for (let it = 0; it < 4; it++) for (const [i, v] of L) { if (s1.get(i)[1] === i) continue; /* the ends stay on the ground */ const a = adj[i]; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const e = 1 / (a[k + 1] + 1); s += (L.get(a[k]) ?? G[a[k]]) * e; w += e; } if (w) L.set(i, v * .5 + s / w * .5); }
+  }
+  const lineOf = i => L.get(i) ?? g(i), wants = yield* headroom(net, around, X, Z, fl, lineOf, g, i => [s1.get(i)?.[0] ?? LB, s2.get(i)?.[0] ?? LB]), long = i => fl[i] > 0 && (!s2.has(i) || s1.get(i)[0] + s2.get(i)[0] > 380);
   yield; for (const s of [1, -1]) { yield;
-    for (const i of reach) if (fl[i] && Math.sign(fl[i]) === s) { const want = s > 0 ? 6.2 * fl[i] + (isLand(X[i], Z[i]) ? 0 : .6) : 7; const v = Math.min(want, U[i]); if (v > Math.abs(H[i])) { H[i] = v; } h.push(-Math.abs(H[i]), i); }
-    while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = -d - a[k + 1] * SLOPE; if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
+    for (const i of reach) if (fl[i] && Math.sign(fl[i]) === s) { const want = s > 0 ? wants[i] : 7; const v = Math.min(want, U[i]); if (v > Math.abs(H[i])) { H[i] = v; } h.push(-Math.abs(H[i]), i); }
+    while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = -d - a[k + 1] * (s > 0 && long(i) && long(a[k]) ? .012 : SLOPE); /* a long viaduct stays up between its crossings */ if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
     if (s < 0) break; for (let i = 0; i < N; i++) if (H[i] === 0) continue;
   }
   yield; for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
   yield; for (let it = 0; it < 6; it++) for (const i of reach) { const a = adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
-  // over a valley a deck keeps the line between its two ends, a tunnel does the same under a hill
-  const G = hooks.terrain ? Float32Array.from(X, (x, i) => surf(x, Z[i])) : null;
-  if (G) { yield; const LB = 560, q = new Heap(), lab = [], s1 = new Map(), s2 = new Map(); for (let i = 0; i < N; i++) if (fl[i]) { const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (!fl[a[k]]) { lab.push([i, a[k]]); q.push(a[k + 1], lab.length - 1); } }
-    while (q.size) { const [d, v] = q.pop(), [i, s] = lab[v]; if (d > LB) continue; const a1 = s1.get(i); if (!a1) s1.set(i, [d, s]); else if (a1[1] !== s && !s2.has(i)) s2.set(i, [d, s]); else continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (fl[a[k]] && !s2.has(a[k])) { lab.push([a[k], s]); q.push(d + a[k + 1], lab.length - 1); } }
-    yield; const L = new Map(); for (const [i, [d1, a]] of s1) { const c = s2.get(i); L.set(i, c ? (G[a] * c[0] + G[c[1]] * d1) / (d1 + c[0]) : G[a] + (G[i] - G[a]) * d1 / LB); }
-    for (let it = 0; it < 4; it++) for (const [i, v] of L) { const a = adj[i]; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += (L.get(a[k]) ?? G[a[k]]) * g; w += g; } if (w) L.set(i, v * .5 + s / w * .5); }
-    for (const [i, v] of L) H[i] += fl[i] > 0 ? Math.max(0, v - G[i]) : Math.min(0, v - G[i]); }
+  if (G) for (const [i, v] of L) H[i] += fl[i] > 0 ? Math.max(0, v - G[i]) : Math.min(0, v - G[i]);
   const T = [tile.box[0] - 60, tile.box[1] - 60, tile.box[2] + 60, tile.box[3] + 60], out = [];
   yield; for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); if (G) r.g = Float32Array.from(r.ids, i => G[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
   // junctions: ground-level nodes where three or more street arms meet
@@ -301,7 +322,7 @@ export function* buildCellPhysG(cx, cy, T) {
   yield; for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) { const u = r.lev && r.g ? 1 : 0; segs.push(p[i], r.y[k] + (u && r.g[k]), p[i + 1], p[i + 2], r.y[k + 1] + (u && r.g[k + 1]), p[i + 3], w, r.lev, r.lev ? 1 : 0); } }
   const W = T.walks; for (let i = 0; i < W.length; i += 8) if (Math.min(W[i], W[i + 3]) < big[2] && Math.max(W[i], W[i + 3]) > big[0] && Math.min(W[i + 1], W[i + 4]) < big[3] && Math.max(W[i + 1], W[i + 4]) > big[1]) segs.push(W[i], W[i + 2], W[i + 1], W[i + 3], W[i + 5], W[i + 4], W[i + 6], 0, 2);
   const addPoly = (r, h, mh, kind) => { for (const v of r) B.v.push(v); B.off.push(B.v.length); B.h.push(h); B.mh.push(mh); B.kind.push(kind); };
-  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { const f = footOf(b); if (b.shape?.colliders) for (const c of b.shape.colliders) addPoly(c.ring, c.h + f, (c.mh || 0) + f, 0); else addPoly(b.rings[0], b.h + f, b.mh + f, 0); }
+  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { const f = footOf(b), low = m => (m || 0) + f - (m ? 0 : b.sunk || 0); if (b.shape?.colliders) for (const c of b.shape.colliders) addPoly(c.ring, c.h + f, low(c.mh), 0); else addPoly(b.rings[0], b.h + f, low(b.mh), 0); }
   // parapets on elevated roads, as thin quads (same intervals as the mesh)
   yield; for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, ga = deckLift(T, q[0], q[1], q[2]), gb = deckLift(T, q[3], q[4], q[5]), lo = Math.min(q[1] + ga, q[4] + gb), hi = Math.max(q[1] + ga, q[4] + gb); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
   const land = [], wat = [], wl = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };

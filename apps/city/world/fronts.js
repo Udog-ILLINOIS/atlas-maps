@@ -37,6 +37,8 @@ export const region = () => REGION[look()?.region] || null;
 export function plan(q, E) {
   mapped(q, E); const t = q.use.type; if (q.h < 9.5 || q.mh > 1 || !/^(flats|apartments|office|hotel|shop|)$/.test(t) || !(q.A > 700 || q.A > 260 && hash1(q.id ^ 0x71) < .4)) return;
   // a sizeable block on a main street has a glazed ground floor: shopfronts without a name, because the map gives none, and one lobby
+  const L = look(), lane = L?.wall === 'stone' || L?.eu && L.wall === 'plaster' || L?.ea; // old European and East Asian side streets: a shop here and there, plain ground floor between
+  if (lane) for (const e of E) if (!e.main && e.face === 2 && !e.units && e.l > 7) { const n = Math.min(10, Math.max(1, Math.round((e.l - 1) / 6.2))), w = (e.l - 1) / n, U = []; for (let i = 0; i < n; i++) if (hash1(q.id + i * 17 + 3) < .38) U.push({ t: ['shop', 'clothes', 'office'][hash1(q.id + i * 13) * 3 | 0], name: '', c: .5 + w * (i + .5), w: Math.min(w - .5, 5.5), sign: false, fill: true }); if (U.length) e.units = U; }
   for (const e of E) if (e.main && e.face === 2 && !e.units && e.l > 6) { const n = Math.min(14, Math.max(1, Math.round((e.l - 1) / 7))), w = (e.l - 1) / n, lob = hash1(q.id + 5) * n | 0, home = /flats|apart/.test(t); e.units = []; for (let i = 0; i < n; i++) e.units.push({ t: i === lob || t === 'office' || t === 'hotel' && i % 3 ? 'office' : home && hash1(q.id + i * 7) < .3 ? 'office' : ['shop', 'clothes', 'shop'][hash1(q.id + i * 13) * 3 | 0], name: '', c: .5 + w * (i + .5), w: Math.min(w - .35, 9), sign: false, fill: true }); }
 }
 function mapped(q, E) {

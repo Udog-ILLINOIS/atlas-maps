@@ -92,7 +92,9 @@ export class RoadNet {
   /** Distance from centreline to kerb on the right-hand side of the travel direction. */
   halfR(e) { if (this.hw[e]) return this.hw[e]; const n = this.tagged(e); return this.oneway(e) ? (n * LANE_W) / 2 + (n === 1 ? 0.8 : 0.3) : n * LANE_W + 0.2; }
   halfL(e) { const r = this.g.edgeReverse[e]; return r < 0 ? this.halfR(e) : this.halfR(r); }
-  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(this.g.edgePark ? 1.22 : 1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W + (one ? (this.parkOff(e) - this.park(e)) / 2 : 0); return this.sd * (l === 0 && !one ? Math.max(1.15, o) : o); }
+  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(this.g.edgePark ? 1.22 : 1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W + (one ? (this.parkOff(e) - this.park(e)) / 2 : 0); return this.sd * (this.single(e) ? Math.max(0.15, this.g.edgeHalf[e] - 1.15) : l === 0 && !one ? Math.max(1.15, o) : o); }
+  /** A two-way alley with room for one car: you drive in the middle, and nobody goes through who need not. */
+  single(e) { return !!this.g.edgeHalf && this.live && this.g.edgeHalf[e] < 2.25 && !this.oneway(e); }
   /** Parallel carriageways mapped closer together than their lanes need: narrow both so that cars do not overlap. */
   squeeze(e) {
     let q = this._sq[e]; if (q) return q; q = 1; const g = this.g, p = this.geom(e), n = p.length; if (g.edgeLen[e] > 12) {

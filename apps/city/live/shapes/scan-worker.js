@@ -7,27 +7,30 @@ import { hooks } from '../hooks.js';
 import { overtureTile, missing } from './overture.js';
 import { sources } from './providers.js';
 import { localise, gather, mercBox } from './points.js';
+import { loft } from './loft.js';
+import { drum, roundness } from './drum.js';
+import { seating } from './draw.js';
 import { pack } from './pack.js';
 import { measure } from './measure.js';
 import { Store } from './store.js';
 import { findTrees } from '../ground/trees.js';
 
-const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 18;
+const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 23;
 // two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
 const NEAR = [0, 330, 170], NEARBIG = [0, 800, 420], STEP = [0, 2.5, 1.25];
 hooks.buildings = (x, y) => overtureTile(x, y, 60000); // no hurry here, and shapes belong on the real outlines
 let asked = 0, hold = false; const held = [], calm = () => hold ? new Promise(r => { held.push(r); }) : null; // the street in view comes first: no fetching, no decoding, no measuring while it is being built
-let S = null, focus = null, moved = 0, started = 0, spent = 0, busy = false, store = null, src = null, srcAt = null, abort = null, target = null; const tiles = new Map(), done = new Map();
+let S = null, focus = null, moved = 0, started = 0, spent = 0, busy = false, store = null, src = null, srcAt = null, abort = null, target = null; const high = new Set() /* cells with something tall: seen from afar, so measured early */, tiles = new Map(), done = new Map();
 const stats = { bytes: 0, still: 0, cells: 0, shapes: 0, rejected: 0, cached: 0, ms: 0, tris: 0, source: '', why: '' }, key = (x, y) => x + '/' + y;
 const big = q => q.A > 1800 || q.h > 32;
-async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.A < 30 || q.mh > 2 && !q.o?.parent) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c), l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } m.sure = !missing(x, y); m.ways = [...t.roads || [], ...t.paths || []]; return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
+async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.A < 30 || q.mh > 2 && !q.o?.parent) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c); if (q.mapH && q.h > 45) high.add(n); const l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } m.sure = !missing(x, y); m.ways = [...t.roads || [], ...t.paths || []]; return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
 const dist = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
 const budget = () => FIRST + moved * PER_M + Math.max(0, stats.still - 60) * IDLE - spent;
 
 /** The next piece of work: nearest cells first; in distant cells only what stands out. A cell remembers per building which pass it has had. */
 async function next() {
   const f = focus, v = Math.hypot(f.vx, f.vz), lead = Math.min(v * 3, 120), x = f.x + (v > 3 ? f.vx / v * lead : 0), z = f.z + (v > 3 ? f.vz / v * lead : 0), a = cellAt(x - NEARBIG[1], z - NEARBIG[1]), b = cellAt(x + NEARBIG[1], z + NEARBIG[1]), L = [];
-  for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { const d = dist(tileBox(17, i, j), x, z), had = done.get(key(i, j))?.had || {}; for (const p of [1, 2]) { if (d < NEAR[p] && !had['a' + p]) L.push([d + (p - 1) * 70, i, j, p, 'a']); else if (d < NEARBIG[p] && !had['b' + p] && !had['a' + p]) L.push([d * .8 + 60 + (p - 1) * 70, i, j, p, 'b']); } }
+  for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { const d = dist(tileBox(17, i, j), x, z), had = done.get(key(i, j))?.had || {}; for (const p of [1, 2]) { if (d < NEAR[p] && !had['a' + p]) L.push([d + (p - 1) * 70, i, j, p, 'a']); else if (d < NEARBIG[p] && !had['b' + p] && !had['a' + p]) L.push([high.has(key(i, j)) ? d * .4 + (p - 1) * 90 : d * .8 + 60 + (p - 1) * 70, i, j, p, 'b']); } }
   L.sort((p, q) => p[0] - q[0]);
   for (const [, i, j, p, kind] of L) { let m; try { m = await tile(i >> 3, j >> 3); } catch { continue; } const D = done.get(key(i, j)) || { had: {}, shapes: {}, seen: new Map() }; done.set(key(i, j), D); const todo = (m.get(key(i, j)) || []).filter(q => (D.seen.get(q.id) || 0) < p && (kind === 'a' || big(q))); if (!todo.length) { D.had[kind + p] = true; continue; } return { i, j, p, kind, D, todo }; } return null;
 }
@@ -41,17 +44,22 @@ async function run() {
 async function work({ i, j, p, kind, D, todo }) {
   const s = src[0], id = `${VERSION}|${s.id}|${i}/${j}/${kind}${p}`, box = tileBox(17, i, j), old = await store.get(id); target = box;
   const finish = got => { for (const q of todo) { D.seen.set(q.id, p); if (got[q.id]) D.shapes[q.id] = got[q.id]; } D.had[kind + p] = true; if (got.trees?.length) postMessage({ cell: [i, j], trees: got.trees }); emit(i, j, D, todo); return true; }; if (old) { stats.cached++; return finish(old); }
-  const lat = fromLocal(0, -(box[1] + box[3]) / 2)[1], got = {}; let res = null; for (const q of todo) q.want = [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9]; abort = new AbortController();
+  const lat = fromLocal(0, -(box[1] + box[3]) / 2)[1], got = {}; let res = null; for (const q of todo) q.want = [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9];
+  // everything tall is looked at as a whole first, with all its parts, in whatever cell they are
+  const tall = new Map(); { let every = null; for (const q of todo) { const id = q.o?.bid || q.id; if (tall.has(id) || !q.o) continue; every ||= [...(await tile(i >> 3, j >> 3)).values()].flat(); const L = every.filter(p => p.o?.bid === id), H = L.reduce((m, p) => p.mapH ? Math.max(m, p.h) : m, 0); if (H < 45) { tall.set(id, null); continue; } const b = [1e9, 1e9, -1e9, -1e9]; for (const p of L) { b[0] = Math.min(b[0], p.box[0] - 9); b[1] = Math.min(b[1], p.box[1] - 9); b[2] = Math.max(b[2], p.box[2] + 9); b[3] = Math.max(b[3], p.box[3] + 9); } const k = id + '/' + p, had = lofts.get(k); tall.set(id, { L, H, b, k }); if (had === undefined) q.want = b; } } abort = new AbortController();
   for (const c of src) { const e = c.ept; try { await e.init(); } catch { continue; } const fine = e.depthFor(STEP[2], lat), depth = Math.min(fine, e.depthFor(STEP[p], lat)), b0 = e.bytes, N = (await e.find(todo.map(q => ({ box: mercBox(q.want), depth: q.depth = p === 2 && e.big && big(q) ? Math.max(depth, e.depthFor(e.big)) : depth })))).filter(n => n.d >= Math.min(depth, e.least ?? fine - 1)); spent += e.bytes - b0; if (N.length) { res = { e, N, depth }; break; } }
   if (!res) { stats.rejected += todo.length; return finish(got); }
   const { e, N, depth } = res, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * (n.size ? n.size / n.n : BPP)), 0); if (cost > budget()) { stats.why = 'budget'; return false; } const b0 = e.bytes;
   const L = await Promise.all(limit(N, 6, async n => { await calm(); const p = await e.load(n.key, abort.signal, 60); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
+  for (const t of tall.values()) if (t) { let r = lofts.get(t.k); if (r === undefined) { if (hold) await calm(); r = null; try { const top = t.L.reduce((a, b) => b.A > a.A ? b : a), s = loft(top, t.L.map(q => q.rings[0]), gather(L, t.b), { spacing: e.spacing(depth, lat), known: t.H, used: t.L.some(q => q.o.floors || q.o.class || q.o.subtype) }); if (s) r = { s, own: top.id, hide: s.crown ? new Set(t.L.filter(q => q.h > s.crown + 2 && over(q, s.loft[0].r[0]) > .6).map(q => q.id)) : null }; if (r?.hide && !r.hide.has(r.own)) { const o = t.L.filter(q => r.hide.has(q.id)).sort((a, b) => b.A - a.A)[0]; r = o ? { ...r, own: o.id } : null; } if (!r) r = drums(t.L, L); } catch (err) { console.warn('loft', t.k, err); } lofts.set(t.k, r); if (lofts.size > 300) lofts.delete(lofts.keys().next().value); } t.r = r; }
   todo.sort((a, b) => b.A - a.A); for (const q of todo) {
+    let T = tall.get(q.o?.bid || q.id)?.r; if (Array.isArray(T)) T = T.find(r => r.hide.has(q.id)); if (D.shapes[q.id]?.loft || D.shapes[q.id]?.inner) delete D.shapes[q.id]; /* the thin pass may have seen a taper where there is none */ if (T && (!T.hide || T.hide.has(q.id))) { got[q.id] = q.id === T.own ? T.s : { ...NONE, h: q.h }; stats.lofts = (stats.lofts || 0) + (q.id === T.own ? 1 : 0); continue; }
     if (hold) await calm();
     if (q.o?.parent && q.peak === undefined) { q.peak = 0; for (const p of todo) if (p !== q && p.o?.parent === q.o.parent && p.A <= q.A && p.A > q.A * .04 && p.h > q.h && within(p, q)) q.peak = Math.max(q.peak, p.h); } // tiers stacked on this one belong to what the scan shows
     if (inner(q, todo, got)) { got[q.id] = { ...NONE, h: q.h }; continue; }
     if (tiers(q, todo)) { stats.mapped = (stats.mapped || 0) + 1; continue; }
     const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(q.depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
+    if (r && SPORT.test(q.o?.class || '')) { const f = field(q, [...(await tile(i >> 3, j >> 3)).values()].flat()); if (f) r.field = f; let a = 0, n = 0; const seats = seating(r, q.rings); for (const f of r.faces) if (f.p) { n += f.A; if (seats.has(f)) a += f.A; } r.stands = a > n * .3; }
     if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++;
   }
   if (kind === 'a' && p === 2) try { const m = await tile(i >> 3, j >> 3), B = [...m.values()].flat().filter(q => q.box[0] < box[2] && q.box[2] > box[0] && q.box[1] < box[3] && q.box[3] > box[1]), t1 = performance.now(); got.trees = findTrees({ box, pts: gather(L, box), buildings: B, roads: m.ways, ground: null }); stats.trees = (stats.trees || 0) + got.trees.length / 5; stats.treeMs = (stats.treeMs || 0) + performance.now() - t1; } catch (err) { console.warn('trees', err); }
@@ -61,6 +69,18 @@ async function work({ i, j, p, kind, D, todo }) {
 const NONE = { v: new Float32Array(0), faces: [], edges: new Float32Array(0), colliders: [], open: 0, inner: true };
 /** Somebody has drawn this one tier by tier in the map: finer than a scan from the air. */
 const tiers = (q, all) => { const id = q.o?.parent; if (!id) return false; const H = new Set(); for (const p of all) if (p.o?.parent === id && p.o.loose && p.A > 60) return false; for (const p of all) if (p.o?.parent === id && p.mapH) { if (p.mh > 2) return true; H.add(Math.round(p.h / 3)); } return H.size >= 4; };
+/** Round towers among the parts of one building, each with everything that stands inside its outline. -> [{ s, own, hide }] or null */
+function drums(parts, L) {
+  const out = [], taken = new Set(), drawn = tiers(parts[0], parts); for (const q of [...parts].sort((a, b) => b.A - a.A)) { if (q.h < 45 || taken.has(q.id) || !roundness(q.rings[0])) continue; const s = drum(q, gather(L, [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9])); if (!s || drawn && !s.balconies && !s.openFloors) continue; const hide = new Set([q.id]); for (const p of parts) if (p.A <= q.A && over(p, q.rings[0]) > .8) hide.add(p.id); for (const id of hide) taken.add(id); out.push({ s, own: q.id, hide }); }
+  return out.length ? out : null;
+}
+/** The field that the stands of one stadium look at, when it is mapped in pieces: the middle of them all, unless something stands there. */
+function field(q, all) {
+  if (!SPORT.test(q.o?.class || '') || !q.o.bid) return null; const L = all.filter(p => p.o?.bid === q.o.bid); if (L.length < 3) return null; let A = 0, x = 0, z = 0; for (const p of L) { const c = middle(p.rings[0]); A += p.A; x += c[0] * p.A; z += c[1] * p.A; } x /= A; z /= A;
+  return A > 3000 && !L.some(p => inPoly(p.rings, x, z)) ? [x, z] : null;
+}
+const SPORT = /stadium|grandstand|arena|sports/, middle = r => { let a = 0, x = 0, z = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const k = (r[j] - r[0]) * (r[i + 1] - r[1]) - (r[i] - r[0]) * (r[j + 1] - r[1]); a += k; x += k * (r[j] + r[i] - 2 * r[0]) / 3; z += k * (r[j + 1] + r[i + 1] - 2 * r[1]) / 3; } return [r[0] + x / (a || 1), r[1] + z / (a || 1)]; };
+const over = (q, ring) => share(q, { rings: [ring] }), lofts = new Map();
 const inner = (q, all, got) => all.some(p => p !== q && p.A >= q.A && got[p.id] && !got[p.id].inner && within(q, p));
 const within = (q, p) => q.box[0] > p.box[0] - 1 && q.box[1] > p.box[1] - 1 && q.box[2] < p.box[2] + 1 && q.box[3] < p.box[3] + 1 && share(q, p) > .8;
 const share = (q, p) => { const b = q.box; let n = 0, k = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const x = b[0] + (b[2] - b[0]) * (i + .5) / 8, z = b[1] + (b[3] - b[1]) * (j + .5) / 8; if (inPoly(q.rings, x, z)) { n++; if (inPoly(p.rings, x, z)) k++; } } return n ? k / n : 0; };

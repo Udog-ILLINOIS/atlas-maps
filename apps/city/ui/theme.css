@@ -60,8 +60,8 @@ button,input,select,textarea{font:inherit;color:inherit}
 .known{display:flex;gap:5px;align-items:center;font-size:13.5px}
 .known span{display:grid;place-items:center;width:27px;height:27px;border-radius:6px;background:var(--pane);color:rgba(179,203,196,.4)}.known span.on{background:var(--chalk);color:var(--deep)}.known .ic{width:18px;height:18px}
 .speed{position:absolute;right:calc(var(--m) + var(--sr));bottom:calc(var(--m) + var(--sb));text-align:right}
-.speed .v{font-size:58px;font-weight:800;line-height:.86;letter-spacing:-.02em}.speed .u{font-size:16px;font-weight:700;margin-left:5px}
-.speed .tach{width:172px;height:8px;margin:8px 0 5px auto;border-radius:3px;background:rgba(7,37,43,.8);overflow:hidden}.speed .tach i{display:block;height:100%;background:var(--chalk);transform-origin:left}.speed .tach.red i{background:var(--guava)}
+.speed .v{font-size:42px;font-weight:800;line-height:.86;letter-spacing:-.02em}.speed .u{font-size:16px;font-weight:700;margin-left:5px}
+.speed .tach{width:128px;height:6px;margin:8px 0 5px auto;border-radius:3px;background:rgba(7,37,43,.8);overflow:hidden}.speed .tach i{display:block;height:100%;background:var(--chalk);transform-origin:left}.speed .tach.red i{background:var(--guava)}
 .speed .n{font-size:15px;font-weight:650}
 .obj{position:absolute;left:calc(var(--m) + var(--sl));top:calc(var(--m) + var(--st));max-width:min(400px,38vw)}
 .obj h2{font-size:15px;font-weight:700;color:var(--mango)}.obj p{font-size:20px;font-weight:700;line-height:1.25;text-wrap:balance}.obj .tm{font-size:17px;font-weight:750;margin-top:3px}
@@ -70,7 +70,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 .prompt{display:flex;align-items:center;gap:10px;padding:7px 15px 6px 8px;border-radius:9px;background:var(--pane);font-weight:700;font-size:17px}
 kbd{display:inline-grid;place-items:center;min-width:29px;height:29px;padding:3px 7px 0;border-radius:6px;background:var(--chalk);color:var(--deep);font:800 15px/1 Overpass,sans-serif}
 .toast{position:absolute;left:50%;top:calc(24px + var(--st));transform:translateX(-50%);padding:9px 18px 7px;border-radius:9px;background:var(--pane);font-weight:700;width:max-content;max-width:min(80vw,460px);text-align:center;transition:opacity .25s}
-.coach{position:absolute;left:50%;top:21%;transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:9px 22px;padding:13px 20px 11px;border-radius:12px;background:var(--pane);font-size:17px;font-weight:650;width:max-content;max-width:min(92vw,720px)}
+.coach{position:absolute;left:50%;top:calc(20px + var(--st));transform:translateX(-50%);display:flex;flex-wrap:wrap;justify-content:center;gap:7px 18px;padding:8px 14px 6px;border-radius:10px;background:var(--pane);font-size:15px;font-weight:650;width:max-content;max-width:min(92vw,720px)}
 .coach span{display:flex;align-items:center;gap:7px}
 .cross{position:absolute;left:50%;top:50%;width:0;height:0}
 .cross i{position:absolute;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.6);width:2px;height:8px;left:-1px;top:-1px}
@@ -209,7 +209,7 @@ button.item{cursor:pointer}.item b{display:block;font-size:17px;font-weight:800}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}.chip{min-height:36px;padding:5px 12px 3px;border:0;border-radius:7px;background:var(--pane2);font-weight:650;font-size:15px;cursor:pointer}.chip:hover{background:#235a5e}
 .findmsg{margin-top:8px;font-size:15px;color:#dbe8e2}.findmsg:empty{display:none}.found{display:flex;flex-direction:column;gap:3px;margin-top:8px}.found:empty{display:none}.placehit{display:block;width:100%;min-height:44px;padding:8px 11px 6px;border:0;border-radius:8px;background:rgba(255,255,255,.07);text-align:left;cursor:pointer}.placehit:hover{background:rgba(255,255,255,.14)}.placehit b{display:block;font-size:16px;line-height:1.2}.placehit small{color:var(--mist);font-size:14px}
 .mapside .row{gap:8px}.roam .mapside{width:324px}@media (max-width:760px){.roam .mapside{width:auto}.roam .chips{flex-wrap:nowrap;overflow-x:auto}.chip{flex:none;min-height:40px}}
-@media (max-width:1100px){.coach{top:calc(24% + 20px)}}
+@media (max-width:1100px){.coach{max-width:44vw}}
 .report{margin-top:18px;display:grid;gap:8px}.report small{color:var(--mist);font-size:14.5px}.report .code{height:150px}
 .swatch{display:inline-block;width:24px;height:24px;margin:0 11px -6px 0;border-radius:6px;box-shadow:0 0 0 2px rgba(243,246,239,.55)}
 .pausecredit{margin-top:22px;max-width:70ch;color:var(--mist);font-size:14px;line-height:1.45}.pausecredit a,.arrcredit a{color:inherit}

@@ -9,7 +9,7 @@ const compass = (h) => ['north', 'north-east', 'east', 'south-east', 'south', 's
 const KINDS = ['snatch', 'lift', 'crew'];
 
 export class StreetLife {
-  constructor(sim) { this.sim = sim; this.armed = []; this.next = 55; this.e = null; this.radioT = -99; this.cells = new Map(); this.idle = 0; this.last = null; this.stole = -1e9; }
+  constructor(sim) { this.sim = sim; this.armed = []; this.next = 55; this.e = null; this.radioT = -99; this.cells = new Map(); this.idle = 0; this.last = null; this.stole = -1e9; this.jacks = []; this.miss = new Map(); this.combo = 0; this.comboT = 0; this.air = null; this.bumpT = -9; }
 
   // ---- police radio: only what they know -------------------------------------------------------
   /** why: 'call' (a crime was reported), 'seen', 'lost'. */
@@ -39,7 +39,7 @@ export class StreetLife {
   person(x, z, st = 'scripted') { const sim = this.sim, q = sim.peds.create(x, z, sim.env.floor(x, z, sim.state.player.y + 0.5)); q._keep = true; q._st = st; q._aware = true; return q; }
   spot(a, b) { const sim = this.sim, p = sim.state.player, h = p.vehicle !== null ? p.heading : sim.rng.range(-3.1, 3.1); for (let k = 0; k < 14; k++) { const q = h + (sim.rng.next() - 0.5) * (0.8 + k * 0.4), r = sim.rng.range(a, b), s = sim.places.kerb(p.x + Math.sin(q) * r, p.z - Math.cos(q) * r, 5, 70); if (!s) continue; const d = dist(s.x, s.z, p.x, p.z); if (d < a * 0.7 || d > b * 1.4 || sim.env.inside(s.x, s.z) || sim.places.all.some((w) => dist(w.x, w.z, s.x, s.z) < 14) || sim.visible(s.x, s.z, d, 60)) continue; return s; } return null; }
   step(dt) {
-    const sim = this.sim, S = sim.state, p = S.player; if (!sim.live) return; this.guns(dt); if (sim.tick % 40 === 0) this.finds(); if (this.e) { this.e.t += dt; this[this.e.kind](dt, this.e, p); return; }
+    const sim = this.sim, S = sim.state, p = S.player; if (!sim.live) return; this.guns(dt); this.wild(dt, p); this.copcar(dt, p); if (sim.tick % 40 === 0) this.finds(); if (this.e) { this.e.t += dt; this[this.e.kind](dt, this.e, p); return; }
     if (sim.loops.m || S.wanted.stars || p.mode === 'dead' || p.mode === 'busted') return; if (this.thief(dt, p)) return; if ((this.next -= dt) > 0) return; this.next = 12; this.start(KINDS.filter((k) => k !== this.last)[sim.rng.int(KINDS.length - (this.last && KINDS.includes(this.last) ? 1 : 0))]);
   }
   start(kind) {
@@ -68,6 +68,21 @@ export class StreetLife {
     const sim = this.sim, { who: t, v } = e; if (v.driver === 'player') return this.end(e.stage ? 'done' : 'missed', 0, null, e.stage ? 'Got your car back.' : null); if (v._gone || v.wreck) return this.end('failed', 0, null, 'Your car is gone.');
     if (e.stage === 0) { if (t._gone || t._st === 'dead' || t._st === 'down' || t._st === 'hands' || e.t > 25) return this.end('done', 0, null, 'The thief thought better of it.'); t._st = 'scripted'; const L = v._t.width / 2 + 0.5, d = sim.peds.go(t, v.x - Math.cos(v.heading) * L, v.z - Math.sin(v.heading) * L, 2.6, dt); t.anim = 'walk'; this.show('Somebody is at your car', v.x, v.z); if (d < 0.8) { e.stage = 1; e.t = 0; sim.peds.remove(t); e.cast = []; v.driver = 'npc'; v.occupants = 1; v._stay = false; v._stolen = true; sim.traffic.adopt(v); sim.emit('ownCarStolen', { vehicle: v.id, x: v.x, z: v.z }); } return; }
     if (!v.driver) return this.end('done', 0, null, 'They left your car.'); this.show('Your car: get it back', v.x, v.z); if (e.t > 180 || dist(v.x, v.z, p.x, p.z) > 330) return this.end('failed', 0, null, 'Your car is gone. The garage can deliver another.');
+  }
+
+  // ---- driving for the fun of it ------------------------------------------------------------------
+  /** Close shaves at speed and long jumps pay a little; touching anything ends the run. */
+  wild(dt, p) {
+    const sim = this.sim, v = sim.playerVehicle; if (!v || v._t.boat) { this.miss.clear(); this.combo = 0; this.air = null; return; } if (v._crT > sim.t - 0.05 || v.wreck) { this.bumpT = sim.t; this.combo = 0; } if (this.combo && (this.comboT -= dt) <= 0) this.combo = 0;
+    if (v._air) { this.air ??= { t: 0, x: v.x, z: v.z, y: v.y }; this.air.t += dt; } else if (this.air) { const a = this.air, d = dist(a.x, a.z, v.x, v.z); this.air = null; if (a.t > 0.75 && d > 14) this.land = { t: 0.6, secs: a.t, d }; }
+    if (this.land && (this.land.t -= dt) <= 0) { const l = this.land; this.land = null; if (!v.wreck && sim.t - this.bumpT > 0.6 && !v._air) { const pay = Math.min(500, Math.round(l.d * 4 / 5) * 5); sim.stat('stunts'); sim.money(pay, 'Jump'); sim.emit('stunt', { x: v.x, y: v.y, z: v.z, secs: l.secs, metres: l.d, pay }); } }
+    for (const [id, m] of this.miss) if ((m.t -= dt) <= 0) { this.miss.delete(id); if (m.done || sim.t - this.bumpT < 0.9) continue; this.combo++; this.comboT = 6; const pay = Math.min(50, 5 * this.combo); sim.stat('nearMisses'); sim.money(pay, 'Near miss'); sim.emit('nearMiss', { x: v.x, y: v.y, z: v.z, combo: this.combo, pay }); this.miss.set(id, { t: 5, done: true }); }
+    if (Math.abs(v.speed) < 15) return; const H = sim.vehicles.hash, c = H.query(v.x, v.z, 7), sh = Math.sin(v.heading), ch = Math.cos(v.heading); for (let i = 0; i < c; i++) { const o = H.out[i]; if (o === v || !o.driver || o._cop || this.miss.has(o.id) || Math.abs(o.y - v.y) > 1.5) continue; const dx = o.x - v.x, dz = o.z - v.z, f = Math.abs(dx * sh - dz * ch), k = Math.abs(Math.cos(o.heading - v.heading)), w = o._t.width * k + o._t.length * Math.sqrt(1 - k * k), l = o._t.length * k + o._t.width * Math.sqrt(1 - k * k), gap = Math.abs(dx * ch + dz * sh) - (v._t.width + w) / 2; if (gap > 0 && gap < 0.9 && f < (v._t.length + l) / 2 && Math.hypot(v.vx - o.vx, v.vz - o.vz) > 9) this.miss.set(o.id, { t: 0.7 }); }
+  }
+  /** Taking a police car: two stars, and one more for each further one within ten minutes. It has a tracker, so they know where it is until you get out. */
+  copcar(dt, p) {
+    const sim = this.sim, P = sim.police, v = sim.playerVehicle; if (!v || !v._force || p.mode !== 'car') return; if (!v._loot) { v._loot = true; while (this.jacks.length && sim.t - this.jacks[0] > 600) this.jacks.shift(); const n = Math.min(5, 2 + this.jacks.length); this.jacks.push(sim.t); this.pingT = 20; const W = sim.state.wanted; if (W.stars < n) P.setStars(n, false); P.learn({ vehicle: v.id, vmodel: v.type, vcol: v.color }); sim.emit('copCarStolen', { vehicle: v.id, stars: n, count: this.jacks.length }); sim.emit('toast', { text: 'They can track this car.' }); return; }
+    if (!sim.state.wanted.stars || (this.pingT -= dt) > 0) return; this.pingT = 20; P.lkp.x = v.x; P.lkp.z = v.z; P.area(); P.resetTimer(); for (const u of P.units) if (u.state === 'go') { u.rt = 0; u.arrived = false; } const street = sim.phone.street(v.x, v.z); sim.emit('dispatch', { text: `Tracker on the stolen patrol car: ${street}.`, why: 'tracker', street, dir: null, car: 'patrol car', color: hue(v.color), stars: sim.state.wanted.stars });
   }
 
   // ---- things to find: one per 700 m square of the real world, the same for everybody ------------

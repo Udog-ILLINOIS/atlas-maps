@@ -86,7 +86,7 @@ export class Env {
   inside(x, z) { const l = this.cell(Math.floor(x / 32), Math.floor(z / 32)); for (let i = 0; i < l.length; i++) { const b = l[i]._bb; if (x > b[0] && x < b[2] && z > b[1] && z < b[3] && inPoly(l[i].poly, x, z)) return l[i]; } return null; }
   /** First hit parameter 0..1 of a ray against buildings, at height y (rising by dy over the ray). 2 = clear. */
   ray(ax, az, bx, bz, y = 1.5, dy = 0) {
-    this.losQueries++; const id = ++rayId; const out = (this._ray ??= []); out.length = 0; let best = 2;
+    this.losQueries++; this.rayGround = false; const id = ++rayId; const out = (this._ray ??= []); out.length = 0; let best = 2;
     // walk 32 m cells along the ray
     const L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 16) + 1; let li = 1e9, lj = 1e9;
     for (let i = 0; i <= n; i++) {
@@ -98,7 +98,14 @@ export class Env {
       }
       if (best < t) break;
     }
-    return best;
+    const g = this.hill(ax, az, bx, bz, y, dy, Math.min(1, best)); if (g < best) { this.rayGround = true; return g; } return best;
   }
-  los(ax, az, bx, bz, y = 1.5) { return this.ray(ax, az, bx, bz, y) > 1; }
+  /** From eye to eye: heights above sea level at both ends. Without them: 1.5 m above the ground at either end. */
+  los(ax, az, bx, bz, y = this.bare(ax, az) + 1.5, y2 = this.bare(bx, bz) + 1.5) { return this.ray(ax, az, bx, bz, y, y2 - y) > 1; }
+  /** The natural ground, without decks and kerbs. */
+  bare(x, z) { return this.ground.height(x, z, 0, -1e3) || 0; }
+  /** Where a line goes into a hill: fraction of the way, or 2. Only in free roam; the Miami map is flat. */
+  hill(ax, az, bx, bz, y, dy, max = 1) {
+    if (!this.sim.live || !this.ground.surface) return 2; const L = Math.hypot(bx - ax, bz - az), n = Math.ceil((L * max) / 3); let t0 = 0, c0 = 1; for (let i = 1; i <= n; i++) { const t = Math.min(max, (i * 3) / L), x = ax + (bx - ax) * t, z = az + (bz - az) * t; if (!this.ready(x, z)) return 2; const c = y + dy * t - this.bare(x, z); if (c < -0.1) return t0 + ((t - t0) * c0) / (c0 - c || 1); t0 = t; c0 = Math.max(0, c); } return 2;
+  }
 }

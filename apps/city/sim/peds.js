@@ -101,7 +101,7 @@ export class Peds {
   }
   driverOut(v, how) {
     const h = v.heading, L = v._t.width / 2 + 0.6, side = -1; let x = v.x + Math.cos(h) * L * side, z = v.z + Math.sin(h) * L * side; if (this.sim.env.inside(x, z)) { x = v.x - Math.cos(h) * L * side; z = v.z - Math.sin(h) * L * side; } const p = this.create(x, z, v.y); p.heading = h; p._aware = true; p._own = v;
-    if (how === 'rage') { p._st = 'fight'; p._tm = 22; p._brave = 0.9; p.mood = 'angry'; p.anim = 'run'; this.say(p, 'rage', 3); } else if (how === 'thrown') { p._st = 'down'; p._tm = 1.6; p.anim = 'fall'; p.vx = Math.cos(h) * -2.4; p.vz = Math.sin(h) * -2.4; p._after = p._brave > 0.75 ? 'fight' : 'flee'; } else { p._st = 'walk'; this.alarm(p, v.x, v.z, 'crash'); } return p;
+    if (how === 'rage') { p._st = 'fight'; p._tm = 22; p._brave = 0.9; p.mood = 'angry'; p.anim = 'run'; this.say(p, 'rage', 3); } else if (how === 'thrown') { p._st = 'down'; p._tm = 1.6; p.anim = 'fall'; p.vx = Math.cos(h) * -2.4; p.vz = Math.sin(h) * -2.4; p._after = p._brave > 0.75 ? 'fight' : 'flee'; } else if (how === 'park') this.toWalk(p); else { p._st = 'walk'; this.alarm(p, v.x, v.z, 'crash'); } return p;
   }
   /** Called when a witness decides to phone. The police module owns the outcome. */
   phone(p, w) { p._wit = w; p._st = 'call'; p.anim = 'phone'; p._tm = w.left; p._road = false; p.vx = p.vz = 0; p.speed = 0; this.say(p, 'call', 3); }

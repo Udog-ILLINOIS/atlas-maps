@@ -13,16 +13,18 @@
 - `world.ready` promise: ground around the first focus is in. `world.setQuality(q)`, `world.setSize(w,h,dpr)`, `world.setTimeOfDay(s)`, `world.setWeather('clear'|'cloudy'|'rain'|'storm'|'fog')`. update() calls `entities.sync(state)`.
 - Create the renderer with `{antialias:false,powerPreference:'high-performance'}`; leave tone mapping/output colour space alone; near/far are set here.
 - Read from state when present: `signals` (function(x,z,heading)->'g'|'y'|'r', or array `[{x,z,heading,state}]`), `vehicles[].{type,color,steer,wheelSpin,lights,brake,indicator,siren,health,pitch,roll}`, `peds[].{anim,speed,look,aimPitch}`, `player`, `protagonists` ([0] Marisol, [1] Dex).
-  vehicle types: compact sedan suv pickup sports super van taxi bus police moto boat. anims: idle walk run aim fall dead cower drive sit punch phone.
+  vehicle types: compact sedan suv pickup sports super van taxi bus police moto boat. anims: idle walk run aim fall dead cower crouch drive sit punch phone film swim jump ride vault dodge hit; unknown ones stand idle.
 
 ## Any place on earth (live tiles)
 - `createWorld({ ..., live: { origin:[lon,lat], tpl, minz, maxz } })`. `tpl` is an OpenMapTiles z14 template (`openLive()` in core/source.js). Origin rounded to 0.01 degree; the main thread and every worker call `setOrigin` with it.
 - At most 6 tile requests at once (2 per worker), 4 tries each. If the first tiles fail, createWorld rejects with `code: 'TILES'`; later failures show in `stats.tileError` and the cells are asked for again.
 - Headless: `liveWorldData({ origin, tpl, get: async url => ArrayBuffer })` from `live/tiles.js` -> `{ ensure, ground, water, colliders }`.
-- Estimated, because the tiles do not say it: missing building heights (from six similar neighbours), street widths (`live/roadstyle.js`), trees, lamps, signals (junctions of two main streets), shop fronts, wall materials (by region). The ground is flat.
+- Estimated, because the tiles do not say it: missing building heights (from six similar neighbours), street widths (`live/roadstyle.js`), trees, lamps, signals (junctions of two main streets), shop fronts, wall materials (by region). The ground follows `hooks.terrain` where heights load, else it is flat.
+- An outline the map hides because it "has parts" (`hide_3d`) is kept when its parts leave more than 40 % of it open. Fountains and ponds under 9000 m2 lie level in the ground; `class: roof` is a slab on posts.
 - Demo: `world/demo.html?at=lon,lat,heading`.
 
 ## Start, frame moves, options
+- Start order: the first street is meshed from the plain map; then the building layer loads (player's tile first) and cells near the player are rebuilt, one at a time, nearest first. Later tiles wait at most 2.5 s for it and are upgraded when it arrives.
 - `await world.warm()` before the first draw: compiles all programs without blocking where the browser can, uploads shared textures; returns `{ programs, ms, longest }`.
 - `world.whenReady(x, z, r = 250, onProgress)` resolves when all cells within r are drawn and solid; they are built first. onProgress gets 0..1.
 - `world.dispose()` frees all GPU objects and removes ours from the scene; then createWorld may be called again on the same renderer. Pending promises of the old world never settle.
@@ -45,3 +47,8 @@ Local metres everywhere: x east, z SOUTH, y up. Cell = z17 tile, `tileBox(17, cx
 - `patch.types`: `{ [q.id]: { type, name } }` overrides the classifier (types: live/identity.js).
 - `patch.trees`: Float32Array of `x, z, height, crown radius, kind` per tree (kind 0 broad-leaved, 1 conifer, 2 palm). Replaces all guessed trees of the cell.
 - `patch.tint`: `{ n, data }`, n = 128, data = Uint8Array n*n*4, row 0 = north, column 0 = west. RGB = ground colour in plain daylight sRGB with cars, shade and roofs filled in; A = how far to trust it (0 keeps ours). Does not rebuild the cell: uploaded at once. Colours soil, grass, paving and yards; asphalt and paint keep their own material and take a part of it.
+
+**What identity.js puts on a building** (`q.use`, `q.fac`), computed when first asked for (`tile.identify?.()`, null once done):
+- `q.use = { type, name, source: 'data'|'guess', why, shops: [{ t, name, x, z }], att, main, above, land }`. `type` 'structure' = tower, monument, chimney, tank, canopy: no storeys, windows, signs.
+- `q.fac = { id, H, bare, material, col, type }`: one facade for all parts of a building. `bare` = structure; metal ones over 40 m are drawn as open lattice. `q.lean = [x, z, scale]`: walls narrow towards the level above.
+- A shape from live/shapes with `loft` gets no roof clutter, signs or ledges; `bare` lofts are drawn as lattice by the world, others by `hooks.draw`; `inner` without `loft` draws nothing.

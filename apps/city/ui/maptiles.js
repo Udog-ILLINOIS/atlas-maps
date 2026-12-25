@@ -70,7 +70,7 @@ export async function renderTile(z, x, y, makeCanvas) {
   }
   const groups = RK.map(() => []); const paths = [];
   each('roads', (f, s, ox, oy) => {
-    const kd = f.props.kind, r = RK.indexOf(kd === 'unclassified' || kd === 'living_street' ? 'residential' : kd);
+    const kd = f.props.kind, r = RK.indexOf(kd === 'unclassified' || kd === 'living_street' ? 'residential' : kd === 'track' ? 'service' : kd);
     if (r < 0) { if (z >= 16 && kd !== 'rail') paths.push([f, s, ox, oy]); return; }
     if (r === 0 && z < 16) return; groups[r].push([f, s, ox, oy]);
   });

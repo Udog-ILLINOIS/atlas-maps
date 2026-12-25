@@ -6,6 +6,7 @@ import { tileToLocal, setOrigin, lonLatToTile, fromLocal } from '../../../core/g
 import { D, WorldData, tileBox, clipLine, clipPoly, ringBox, ringArea, inPoly, hash1, clamp, setLook } from '../world/worlddata.js';
 import { identify } from './identity.js';
 import { hooks } from './hooks.js';
+import { drivesLeft } from './driving-side.js';
 import { roadStyle } from './roadstyle.js';
 import { measureStreets } from './ground/streets.js';
 
@@ -25,7 +26,7 @@ export function lookOf(lon, lat) {
   const climate = dry ? 4 : a < 24 || na && lat < 28.5 ? 0 : a < (eu ? 43 : na && lon < -115 ? 38 : 34.5) ? 1 : a < 57 ? 2 : 3;
   const uk = lon > -11 && lon < 2 && lat > 49.8 && lat < 60, wall = na && lat > 34 && lon > -100 || uk || eu && lon > 3 && lon < 9 && lat > 50.7 ? 'brick' : eu && lat > 43 && lat < 50 && lon < 8 ? 'stone' : eu ? 'plaster' : ea ? 'tile' : 'stucco';
   const region = na ? climate === 2 || climate === 3 ? 'midwest' : 'sunbelt' : uk ? 'uk' : wall === 'stone' ? 'paris' : lon > 128 && ea ? 'tokyo' : eu ? 'euro' : 'generic';
-  return { climate, wall, region, na, eu, ea, uk };
+  return { climate, wall, region, na, eu, ea, uk, left: drivesLeft(lon, lat) };
 }
 let LOOK = lookOf(-87.65, 41.94), grid = new Map(), big = null;
 /** District of a point, from the statistics of its z17 cell. */
@@ -86,7 +87,7 @@ export function parseLive(buf, tx, ty, tz = 14, better = null, lazy = false) {
   let L = {}; if (buf && buf.byteLength) try { L = decodeTile(strip(new Uint8Array(buf))); } catch (e) { console.warn('tile', tz, tx, ty, e.message); }
   const E = 4096, T = tileToLocal(tz, tx, ty, E), feats = n => L[n] ? L[n].features : [], loc = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { const q = T(r[i], r[i + 1]); o[i] = q[0]; o[i + 1] = -q[1]; } return o; };
   // water: pools stay on the ground, everything else is cut out of the land
-  const cut = []; for (const F of feats('water')) { if (F.type !== 3 || F.props.brunnel === 'tunnel') continue; const pool = F.props.class === 'swimming_pool'; for (const w of rings(F.geom)) { const c = clipPoly(w, [0, 0, E, E]); if (!c) continue; const R = c.map(loc), b = ringBox(R[0]); if (pool) { if (Math.abs(ringArea(R[0])) > 8) out.landuse.push({ rings: R, box: b, kind: 'swimming_pool' }); continue; } if (Math.abs(ringArea(R[0])) < 60) continue; cut.push(w); out.water.push({ rings: R, box: b, kind: F.props.class === 'ocean' || big && big.share(R, b) > .6 ? 'ocean' : 'river' }); } }
+  const cut = []; for (const F of feats('water')) { if (F.type !== 3 || F.props.brunnel === 'tunnel') continue; const pool = F.props.class === 'swimming_pool'; for (const w of rings(F.geom)) { const c = clipPoly(w, [0, 0, E, E]); if (!c) continue; const R = c.map(loc), b = ringBox(R[0]); if (pool) { if (Math.abs(ringArea(R[0])) > 8) out.landuse.push({ rings: R, box: b, kind: 'swimming_pool' }); continue; } const wa = Math.abs(ringArea(R[0])); if (wa < 60) continue; if (wa < 9000 && b[0] > out.box[0] + 1 && b[1] > out.box[1] + 1 && b[2] < out.box[2] - 1 && b[3] < out.box[3] - 1 && !/river|canal|dock|ocean/.test(F.props.class)) { out.landuse.push({ rings: R, box: b, kind: 'basin' }); continue; } /* a fountain or pond lies level in the ground; only rivers, docks and lakes are cut into it */ cut.push(w); out.water.push({ rings: R, box: b, kind: F.props.class === 'ocean' || big && big.share(R, b) > .6 ? 'ocean' : 'river' }); } }
   for (const e of landOf(cut, E)) { const R = e.map(loc); out.earth.push({ rings: R, box: ringBox(R[0]), kind: 'earth' }); }
   const lu = (F, kind) => { for (const w of rings(F.geom)) { const c = clipPoly(w, [0, 0, E, E]); if (c) { const R = c.map(loc); out.landuse.push({ rings: R, box: ringBox(R[0]), kind }); } } }, zone = [];
   for (const F of feats('landcover')) if (F.type === 3) { const p = F.props; lu(F, COVER[p.subclass] || (p.class === 'wood' ? 'wood' : p.class === 'sand' ? 'sand' : p.class === 'rock' ? 'rock' : p.class === 'farmland' ? 'grass' : p.class === 'ice' ? 'ice' : 'grass')); }
@@ -112,16 +113,23 @@ export function parseLive(buf, tx, ty, tz = 14, better = null, lazy = false) {
   } return out;
 }
 function buildings(fs, out, zone, loc, E) {
-  const B = 64, L = [], W = out.box[2] - out.box[0], H = out.box[3] - out.box[1], known = [];
+  const B = 64, L = [], W = out.box[2] - out.box[0], H = out.box[3] - out.box[1], known = [], outer = [];
   for (const F of fs) {
-    const p = F.props; if (F.type !== 3 || p.hide_3d) continue; const col = hexOf(p.colour);
+    const p = F.props; if (F.type !== 3) continue; const col = hexOf(p.colour);
     for (let w of rings(F.geom)) {
       const b = ringBox(w[0]); if (b[2] <= 0 || b[0] >= E || b[3] <= 0 || b[1] >= E) continue;
       // a house on the tile edge is in both tiles: the one holding its middle draws it; if either tile holds only a part, both draw their own side
       const ox = b[0] < 0 || b[2] > E, oy = b[1] < 0 || b[3] > E; if (ox || oy) { let whole = ox !== oy, mine = true; if (whole) { const a = ox ? 0 : 1, lo = b[a], hi = b[a + 2], inn = lo < 0 ? hi : E - lo, over = lo < 0 ? -lo : hi - E; if (over >= B - 1) whole = false; else mine = lo < 0 ? inn > over : inn >= over; } if (!whole) { w = clipPoly(w, [0, 0, E, E]); if (!w) continue; } else if (!mine) continue; }
-      const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, h = +p.render_height || 0, mh = +p.render_min_height || 0;
-      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh && !p.o?.mapH; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (!o.unk && A > 45) known.push(o); L.push(o);
+      const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, po = p.o, hall = po && po.h === undefined && po.floors && A > 3000 && /civic|entertainment|religious/.test(po.subtype), h = hall ? po.floors * 5.5 : +p.render_height || 0, mh = +p.render_min_height || (po?.class === 'roof' && h > 3 ? h - .5 : 0); // palaces and halls count storeys of five metres and more; a `roof` stands on posts
+      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh && !p.o?.mapH; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (p.hide_3d) { outer.push(o); continue; } if (!o.unk && A > 45) known.push(o); L.push(o);
     }
+  }
+  // The map hides an outline as soon as anything inside it is mapped as a part, though the parts may be only its towers or a dome (the Louvre).
+  // Keep the outline when the parts leave more than two fifths of it open; a hair lower, so that a part of equal height wins.
+  const parts = L.length; for (const o of outer) {
+    const b = o.box, near = []; for (let i = 0; i < parts; i++) { const q = L[i], c = q.box; if (q.mh < 6 && c[0] < b[2] && c[2] > b[0] && c[1] < b[3] && c[3] > b[1]) near.push(q); }
+    let n = 0, free = 0; for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) { const x = b[0] + (b[2] - b[0]) * (i + .5) / 12, z = b[1] + (b[3] - b[1]) * (j + .5) / 12; if (!inPoly(o.rings, x, z)) continue; n++; if (!near.some(q => inPoly(q.rings, x, z))) free++; }
+    if (free <= n * .4) continue; if (!o.unk) { o.h = Math.max(3, o.h - .2); if (o.A > 45) known.push(o); } L.push(o);
   }
   // height unknown (more than half of all houses): borrow one from the six nearest houses of similar size that have one
   const S = 80, g = new Map(), k = (x, z) => Math.floor(x / S) * 65536 + Math.floor(z / S); for (const o of known) if (!o.mh && o.h < 26) { const q = k(o.cx, o.cz), c = g.get(q); if (c) c.push(o); else g.set(q, [o]); }

@@ -44,6 +44,7 @@ say{who,text,dur} · gunshot{weapon,by} · impact{kind:'wall'|'body'|'car'|'grou
 On foot and cars: vault{car} · dodge · dodged · combo · cover{low} · jolt and crash hurt the driver · ejected · smash (window) · carAlarm · owner (runs out) · armed{ped,clerk} · roadblock · officersOut · weather{from,to}
 dispatch{text,why:'call'|'seen'|'lost',street,dir,car,color,stars}: police radio, free roam only, built from `wanted.known`; car and color are null until somebody has seen them.
 encounter{kind,phase:'start'|'ride'|'done'|'kept'|'missed'|'failed',pay} · ownCarStolen{vehicle}
+nearMiss{combo,pay} · stunt{secs,metres,pay} · copCarStolen{vehicle,stars,count}: the car has a tracker, a dispatch with why 'tracker' every 20 s until the player gets out.
 
 ## Free roam anywhere
 ```js

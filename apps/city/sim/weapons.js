@@ -16,7 +16,7 @@ export const slotOf = (id, ammo) => { const w = WEAPONS[id]; return { id, name: 
 const hit = { t: 0, kind: '', o: null, x: 0, y: 0, z: 0, head: false, glass: false };
 /** Casts one bullet; returns a shared hit record. */
 export function cast(sim, ox, oy, oz, dx, dy, dz, range, self, selfCar) {
-  hit.o = null; hit.head = hit.glass = false; let t = sim.env.ray(ox, oz, ox + dx * range, oz + dz * range, oy, dy * range); hit.kind = t <= 1 ? 'wall' : 'none'; if (t > 1) t = 1; if (dy < -1e-4) { const g = ((sim.state.player.y ?? 0) - 0.05 - oy) / (dy * range); if (g > 0 && g < t) { t = g; hit.kind = 'ground'; } }
+  hit.o = null; hit.head = hit.glass = false; let t = sim.env.ray(ox, oz, ox + dx * range, oz + dz * range, oy, dy * range); hit.kind = t > 1 ? 'none' : sim.env.rayGround ? 'ground' : 'wall'; if (t > 1) t = 1; if (dy < -1e-4 && (!sim.live || Math.abs(sim.state.player.y - sim.env.bare(sim.state.player.x, sim.state.player.z)) > 1)) { const g = ((sim.state.player.y ?? 0) - 0.05 - oy) / (dy * range); if (g > 0 && g < t) { t = g; hit.kind = 'ground'; } }
   const H = Math.hypot(dx, dz) || 1, ux = dx / H, uz = dz / H, L = range * H, R = L * t * 0.5 + 6, mx = ox + ux * L * t * 0.5, mz = oz + uz * L * t * 0.5;
   const body = (o) => { const px = o.x - ox, pz = o.z - oz, f = px * ux + pz * uz, k = f / L; if (f < 0.2 || k >= t) return; const l = Math.abs(px * -uz + pz * ux); if (l > 0.36) return; const hy = oy + dy * range * k - o.y, low = o.crouch; if (hy < 0 || hy > (low ? 1.25 : 1.85)) return; t = k; hit.kind = 'body'; hit.o = o; hit.head = hy > (low ? 0.95 : 1.5) && l < 0.2; };
   let c = sim.peds.hash.query(mx, mz, R), out = sim.peds.hash.out; for (let i = 0; i < c; i++) { const p = out[i]; if (p !== self && p._st !== 'dead' && !p._inCar) body(p); }
