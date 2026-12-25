@@ -1,0 +1,385 @@
+// Road network for the game: lanes, junction connectors, signals, sidewalks and an own A* — built lazily from the router's raw graph.
+import { clamp, headingOf, wrap, dist, hash32, segHit, PI } from './util.js';
+
+export const LANE_W = 3.3;
+export const CLS = { motorway: 0, trunk: 1, primary: 2, secondary: 3, tertiary: 4, residential: 5, service: 6 };
+// target moving cars per 100 m of one direction, by class
+export const DENSITY = [1.5, 1.6, 1.5, 1.2, 0.9, 0.35, 0.08];
+export const PED_DENSITY = [0, 0.1, 0.9, 1.0, 1.0, 0.55, 0.15];
+const GREEN_A = 17, GREEN_B = 12, YELLOW = 3.2, ALLRED = 1.8;
+export const CYCLE = GREEN_A + GREEN_B + 2 * (YELLOW + ALLRED);
+export const RED = 0, AMBER = 1, GREEN = 2;
+
+function densify(xs, zs, m) { const a = [xs[0]], b = [zs[0]]; for (let i = 1; i < xs.length; i++) { const d = Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]), k = Math.max(1, Math.ceil(d / m)); for (let j = 1; j <= k; j++) { a.push(xs[i - 1] + ((xs[i] - xs[i - 1]) * j) / k); b.push(zs[i - 1] + ((zs[i] - zs[i - 1]) * j) / k); } } return [a, b]; }
+let pathId = 1;
+/** A polyline followed by cars or peds, with arc length. */
+export class Path {
+  constructor(kind, xs, zs) {
+    this.id = pathId++; this.kind = kind; // 0 lane, 1 connector
+    const n = xs.length; this.n = n;
+    this.x = Float32Array.from(xs); this.z = Float32Array.from(zs); this.y = new Float32Array(n); this.cum = new Float32Array(n);
+    for (let i = 1; i < n; i++) this.cum[i] = this.cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
+    this.len = Math.max(0.01, this.cum[n - 1]);
+    this.edge = -1; this.lane = 0; this.node = -1; this.next = null; this.conf = null; this.cars = []; this.speed = 10; this.turn = 0; this.level = 0; this.resv = 0; this.to = null; this.from = null; this.touched = 0;
+  }
+  /** Position at s written into o.{px,py,pz,ph}; o.seg is a search hint. */
+  at(s, o) {
+    const c = this.cum, n = this.n; let i = o.seg; if (i >= n - 1 || i < 0) i = 0;
+    while (i > 0 && c[i] > s) i--;
+    while (i < n - 2 && c[i + 1] < s) i++;
+    o.seg = i;
+    const d = c[i + 1] - c[i], t = d > 1e-6 ? (s - c[i]) / d : 0;
+    const dx = this.x[i + 1] - this.x[i], dz = this.z[i + 1] - this.z[i];
+    o.px = this.x[i] + dx * t; o.pz = this.z[i] + dz * t; o.py = this.y[i] + (this.y[i + 1] - this.y[i]) * t;
+    // heading interpolated near vertices so cars do not snap round corners
+    let h = headingOf(dx, dz);
+    if (t > 0.5 && i < n - 2) h += wrap(headingOf(this.x[i + 2] - this.x[i + 1], this.z[i + 2] - this.z[i + 1]) - h) * (t - 0.5);
+    else if (t < 0.5 && i > 0) h += wrap(headingOf(this.x[i] - this.x[i - 1], this.z[i] - this.z[i - 1]) - h) * (0.5 - t);
+    o.ph = h; return o;
+  }
+}
+
+export class RoadNet {
+  constructor(graph, ground) {
+    this.g = graph; this.ground = ground;
+    const E = graph.edgeCount, N = graph.nodeCount;
+    this.cls = new Uint8Array(E);
+    const cmap = graph.classNames.map((c) => { const b = String(c).replace(/_link$/, ''); return CLS[b] ?? (b === 'unclassified' || b === 'living_street' ? 5 : 6); });
+    for (let e = 0; e < E; e++) this.cls[e] = cmap[graph.edgeClass[e]];
+    this._sq = new Float32Array(E); this.stale = []; this.si = 0; this._geom = new Array(E); this._lanes = new Array(E); this._next = new Array(E); this._trims = new Float32Array(E * 2).fill(-1);
+    this.nx = new Float32Array(N); this.nz = new Float32Array(N);
+    for (let i = 0; i < N; i++) { this.nx[i] = graph.nodeXY[i * 2]; this.nz[i] = -graph.nodeXY[i * 2 + 1]; }
+    // incoming adjacency
+    const fi = (this.firstIn = new Uint32Array(N + 1)); for (let e = 0; e < E; e++) fi[graph.edgeTo[e] + 1]++;
+    for (let i = 0; i < N; i++) fi[i + 1] += fi[i];
+    this.inEdges = new Uint32Array(E); const c = fi.slice(0, N); for (let e = 0; e < E; e++) this.inEdges[c[graph.edgeTo[e]]++] = e;
+    this._index(); this._signals();
+    this._walk = new Map(); this._ends = new Map();
+    // A*
+    this.gs = new Float32Array(E); this.par = new Int32Array(E); this.stamp = new Uint32Array(E); this.closed = new Uint32Array(E); this.gen = 0;
+    this.heap = new Int32Array(8192); this.hk = new Float32Array(8192); this.hn = 0;
+    this._s = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 };
+  }
+  /** Centreline of an edge as Float32Array of x,z in travel direction. */
+  geom(e) {
+    let p = this._geom[e]; if (p) return p;
+    const s = this.g.geom(e), out = []; 
+    for (let i = 0; i < s.length; i += 2) { const x = s[i], z = -s[i + 1], n = out.length; if (n && Math.hypot(x - out[n - 2], z - out[n - 1]) < 0.05) continue; out.push(x, z); }
+    if (out.length < 4) { const f = this.g.edgeFrom[e], t = this.g.edgeTo[e]; out.length = 0; out.push(this.nx[f], this.nz[f], this.nx[t] + (f === t ? 0.1 : 0), this.nz[t] + 0.01); }
+    return (this._geom[e] = Float32Array.from(out));
+  }
+  oneway(e) { return this.g.edgeReverse[e] < 0; }
+  lanes(e) { return Math.max(1, Math.min(6, this.g.edgeLanes[e])); }
+  /** Distance from centreline to kerb on the right-hand side of the travel direction. */
+  halfR(e) { const n = this.lanes(e); return this.oneway(e) ? (n * LANE_W) / 2 + (n === 1 ? 0.8 : 0.3) : n * LANE_W + 0.2; }
+  halfL(e) { const r = this.g.edgeReverse[e]; return r < 0 ? this.halfR(e) : this.halfR(r); }
+  laneOffset(e, l) { const n = this.lanes(e); return (this.oneway(e) ? (l - (n - 1) / 2) * LANE_W : (l + 0.5) * LANE_W) * this.squeeze(e); }
+  /** Parallel carriageways mapped closer together than their lanes need: narrow both so that cars do not overlap. */
+  squeeze(e) {
+    let q = this._sq[e]; if (q) return q; q = 1; const g = this.g, p = this.geom(e), n = p.length; if (g.edgeLen[e] > 12) {
+      const rev = g.edgeReverse[e], w = this.oneway(e) ? this.halfR(e) - 0.3 : this.halfR(e);
+      for (let k = 0; k < 3; k++) {
+        const i = Math.min(n - 4, (((n / 2 - 1) * k) / 3 | 0) * 2), t = k === 1 ? 0.5 : 0.35 + k * 0.15, dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], x = p[i] + dx * t, z = p[i + 1] + dz * t, h = headingOf(dx, dz), C = this.icell, c = Math.floor((z - this.iz0) / C) * this.iw + Math.floor((x - this.ix0) / C);
+        for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) {
+          const o = this.segE[j]; if (o === e || o === rev || g.edgeLevel[o] !== g.edgeLevel[e] || this.cls[o] > 5) continue; const ax = this.segA[j * 4], az = this.segA[j * 4 + 1], ex = this.segA[j * 4 + 2] - ax, ez = this.segA[j * 4 + 3] - az, L = ex * ex + ez * ez; if (L < 9) continue; const s = ((x - ax) * ex + (z - az) * ez) / L; if (s < 0 || s > 1 || Math.abs(Math.sin(headingOf(ex, ez) - h)) > 0.12) continue;
+          const qx = ax + ex * s - x, qz = az + ez * s - z, d = Math.hypot(qx, qz); if (d < 1) continue; const right = qx * -dz + qz * dx > 0; if (!right && !this.oneway(e)) continue; const same = ex * dx + ez * dz > 0, back = right === same ? this.halfL(o) : this.halfR(o), need = w + (this.oneway(o) || back === this.halfR(o) ? back : back); if (d < need) q = Math.min(q, Math.max(0.55, d / need));
+        }
+      }
+    } this._sq[e] = q; return q;
+  }
+
+  // ---- segment index (static hash in CSR form) -------------------------------------------------
+  _index() {
+    const g = this.g, C = (this.icell = 40); let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+    for (let i = 0; i < g.nodeCount; i++) { x0 = Math.min(x0, this.nx[i]); x1 = Math.max(x1, this.nx[i]); z0 = Math.min(z0, this.nz[i]); z1 = Math.max(z1, this.nz[i]); }
+    x0 -= 200; z0 -= 200; x1 += 200; z1 += 200; this.ix0 = x0; this.iz0 = z0; this.iw = Math.ceil((x1 - x0) / C); this.ih = Math.ceil((z1 - z0) / C);
+    this.bounds = { x0, z0, x1, z1 };
+    const W = this.iw, H = this.ih, cnt = new Uint32Array(W * H + 1), se = [], si = [], sc = [];
+    for (let e = 0; e < g.edgeCount; e++) {
+      const r = g.edgeReverse[e]; if (r >= 0 && r < e) continue; // one direction only
+      const p = g.geom(e);
+      for (let i = 0; i + 3 < p.length; i += 2) {
+        const ax = p[i], az = -p[i + 1], bx = p[i + 2], bz = -p[i + 3];
+        const cx0 = Math.max(0, Math.floor((Math.min(ax, bx) - 12 - x0) / C)), cx1 = Math.min(W - 1, Math.floor((Math.max(ax, bx) + 12 - x0) / C)), cz0 = Math.max(0, Math.floor((Math.min(az, bz) - 12 - z0) / C)), cz1 = Math.min(H - 1, Math.floor((Math.max(az, bz) + 12 - z0) / C));
+        for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) { se.push(e); si.push(i); sc.push(cz * W + cx); cnt[cz * W + cx + 1]++; }
+      }
+    }
+    for (let i = 0; i < W * H; i++) cnt[i + 1] += cnt[i];
+    this.cellStart = cnt; const cur = cnt.slice(0, W * H), n = se.length;
+    this.segE = new Uint32Array(n); this.segA = new Float32Array(n * 4);
+    for (let k = 0; k < n; k++) { const j = cur[sc[k]]++; const p = g.geom(se[k]), i = si[k]; this.segE[j] = se[k]; this.segA[j * 4] = p[i]; this.segA[j * 4 + 1] = -p[i + 1]; this.segA[j * 4 + 2] = p[i + 2]; this.segA[j * 4 + 3] = -p[i + 3]; }
+    this._seen = new Uint32Array(g.edgeCount); this._seenGen = 0; this.near = [];
+  }
+  /** Nearest road edge (direction chosen by heading if given). Result object reused: {edge,d,x,z,h,side}. maxCls limits class. */
+  nearest(x, z, maxD, res, heading = null, maxCls = 6, level = null) {
+    const C = this.icell, r = Math.max(maxD - 12, 0); let best = maxD, be = -1, bx = 0, bz = 0, bh = 0, bs = 0;
+    const cx0 = Math.max(0, Math.floor((x - r - this.ix0) / C)), cx1 = Math.min(this.iw - 1, Math.floor((x + r - this.ix0) / C)), cz0 = Math.max(0, Math.floor((z - r - this.iz0) / C)), cz1 = Math.min(this.ih - 1, Math.floor((z + r - this.iz0) / C));
+    for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+      const c = cz * this.iw + cx;
+      for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) {
+        const e = this.segE[j]; if (this.cls[e] > maxCls || (level !== null && this.g.edgeLevel[e] !== level)) continue;
+        const ax = this.segA[j * 4], az = this.segA[j * 4 + 1], dx = this.segA[j * 4 + 2] - ax, dz = this.segA[j * 4 + 3] - az, L = dx * dx + dz * dz;
+        const t = L > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / L, 0, 1) : 0, qx = ax + dx * t, qz = az + dz * t, d = Math.hypot(x - qx, z - qz);
+        if (d < best) { best = d; be = e; bx = qx; bz = qz; bh = headingOf(dx, dz); bs = (x - qx) * -dz + (z - qz) * dx; }
+      }
+    }
+    res.edge = be; if (be < 0) return false;
+    const rev = this.g.edgeReverse[be];
+    if (rev >= 0 && heading !== null && Math.cos(heading - bh) < 0) { res.edge = rev; bh = wrap(bh + PI); bs = -bs; }
+    else if (rev >= 0 && heading === null && bs < 0) { res.edge = rev; bh = wrap(bh + PI); bs = -bs; }
+    res.d = best; res.x = bx; res.z = bz; res.h = bh; res.side = bs; return true;
+  }
+  /** Road surface under a point. Picks the highest deck not above y+1.6. res: {edge, h, on}. */
+  surface(x, z, y, res) {
+    const cx = Math.floor((x - this.ix0) / this.icell), cz = Math.floor((z - this.iz0) / this.icell); res.edge = -1; res.on = false; res.level = 0;
+    if (cx < 0 || cz < 0 || cx >= this.iw || cz >= this.ih) return false;
+    const c = cz * this.iw + cx, g = this.g; let bl = -1e9;
+    for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) {
+      const e = this.segE[j], ax = this.segA[j * 4], az = this.segA[j * 4 + 1], dx = this.segA[j * 4 + 2] - ax, dz = this.segA[j * 4 + 3] - az, L = dx * dx + dz * dz;
+      const t = L > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / L, 0, 1) : 0, ex = x - ax - dx * t, ez = z - az - dz * t, d2 = ex * ex + ez * ez;
+      const right = ex * -dz + ez * dx > 0, hw = (right ? this.halfR(e) : this.halfL(e)) + 0.5;
+      if (d2 > hw * hw) continue;
+      const lv = g.edgeLevel[e]; if (lv < 0) continue;
+      if (lv > 0) { const gy = this.ground.height(x, z, lv); if (gy > y + 1.6 || gy <= bl) continue; bl = gy; res.edge = e; res.level = lv; res.on = true; }
+      else if (bl < -1e8) { bl = -1e8; res.edge = e; res.level = 0; res.on = true; }
+    }
+    return res.on;
+  }
+  /** Edges with any segment within the cells touched by radius r; fills this.near (deduplicated, both directions). */
+  edgesNear(x, z, r) {
+    const C = this.icell, out = this.near; out.length = 0; const gen = ++this._seenGen;
+    const cx0 = Math.max(0, Math.floor((x - r - this.ix0) / C)), cx1 = Math.min(this.iw - 1, Math.floor((x + r - this.ix0) / C)), cz0 = Math.max(0, Math.floor((z - r - this.iz0) / C)), cz1 = Math.min(this.ih - 1, Math.floor((z + r - this.iz0) / C));
+    for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) {
+      const c = cz * this.iw + cx;
+      for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) { const e = this.segE[j]; if (this._seen[e] === gen) continue; this._seen[e] = gen; out.push(e); const rv = this.g.edgeReverse[e]; if (rv >= 0) { this._seen[rv] = gen; out.push(rv); } }
+    }
+    return out;
+  }
+
+  // ---- junctions --------------------------------------------------------------------------------
+  /** Legal following edges; U-turns only at dead ends. */
+  next(e) {
+    let n = this._next[e]; if (n) return n;
+    n = Array.from(this.g.allowedNext(e)); const rev = this.g.edgeReverse[e], f = n.filter((k) => k !== rev);
+    if (f.length) n = f; else if (rev >= 0) n = [rev]; else n = [];
+    return (this._next[e] = n);
+  }
+  roadsAt(node) { // distinct undirected roads
+    const g = this.g; let c = 0;
+    for (let i = g.firstOut[node]; i < g.firstOut[node + 1]; i++) c++;
+    for (let i = this.firstIn[node]; i < this.firstIn[node + 1]; i++) if (g.edgeReverse[this.inEdges[i]] < 0) c++;
+    return c;
+  }
+  /** How much of edge e is cut away at its end (at=1) or start (at=0) to make room for the junction. */
+  trim(e, at) {
+    const k = e * 2 + at; if (this._trims[k] >= 0) return this._trims[k];
+    const g = this.g, node = at ? g.edgeTo[e] : g.edgeFrom[e]; let need = 0.6; const rev = g.edgeReverse[e];
+    const p = this.geom(e), n = p.length, h = at ? headingOf(p[n - 2] - p[n - 4], p[n - 1] - p[n - 3]) : headingOf(p[0] - p[2], p[1] - p[3]); // pointing into the node
+    const deg = this.roadsAt(node);
+    const visit = (o, hOut) => { // hOut: heading leaving the node
+      if (o === e || o === rev) return; const a = Math.abs(wrap(hOut - h)), w = Math.max(this.halfR(o), this.halfL(o));
+      if (deg <= 2) need = Math.max(need, Math.min(9, Math.tan(Math.min(a, 2.4) / 2) * Math.max(this.halfR(e), 3)));
+      else { const s = Math.abs(Math.sin(a)); if (a < 0.5) return; if (Math.abs(a - PI) < 0.35) return; need = Math.max(need, Math.min(16, w / Math.max(0.6, s) + 1.2)); }
+    };
+    for (let i = g.firstOut[node]; i < g.firstOut[node + 1]; i++) { const o = g.outEdges[i], q = this.geom(o); visit(o, headingOf(q[2] - q[0], q[3] - q[1])); }
+    for (let i = this.firstIn[node]; i < this.firstIn[node + 1]; i++) { const o = this.inEdges[i]; if (g.edgeReverse[o] >= 0) continue; const q = this.geom(o), m = q.length; visit(o, headingOf(q[m - 4] - q[m - 2], q[m - 3] - q[m - 1])); }
+    if (this.sigOf[node] >= 0 && deg > 2) need += 2.5; // room for the crosswalk
+    const L = this.length(e); return (this._trims[k] = Math.min(need, L * 0.42));
+  }
+  length(e) { const p = this.geom(e); let L = 0; for (let i = 2; i < p.length; i += 2) L += Math.hypot(p[i] - p[i - 2], p[i + 1] - p[i - 1]); return L; }
+  /** Offset polyline to the right by off, trimmed by a at the start, b at the end. */
+  offset(e, off, a, b) {
+    const p = this.geom(e), n = p.length / 2, L = this.length(e), xs = [], zs = []; let s = 0; const end = L - b;
+    const push = (x, z, nx, nz) => { xs.push(x + nx * off); zs.push(z + nz * off); };
+    for (let i = 0; i < n - 1; i++) {
+      const ax = p[i * 2], az = p[i * 2 + 1], bx = p[i * 2 + 2], bz = p[i * 2 + 3], d = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / d, uz = (bz - az) / d, nx = -uz, nz = ux;
+      const s1 = s + d;
+      if (!xs.length && a < s1 + 1e-6) push(ax + ux * (a - s), az + uz * (a - s), nx, nz);
+      if (s1 >= end - 1e-6) { push(ax + ux * (end - s), az + uz * (end - s), nx, nz); break; }
+      if (xs.length && i < n - 2 && s1 > a + 0.05 && s1 < end - 0.05) {
+        const cx = p[i * 2 + 4] - bx, cz = p[i * 2 + 5] - bz, dl = Math.hypot(cx, cz) || 1, mx = nx - cz / dl, mz = nz + cx / dl, ml = Math.hypot(mx, mz) || 1, c = Math.max(0.5, (mx * nx + mz * nz) / ml);
+        push(bx, bz, mx / ml / c, mz / ml / c);
+      }
+      s = s1;
+    }
+    if (xs.length < 2) { xs.push(xs[0] + 0.05); zs.push(zs[0]); }
+    // an offset curve can fold back on tight bends; drop points which go backwards
+    for (let i = 1; i < xs.length - 1; i++) { const k = Math.min(i, n - 1); const dx = xs[i] - xs[i - 1], dz = zs[i] - zs[i - 1]; const ex = xs[i + 1] - xs[i - 1], ez = zs[i + 1] - zs[i - 1]; if (dx * ex + dz * ez < 0) { xs.splice(i, 1); zs.splice(i, 1); i = Math.max(0, i - 2); } }
+    return [xs, zs];
+  }
+  /** Heights come from streamed world cells; paths built before their cells arrive are repaired later. */
+  _heights(p, lv) { const G = this.ground; if (G.ready && !(G.ready(p.x[0], p.z[0]) && G.ready(p.x[p.n - 1], p.z[p.n - 1]))) { p.stale = true; this.stale.push(p); return; } p.stale = false; if (p.kind === 2 && this.fixWalk) this.fixWalk(p); for (let i = 0; i < p.n; i++) p.y[i] = this.ground.height(p.x[i], p.z[i], lv); }
+  lane(e, l) {
+    const a = (this._lanes[e] ??= []); if (a[l]) return a[l];
+    const [xs, zs] = this.offset(e, this.laneOffset(e, l), this.trim(e, 0), this.trim(e, 1));
+    // densify bridges so that vertical curves are followed
+    const lv = this.g.edgeLevel[e];
+    if (lv > 0 || this.length(e) > 60) for (let i = 0; i < xs.length - 1; i++) { const d = Math.hypot(xs[i + 1] - xs[i], zs[i + 1] - zs[i]); if (d > 24) { const k = Math.ceil(d / 20), nx = [], nz = []; for (let j = 1; j < k; j++) { nx.push(xs[i] + ((xs[i + 1] - xs[i]) * j) / k); nz.push(zs[i] + ((zs[i + 1] - zs[i]) * j) / k); } xs.splice(i + 1, 0, ...nx); zs.splice(i + 1, 0, ...nz); i += k - 1; } }
+    const p = new Path(0, xs, zs); p.edge = e; p.lane = l; p.node = this.g.edgeTo[e]; p.level = lv; p.speed = Math.max(4, this.g.edgeSpeed[e]); this._heights(p, lv); return (a[l] = p);
+  }
+  repair(max) { const L = this.stale; for (let k = 0; k < max && L.length; k++) { this.si = (this.si + 1) % L.length; const p = L[this.si]; if (p.kind === 1) { if (!p.from.stale && !p.to.stale) { p.stale = false; for (let i = 0; i < p.n; i++) p.y[i] = p.from.y[p.from.n - 1] + (p.to.y[0] - p.from.y[p.from.n - 1]) * (i / (p.n - 1)); } } else { L[this.si] = L[L.length - 1]; L.length--; this._heights(p, p.level); continue; } if (!p.stale) { L[this.si] = L[L.length - 1]; L.length--; } } }
+  /** Connectors leaving a lane: one per legal next edge reachable from it. */
+  connectors(p) {
+    if (p.next) return p.next;
+    const out = (p.next = []), e = p.edge, n = this.lanes(e), l = p.lane, nx = this.next(e), h0 = headingOf(p.x[p.n - 1] - p.x[p.n - 2], p.z[p.n - 1] - p.z[p.n - 2]);
+    const cand = nx.map((k) => { const q = this.geom(k), h = headingOf(q[2] - q[0], q[3] - q[1]); return { k, a: wrap(h - h0) }; });
+    // straightest continuation gets every lane
+    let best = null; for (const c of cand) if (!best || Math.abs(c.a) < Math.abs(best.a)) best = c;
+    for (const c of cand) {
+      const m = this.lanes(c.k), turn = c === best && Math.abs(c.a) < 0.9 ? 0 : c.a < -2.7 || c.a > 2.7 ? 2 : c.a < -0.45 ? -1 : c.a > 0.45 ? 1 : 0; let ok, t;
+      if (n === 1) { ok = true; t = turn === 1 ? m - 1 : turn === 0 ? Math.min(m - 1, m >> 1) : 0; }
+      else if (turn === 0) { ok = true; t = n <= m ? l : Math.min(l, m - 1); if (Math.abs(c.a) > 0.2 && c !== best) ok = c.a > 0 ? l === n - 1 : l === 0; if (n > m && l >= m && cand.length > 1 && c !== best) ok = false; }
+      else if (turn === 1) { ok = l === n - 1; t = m - 1; }
+      else { ok = l === 0; t = 0; }
+      if (!ok) continue;
+      out.push(this._connector(p, this.lane(c.k, t), turn, Math.abs(c.a)));
+    }
+    if (!out.length && best) out.push(this._connector(p, this.lane(best.k, Math.min(l, this.lanes(best.k) - 1)), 0, Math.abs(best.a)));
+    return out;
+  }
+  _connector(a, b, turn, ang) {
+    const x0 = a.x[a.n - 1], z0 = a.z[a.n - 1], x3 = b.x[0], z3 = b.z[0], h0 = headingOf(x0 - a.x[a.n - 2], z0 - a.z[a.n - 2]), h1 = headingOf(b.x[1] - x3, b.z[1] - z3), d = Math.hypot(x3 - x0, z3 - z0), k = turn === 2 ? Math.max(5, d) : d * (ang > 0.2 ? 0.4 : 0.33);
+    const x1 = x0 + Math.sin(h0) * k, z1 = z0 - Math.cos(h0) * k, x2 = x3 - Math.sin(h1) * k, z2 = z3 + Math.cos(h1) * k, n = d < 2 && ang < 0.3 ? 2 : ang < 0.15 ? 3 : 10, xs = [], zs = [];
+    for (let i = 0; i < n; i++) { const t = i / (n - 1), u = 1 - t, A = u * u * u, B = 3 * u * u * t, C = 3 * u * t * t, D = t * t * t; xs.push(A * x0 + B * x1 + C * x2 + D * x3); zs.push(A * z0 + B * z1 + C * z2 + D * z3); }
+    const c = new Path(1, xs, zs); c.edge = a.edge; c.lane = a.lane; c.node = a.node; c.from = a; c.to = b; c.turn = turn; c.level = Math.max(a.level, b.level);
+    for (let i = 0; i < n; i++) c.y[i] = a.y[a.n - 1] + (b.y[0] - a.y[a.n - 1]) * (i / (n - 1));
+    // corner speed from radius: lateral 2.6 m/s2
+    const R = ang > 0.12 ? c.len / ang : 1e4; if (a.stale || b.stale) { c.stale = true; this.stale.push(c); } c.speed = clamp(Math.sqrt(2.6 * R), 3.2, Math.min(a.speed, b.speed)); c.ang = ang; return c;
+  }
+  /** Conflicting connectors at the same node (crossing or merging). Lazily computed: array of connector paths. */
+  conflicts(c) {
+    if (c.conf) return c.conf; const out = (c.conf = []), node = c.node; let roads = this.roadsAt(node);
+    if (roads <= 2 && this.firstIn[node + 1] - this.firstIn[node] <= 1) { this._mergeConf(c, c.edge, out); return out; }
+    for (let i = this.firstIn[node]; i < this.firstIn[node + 1]; i++) this._mergeConf(c, this.inEdges[i], out);
+    // dual carriageways and staggered junctions: movements at neighbouring nodes can cross ours too
+    const g = this.g, near = [node]; for (let q = 0; q < near.length && near.length < 9; q++) { const u = near[q], add = (e, v) => { if (g.edgeLen[e] < 30 && !near.includes(v) && dist(this.nx[v], this.nz[v], this.nx[node], this.nz[node]) < 34) near.push(v); }; for (let i = g.firstOut[u]; i < g.firstOut[u + 1]; i++) add(g.outEdges[i], g.edgeTo[g.outEdges[i]]); for (let i = this.firstIn[u]; i < this.firstIn[u + 1]; i++) add(this.inEdges[i], g.edgeFrom[this.inEdges[i]]); }
+    for (let q = 1; q < near.length; q++) for (let i = this.firstIn[near[q]]; i < this.firstIn[near[q] + 1]; i++) { const e = this.inEdges[i]; if (e !== c.edge && e !== c.to.edge && g.edgeLevel[e] === c.level) this._mergeConf(c, e, out, true); }
+    return out;
+  }
+  _mergeConf(c, e, out, far = false) {
+    for (let l = 0; l < this.lanes(e); l++) {
+      if (e === c.edge && l === c.lane) continue;
+      for (const o of this.connectors(this.lane(e, l))) {
+        if (o.to === c.to) { out.push(o); continue; } if (far && (o.n < 4 && o.len < 4 || o.to === c.from)) continue;
+        if (e === c.edge && o.turn === c.turn) continue;
+        // Vehicles have width: sample distances
+        let hit = false;
+        for (let i = 0; i < c.n - 1 && !hit; i++) for (let j = 0; j < o.n - 1; j++) if (segHit(c.x[i], c.z[i], c.x[i + 1], c.z[i + 1], o.x[j], o.z[j], o.x[j + 1], o.z[j + 1]) >= 0) { hit = true; break; }
+        if (!hit && !far) for (let i = 1; i < c.n - 1 && !hit; i++) for (let j = 1; j < o.n - 1; j++) if ((c.x[i] - o.x[j]) ** 2 + (c.z[i] - o.z[j]) ** 2 < 4) { hit = true; break; }
+        if (hit) out.push(o);
+      }
+    }
+  }
+
+  /** Distance along connector c at which connector q (from the same lane) is a car's width away. */
+  forkAt(c, q) { const a = { seg: 0 }, b = { seg: 0 }; let s = 0; const m = Math.min(c.len, q.len); for (; s < m; s += 0.5) { c.at(s, a); q.at(s, b); if ((a.px - b.px) ** 2 + (a.pz - b.pz) ** 2 > 5.3) break; } (c.fork ??= new Map()).set(q, s); return s; }
+
+  // ---- signals ----------------------------------------------------------------------------------
+  _signals() {
+    const g = this.g, N = g.nodeCount, so = (this.sigOf = new Int32Array(N).fill(-1)), cl = (this.clusters = []);
+    for (let s = 0; s < N; s++) {
+      if (!g.nodeSignal[s] || so[s] >= 0) continue;
+      const id = cl.length, nodes = [s]; so[s] = id;
+      for (let q = 0; q < nodes.length && nodes.length < 14; q++) { // connected through short links
+        const u = nodes[q];
+        for (let i = g.firstOut[u]; i < g.firstOut[u + 1]; i++) { const e = g.outEdges[i], v = g.edgeTo[e]; if (so[v] < 0 && g.edgeLen[e] < 32 && dist(this.nx[v], this.nz[v], this.nx[s], this.nz[s]) < 48 && (g.nodeSignal[v] || g.edgeLen[e] < 20) && this.roadsAt(v) > 2) { so[v] = id; nodes.push(v); } }
+        for (let i = this.firstIn[u]; i < this.firstIn[u + 1]; i++) { const e = this.inEdges[i], v = g.edgeFrom[e]; if (so[v] < 0 && g.edgeLen[e] < 32 && dist(this.nx[v], this.nz[v], this.nx[s], this.nz[s]) < 48 && (g.nodeSignal[v] || g.edgeLen[e] < 20) && this.roadsAt(v) > 2) { so[v] = id; nodes.push(v); } }
+      }
+      cl.push({ id, nodes, offset: hash32(s + 7) % 1000 / 1000 * CYCLE, x: this.nx[s], z: this.nz[s], heads: null });
+    }
+    this.phase = new Int8Array(g.edgeCount).fill(-1); // -1 not signalised, 0 main, 1 cross, 2 internal
+    for (const c of cl) {
+      let bx = 0, bz = 0; const inc = [];
+      for (const u of c.nodes) for (let i = this.firstIn[u]; i < this.firstIn[u + 1]; i++) {
+        const e = this.inEdges[i]; if (so[g.edgeFrom[e]] === c.id) { this.phase[e] = 2; continue; }
+        const p = this.geom(e), n = p.length; let j = n - 4; while (j > 0 && Math.hypot(p[n - 2] - p[j], p[n - 1] - p[j + 1]) < 8) j -= 2;
+        const h = headingOf(p[n - 2] - p[j], p[n - 1] - p[j + 1]), w = [4, 6, 5, 4, 3, 1, 0.5][this.cls[e]] * this.lanes(e); inc.push(e, h); bx += Math.cos(2 * h) * w; bz += Math.sin(2 * h) * w;
+      }
+      const ax = Math.atan2(bz, bx) / 2; let zero = 0;
+      for (let i = 0; i < inc.length; i += 2) { const ph = Math.abs(Math.cos(inc[i + 1] - ax)) > 0.7 ? 0 : 1; this.phase[inc[i]] = ph; if (!ph) zero++; }
+      c.inc = inc; c.single = zero === inc.length / 2 && inc.length <= 4;
+    }
+  }
+  /** Colour for an approach edge at sim time t (seconds). GREEN if unsignalised. */
+  signal(e, t) {
+    const ph = this.phase[e]; if (ph < 0 || ph === 2) return GREEN; const c = this.clusters[this.sigOf[this.g.edgeTo[e]]];
+    return this.sigColour(c, ph, t);
+  }
+  sigColour(c, ph, t) {
+    let u = (t + c.offset) % CYCLE; if (ph === 1) { u -= GREEN_A + YELLOW + ALLRED; if (u < 0) return RED; return u < GREEN_B ? GREEN : u < GREEN_B + YELLOW ? AMBER : RED; }
+    return u < GREEN_A ? GREEN : u < GREEN_A + YELLOW ? AMBER : RED;
+  }
+  /** Signal heads (for rendering), created once per cluster. */
+  heads(c) {
+    if (c.heads) return c.heads; c.heads = [];
+    for (let i = 0; i < c.inc.length; i += 2) {
+      const e = c.inc[i], n = this.lanes(e), p = this.lane(e, n - 1), h = headingOf(p.x[p.n - 1] - p.x[p.n - 2], p.z[p.n - 1] - p.z[p.n - 2]), r = this.halfR(e) - this.laneOffset(e, n - 1) + 0.8;
+      c.heads.push({ id: e, x: p.x[p.n - 1] + Math.cos(h) * r, y: p.y[p.n - 1], z: p.z[p.n - 1] + Math.sin(h) * r, heading: h, color: RED, state: 'r', phase: this.phase[e], lanes: n, cluster: c.id });
+    }
+    return c.heads;
+  }
+
+  // ---- sidewalks --------------------------------------------------------------------------------
+  hasWalk(e) { const c = this.cls[e]; return c >= 1 && c <= 5 && this.g.edgeLevel[e] >= 0 && this.g.edgeLen[e] > 9 && !(c === 1 && this.g.edgeLevel[e] > 0); }
+  /** Sidewalk on the right of edge e, walked in the travel direction or against it. Cached {path, e, a(node), b(node)}. */
+  walk(e) {
+    if (!this.hasWalk(e)) return null; let w = this._walk.get(e); if (w !== undefined) return w;
+    const off = this.halfR(e) + 1.5, L = this.length(e), ta = Math.min(this.trim(e, 0) + 1.6, L * 0.45), tb = Math.min(this.trim(e, 1) + 1.6, L * 0.45);
+    const [xs, zs] = this.offset(e, off, ta, tb), D = densify(xs, zs, 9), p = new Path(2, D[0], D[1]); p.edge = e; p.level = this.g.edgeLevel[e]; this._heights(p, p.level);
+    w = { path: p, e, a: this.g.edgeFrom[e], b: this.g.edgeTo[e], n: 0 }; this._walk.set(e, w); return w;
+  }
+  /** Sidewalk ends meeting around a node (merging nodes joined by short links). Array of {w, end:0|1, x, z}. */
+  ends(node) {
+    let r = this._ends.get(node); if (r) return r; r = []; const g = this.g, nodes = [node];
+    for (let q = 0; q < nodes.length && nodes.length < 10; q++) {
+      const u = nodes[q], add = (e, v) => { if (g.edgeLen[e] < 28 && !nodes.includes(v) && dist(this.nx[v], this.nz[v], this.nx[node], this.nz[node]) < 40) nodes.push(v); };
+      for (let i = g.firstOut[u]; i < g.firstOut[u + 1]; i++) { const e = g.outEdges[i], w = this.walk(e); if (w) r.push({ w, end: 0, x: w.path.x[0], z: w.path.z[0] }); add(e, g.edgeTo[e]); }
+      for (let i = this.firstIn[u]; i < this.firstIn[u + 1]; i++) { const e = this.inEdges[i], w = this.walk(e); if (w) r.push({ w, end: 1, x: w.path.x[w.path.n - 1], z: w.path.z[w.path.n - 1] }); add(e, g.edgeFrom[e]); }
+    }
+    r.nodes = nodes; this._ends.set(node, r); return r;
+  }
+  /** Does the straight link a→b cross a carriageway at this node? returns the crossed edge or -1. */
+  crossed(node, ax, az, bx, bz) {
+    const g = this.g, ns = this.ends(node).nodes;
+    for (const u of ns) {
+      for (let k = 0; k < 2; k++) {
+        const s = k ? this.firstIn[u] : g.firstOut[u], t = k ? this.firstIn[u + 1] : g.firstOut[u + 1];
+        for (let i = s; i < t; i++) { const e = k ? this.inEdges[i] : g.outEdges[i], p = this.geom(e); for (let j = 0; j + 3 < p.length; j += 2) if (segHit(ax, az, bx, bz, p[j], p[j + 1], p[j + 2], p[j + 3]) >= 0) return e; }
+      }
+    }
+    return -1;
+  }
+
+  // ---- A* over edges (junction graph; Euclidean time heuristic) ---------------------------------
+  /** Fills out[] with edges from e0 (inclusive) to e1 (inclusive). Returns true on success. */
+  route(e0, e1, out, cap = 60000, any = false) {
+    const g = this.g, gen = ++this.gen, tx = this.nx[g.edgeTo[e1]], tz = this.nz[g.edgeTo[e1]], V = 30; out.length = 0; this.hn = 0;
+    this.gs[e0] = 0; this.par[e0] = -1; this.stamp[e0] = gen; this._push(e0, 0); let it = 0;
+    while (this.hn) {
+      const e = this._pop(); if (this.closed[e] === gen) continue; this.closed[e] = gen;
+      if (e === e1) { for (let k = e; k >= 0; k = this.par[k]) out.push(k); out.reverse(); this.iters = it; return true; }
+      if (++it > cap) break; const nx = any ? this._anyNext(e) : this.next(e);
+      for (let i = 0; i < nx.length; i++) {
+        const k = nx[i]; if (this.closed[k] === gen) continue; const c = this.gs[e] + g.edgeLen[k] / Math.min(V, Math.max(3, g.edgeSpeed[k])) + (k === g.edgeReverse[e] ? 8 : 1);
+        if (this.stamp[k] === gen && this.gs[k] <= c) continue; this.stamp[k] = gen; this.gs[k] = c; this.par[k] = e;
+        const v = g.edgeTo[k]; this._push(k, c + dist(this.nx[v], this.nz[v], tx, tz) / V);
+      }
+    }
+    this.iters = it; return false;
+  }
+  _anyNext(e) { const g = this.g, v = g.edgeTo[e], o = (this._an ??= []); o.length = 0; for (let i = g.firstOut[v]; i < g.firstOut[v + 1]; i++) o.push(g.outEdges[i]); return o; }
+  _push(e, k) {
+    if (this.hn === this.heap.length) { const h = new Int32Array(this.hn * 2), q = new Float32Array(this.hn * 2); h.set(this.heap); q.set(this.hk); this.heap = h; this.hk = q; }
+    const H = this.heap, K = this.hk; let i = this.hn++; while (i > 0) { const p = (i - 1) >> 1; if (K[p] <= k) break; H[i] = H[p]; K[i] = K[p]; i = p; } H[i] = e; K[i] = k;
+  }
+  _pop() {
+    const H = this.heap, K = this.hk, r = H[0], e = H[--this.hn], k = K[this.hn], n = this.hn; let i = 0;
+    for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && K[c + 1] < K[c]) c++; if (K[c] >= k) break; H[i] = H[c]; K[i] = K[c]; i = c; } H[i] = e; K[i] = k; return r;
+  }
+  /** Append the drivable centre-of-lane points of an edge list to pts (flat x,z). */
+  lanePoints(edges, pts, inset = 0) {
+    pts.length = 0;
+    for (let k = 0; k < edges.length; k++) { const e = edges[k], n = this.lanes(e), p = this.lane(e, Math.max(0, n - 1 - inset)); for (let i = 0; i < p.n; i++) { const m = pts.length; if (m && Math.hypot(p.x[i] - pts[m - 2], p.z[i] - pts[m - 1]) < 1) continue; pts.push(p.x[i], p.z[i]); } }
+    return pts;
+  }
+}

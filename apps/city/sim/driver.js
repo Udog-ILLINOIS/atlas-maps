@@ -1,0 +1,42 @@
+// Path-following driver for rigid-body cars: pure pursuit plus a curvature speed profile. Used by police, partners, recovering drivers and test bots.
+import { clamp, wrap, headingOf } from './util.js';
+export function resetDrive(d) { d ??= { pts: [], i: 0, stuck: 0, rev: 0, revDir: 1, left: 0, avoid: 0, off: 0 }; d.i = 0; d.stuck = 0; d.rev = 0; d.avoid = 0; return d; }
+const NOOPT = {};
+/** Drives v along d.pts (flat x,z). opt: {grip,brake,through,avoid,ignore,ram,pushy}. Returns the distance left to the end. */
+export function drivePath(sim, v, d, vmax, dt, opt = NOOPT) {
+  const P = d.pts, n = P.length / 2; if (n < 1) { v._thr = 0; v._brk = 1; return 0; }
+  const sp = v.speed, asp = Math.abs(sp), t = v._t; v._hb = false; v._stay = false;
+  // progress: advance while a later segment is nearer
+  let i = Math.min(d.i, Math.max(0, n - 2)), best = 1e18, bi = i, bt = 0;
+  for (let k = i; k < Math.min(n - 1, i + 14); k++) { const ax = P[k * 2], az = P[k * 2 + 1], dx = P[k * 2 + 2] - ax, dz = P[k * 2 + 3] - az, L = dx * dx + dz * dz || 1, u = clamp(((v.x - ax) * dx + (v.z - az) * dz) / L, 0, 1), q = (ax + dx * u - v.x) ** 2 + (az + dz * u - v.z) ** 2; if (q < best - 0.01) { best = q; bi = k; bt = u; } else if (best < 400 && q > best + 2500) break; }
+  d.i = i = bi; d.off = Math.sqrt(best);
+  const last = n - 1, i1 = Math.min(last, i + 1), la = clamp(3.5 + asp * 0.42 + t.L * 0.5, 5, 24), mu = (v._mu || 1) * t.muF, grip = (opt.grip ?? 0.62) * mu * 9.81, dec = (opt.brake ?? 0.55) * mu * 9.81, horizon = Math.max((asp * asp) / (2 * dec) + 30, la + 1);
+  let tx = P[last * 2], tz = P[last * 2 + 1], got = false, lim = vmax, run = 0, x = P[i * 2] + (P[i1 * 2] - P[i * 2]) * bt, z = P[i * 2 + 1] + (P[i1 * 2 + 1] - P[i * 2 + 1]) * bt, ph = 0, has = false;
+  for (let k = i + 1; k < n && run < horizon; k++) {
+    const nx = P[k * 2], nz = P[k * 2 + 1], L = Math.hypot(nx - x, nz - z); if (L < 0.05) continue;
+    if (!got && run + L >= la) { const u = (la - run) / L; tx = x + (nx - x) * u; tz = z + (nz - z) * u; got = true; }
+    const h = headingOf(nx - x, nz - z);
+    if (has) { const a = Math.abs(wrap(h - ph)); if (a > 0.06) { const R = clamp(clamp(L, 4, 14) / a, 4, 500), va = Math.sqrt(grip * R + 2 * dec * Math.max(0, run - 4)); if (va < lim) lim = va; } }
+    ph = h; has = true; run += L; x = nx; z = nz;
+  }
+  let left = Math.hypot(P[i1 * 2] - v.x, P[i1 * 2 + 1] - v.z); for (let k = i1; k < last; k++) left += Math.hypot(P[k * 2 + 2] - P[k * 2], P[k * 2 + 3] - P[k * 2 + 1]); d.left = left;
+  if (!opt.through) lim = Math.min(lim, Math.sqrt(2 * dec * 0.7 * Math.max(0, left - 2)));
+  let e = wrap(headingOf(tx - v.x, tz - v.z) - v.heading);
+  if (opt.avoid !== false) { // brake for, or edge round, vehicles ahead
+    const H = sim.vehicles.hash, out = H.out, c = H.query(v.x, v.z, 12 + asp * 1.1), sh = Math.sin(v.heading), ch = Math.cos(v.heading); let push = 0;
+    for (let k = 0; k < c; k++) {
+      const o = out[k]; if (o === v || o === opt.ignore || Math.abs(o.y - v.y) > 2.5) continue; const dx = o.x - v.x, dz = o.z - v.z, f = dx * sh - dz * ch, r = dx * ch + dz * sh; if (f < 1) continue;
+      const vo = o.vx * sh - o.vz * ch, rel = Math.max(0, sp - vo), w = (t.width + o._t.width) / 2 + 0.7, lat = r - f * Math.sin(clamp(e, -0.5, 0.5)); if (Math.abs(lat) > w) continue;
+      const g = f - (t.length + o._t.length) / 2, vs = Math.sqrt(Math.max(0, 1.6 * dec * (g - 2))) + Math.max(0, vo); if (vs < lim && !opt.ram) lim = Math.max(vs, opt.pushy ? 5 : 0); if (g < 5 + rel * 1.6) push += (lat > 0 ? -1 : 1) * (1 - g / (6 + rel * 1.6)) * (w - Math.abs(lat));
+    }
+    d.avoid += (clamp(push * 0.32, -0.5, 0.5) - d.avoid) * Math.min(1, dt * 6); e += d.avoid;
+  }
+  if (Math.abs(e) > 1.9 && asp < 6 && d.rev <= 0 && !t.two) { d.rev = 1.4; d.revDir = Math.sign(e); }
+  if (d.rev > 0) { d.rev -= dt; v._thr = 0; v._brk = 0.9; v._str = sp < 0.5 ? -d.revDir * 0.95 : 0; return left; }
+  const R = la / (2 * Math.sin(clamp(Math.abs(e), 0.001, 1.5))), ang = Math.atan(t.L / R) * Math.sign(e) * 1.15, gl = Math.min(t.steer, Math.atan((t.L * t.muF * (v._mu || 1) * 10.3) / Math.max(1, sp * sp)) + 0.11);
+  v._str = clamp(ang / gl, -1, 1); if (Math.abs(e) > 0.6) lim = Math.min(lim, 7);
+  const err = lim - sp; if (err > 0) { v._thr = clamp(err * 0.5, 0.05, 1); v._brk = 0; if (Math.abs(v._str) > 0.7 && asp > 8) v._thr *= 0.5; } else { v._thr = 0; v._brk = -err < 0.7 ? 0 : clamp(-err * 0.35, 0, 1); }
+  if (lim < 0.4) { v._thr = 0; v._brk = 1; v._stay = true; }
+  if (asp < 0.7 && lim > 2.5) { d.stuck += dt; if (d.stuck > 1.6) { d.stuck = 0; d.rev = 1.5; d.revDir = Math.sign(e || 1) * (sim.rng.chance(0.75) ? 1 : -1); } } else if (asp > 2) d.stuck = 0;
+  return left;
+}

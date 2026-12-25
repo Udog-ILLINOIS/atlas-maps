@@ -1,0 +1,290 @@
+// Biscayne: boot, frame loop and the wiring between sim, world and interface.
+import * as THREE from 'three';
+import { loadFonts } from './ui/fonts.js';
+import { h } from './ui/dom.js';
+import { settings, loadSettings, setSetting, onSetting, readSave, writeSave } from './ui/settings.js';
+import { Input } from './ui/input.js';
+import { CameraRig, wallHit } from './ui/camera.js';
+import { Hud, Wheel } from './ui/hud.js';
+import { Touch } from './ui/touch.js';
+import { Title, Panel } from './ui/menu.js';
+import { Phone } from './ui/phone.js';
+import { PauseMap } from './ui/pausemap.js';
+import { Nav } from './ui/nav.js';
+import { initMap, getPlaces, mapStats } from './ui/basemap.js';
+import { loadRoads } from './ui/routes.js';
+import { GameAudio } from './ui/audio.js';
+import { Radio, STATIONS } from './ui/radio.js';
+import { Interp } from './ui/interp.js';
+import { Bot } from './ui/bot.js';
+import { fromLocal, toLocal } from '../../core/geo.js';
+
+const STEP = 1 / 60, MAX_STEPS = 6, T0 = performance.now();
+const ui = document.getElementById('ui'), canvas = document.getElementById('view');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const G = { mode: 'boot', overlay: null, sim: null, world: null, roads: null, places: [], frame: 0, slow: 1, acc: 0, tips: new Set() };
+const stats = { fps: 0, cpu: 0, simMs: 0, worldMs: 0, uiMs: 0, dropped: 0, worst: 0, hist: new Float32Array(600), n: 0, boot: {} };
+
+loadSettings();
+const input = new Input(canvas), audio = new GameAudio(), radio = new Radio(audio), nav = new Nav(), interp = new Interp();
+const hud = new Hud(ui), wheel = new Wheel(ui), touch = new Touch(ui, input, canvas), fade = h('div', { style: 'position:absolute;inset:0;background:#04171b;opacity:0' });
+hud.el.after(fade); hud.el.hidden = true; touch.hide(true);
+const S = () => G.sim?.state;
+const api = { state: S, nav, radio, audio };
+
+const title = new Title(ui, { start: n => start(n), settings: t => openPanel(t), hasSave: () => !!readSave() });
+const map = new PauseMap(ui, { state: () => ({ x: S().player.x, z: S().player.z, heading: S().player.heading, area: S().wanted.searchArea }), blips: () => blips(true), nav, close: () => overlay(null), sound: k => audio.uiSound(k) });
+const phone = new Phone(ui, {
+  ...api, state: S, close: () => phone.show(false), openMap: () => { phone.show(false); overlay('map'); }, photo: () => { phone.show(false); photo(true); }, waypoint: p => nav.setWaypoint({ x: p.x, z: p.z }), toast: t => hud.toast(t),
+  switchChar: () => input.edges.add('switchChar'), abort: () => G.sim.abortMission(), playRadio: i => { audio.start(); if (i < 0) { radio.play(false); G.radioOff = true; } else { G.radioOff = false; G.phoneRadio = true; radio.play(true); radio.set(i); } },
+  call: w => { phone.show(false); if (w === 'car') { const r = G.sim.callCar?.(); hud.toast(r?.ok ? 'Your car is at the kerb.' : r?.reason || 'No car available right now.'); } else taxi(); },
+});
+const panel = new Panel(ui, {
+  input, inGame: () => G.mode === 'play', close: () => (G.mode === 'play' ? overlay(null) : closePanel()), toTitle, getSave: () => (G.mode === 'play' ? makeSave() : readSave()), loadSave: o => { writeSave(o); panel.hide(); G.overlay = null; start(false); },
+  map: () => overlay('map'), photo: () => photo(true), missionTitle: () => S()?.mission?.name, canRetry: () => S()?.mission?.state === 'active', retry: () => { G.sim.abortMission(); overlay(null); },
+  summary: () => { const s = S(), q = s.stats || {}; return [['Money', '$' + Math.round(s.player.money).toLocaleString('en-US')], ['Jobs finished', q.missions ?? 0], ['Distance', settings.units === 'kmh' ? `${((q.distance || 0) / 1000).toFixed(1)} km` : `${((q.distance || 0) / 1609.34).toFixed(1)} mi`], ['Found items', `${q.collectibles ?? 0} of ${q.collectiblesTotal ?? 0}`], ['Times arrested', q.busted ?? 0]]; },
+});
+
+// ------------------------------------------------------------------ boot
+const renderer = (() => { try { return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { return null; } })();
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 9000), rig = new CameraRig(camera);
+const touchy = matchMedia('(pointer: coarse)').matches;
+const qualityOf = () => (settings.quality === 'auto' ? (touchy ? 'low' : 'high') : settings.quality);
+
+async function boot() {
+  let p = 0; const mark = (k, w, t) => { stats.boot[k] = Math.round(performance.now() - T0); p += w; title.progress(p, t); };
+  await loadFonts(); document.body.classList.add('fonts'); mark('fonts', 0.07, 'Unrolling the map');
+  if (!renderer) { title.fail('This game needs WebGL 2. Turn on hardware acceleration in your browser, or try another browser.'); return; }
+  resize();
+  const mapReady = initMap().then(() => mark('map', 0.1, 'Paving the streets')), roads = loadRoads().then(r => { G.roads = r; mark('roads', 0.23, 'Raising the skyline'); return r; });
+  const [{ createWorld }, { createSim }] = await Promise.all([import('./world/world.js'), import('./sim/index.js')]); mark('code', 0.1);
+  G.createSim = createSim; const r = await roads;
+  G.world = await createWorld({ renderer, scene, camera, quality: qualityOf() }); mark('world', 0.2, 'Filling the bay');
+  resize(); makeSim(null); mark('sim', 0.1, 'Opening the causeways');
+  G.mode = 'title'; requestAnimationFrame(tick);
+  await Promise.all([mapReady, G.world.whenReady?.(S().player.x, S().player.z, 250) ?? G.world.ready]); mark('ground', 0.2);
+  nav.R = r; getPlaces().then(a => { G.places = a.filter(q => !/city|town|state|county/.test(q.kind)); });
+  title.ready(); stats.boot.ready = Math.round(performance.now() - T0);
+}
+function makeSim(save) {
+  const w = G.world; G.sim = createSimSafe(w); if (save) try { if (!G.sim.restore(save)) hud.toast('That save could not be read. Starting a new game.'); } catch (e) { console.warn('restore', e); }
+  G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); rig.snap(S().player); G.acc = 0; G.done = false;
+}
+const createSimSafe = w => G.createSim({ graph: G.roads.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol' });
+
+const makeSave = () => ({ v: 1, sim: G.sim.serialize(), way: nav.way, tips: [...G.tips], msgs: phone.msgs.slice(-20) });
+function save() { if (G.mode !== 'play') return false; const m = S().player.mode; if (m === 'dead' || m === 'busted') return false; G.saveAt = performance.now(); return writeSave(makeSave()); }
+
+function start(fresh) {
+  audio.start(); const s = fresh ? null : readSave(); makeSim(s?.sim || null); G.tips = new Set(s?.tips || []); phone.msgs = s?.msgs || []; phone.unread = 0; phone.ledger = []; nav.setTarget(null); nav.setWaypoint(s?.way || null);
+  title.show(false); panel.hide(); hud.el.hidden = false; hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); input.enabled = true; input.edges.clear(); touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true });
+  if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; }
+  // open with a flight from the title view down to the street
+  rig.pos = { x: camera.position.x, y: camera.position.y, z: camera.position.z }; rig.yaw = G.titleYaw || 0; rig.flyTo(S().player, () => {}); if (rig.move) { rig.move.T = settings.reducedMotion ? 0.6 : 2.6; rig.move.up = Math.min(rig.move.up, 40); }
+  if (!touchy) input.lock();
+}
+function toTitle() { save(); G.mode = 'title'; overlay(null); hud.el.hidden = true; touch.hide(true); input.enabled = false; input.unlock(); radio.play(false); phone.show(false); fade.style.opacity = 0; title.ready(); title.show(true); }
+function openPanel(tab) { title.show(G.mode !== 'title' ? false : false); panel.show(tab); }
+function closePanel() { panel.hide(); if (G.mode === 'title') { title.show(true); title.ready(); } }
+
+// ------------------------------------------------------------------ overlays: pause | map | photo
+function overlay(name) {
+  if (G.mode !== 'play' && name) return; if (name === G.overlay) name = null; const was = G.overlay; G.overlay = name;
+  panel.hide(); if (map.open) map.show(false); if (was === 'photo') photoUi.hidden = true;
+  if (wheel.isOpen) wheel.close();
+  if (name) { input.release(); input.unlock(); input.enabled = false; phone.show(false); } else { input.enabled = G.mode === 'play'; if (was && G.mode === 'play') { canvas.focus({ preventScroll: true }); if (input.device === 'keys' && was !== 'photo') input.lock(); } }
+  if (name === 'pause') { save(); panel.show(); } if (name === 'map') map.show(true); if (name === 'photo') photoUi.hidden = false;
+  hud.el.classList.toggle('off', !!name); touch.hide(!!name || G.mode !== 'play'); audio.setDuck(name ? 0.15 : 1);
+  if (name) audio.uiSound('ok'); else if (was) audio.uiSound('back');
+}
+const paused = () => G.mode !== 'play' || !!G.overlay || document.hidden;
+
+// photo mode: the world stands still, the camera orbits
+const PH = { yaw: 0, pitch: 0.15, dist: 5, fov: 50 }, fovI = h('input', { type: 'range', min: 16, max: 90, value: 50, 'aria-label': 'Zoom', oninput: e => { PH.fov = 106 - e.target.value; } }), distI = h('input', { type: 'range', min: 1.5, max: 40, step: 0.1, value: 5, 'aria-label': 'Distance', oninput: e => { PH.dist = +e.target.value; } });
+const photoUi = h('div', { class: 'photo', hidden: true }, h('div', { class: 'tools' }, h('label', {}, 'Zoom', fovI), h('label', {}, 'Distance', distI), h('button', { class: 'btn main', onclick: () => shoot() }, 'Take photo'), h('button', { class: 'btn', onclick: () => overlay(null) }, 'Done'))); ui.append(photoUi);
+function photo() { overlay('photo'); if (G.overlay !== 'photo') return; PH.yaw = rig.yawNow || 0; PH.pitch = 0.12; }
+{ let pt = null; canvas.addEventListener('pointerdown', e => { if (G.overlay === 'photo') { pt = [e.clientX, e.clientY]; } }); addEventListener('pointermove', e => { if (pt && G.overlay === 'photo') { PH.yaw += (e.clientX - pt[0]) * 0.006; PH.pitch = clamp(PH.pitch + (e.clientY - pt[1]) * 0.005, -0.3, 1.3); pt = [e.clientX, e.clientY]; } }); addEventListener('pointerup', () => { pt = null; }); }
+function shoot() {
+  G.world.render(); const w = 640, k = Math.min(1, w / canvas.width), c = h('canvas', { width: Math.round(canvas.width * k), height: Math.round(canvas.height * k) }); c.getContext('2d').drawImage(canvas, 0, 0, c.width, c.height); audio.uiSound('shutter');
+  phone.shots.push({ url: c.toDataURL('image/jpeg', 0.85), posted: true, likes: Math.round(20 + Math.random() * 400 + S().wanted.stars * 900) }); if (phone.shots.length > 8) phone.shots.shift(); hud.toast('Photo posted to Pelican.'); fade.style.transition = 'opacity .25s'; fade.style.opacity = 0.5; setTimeout(() => { fade.style.opacity = 0; setTimeout(() => { fade.style.transition = ''; }, 260); }, 60);
+}
+function taxi() {
+  const d = nav.dest, p = S().player; if (!d) return hud.toast('Set a waypoint first. The cab goes there.'); if (S().wanted.stars) return hud.toast('No driver takes you while the police are after you.');
+  const far = dist(d, p); if (far < 80) return hud.toast('You are almost there. Walk.');
+  const s = G.roads.snap(fromLocal(d.x, -d.z), { maxDist: 400 }); let x = d.x, z = d.z, head = 0; if (s) { const [e, n] = toLocal(...s.lonlat); head = s.bearing * Math.PI / 180; x = e + Math.cos(head) * 9; z = -n + Math.sin(head) * 9; }
+  fade.style.transition = 'opacity .5s'; fade.style.opacity = 1; G.hold = true; setTimeout(async () => { G.sim.teleport(x, z, head); rig.snap(S().player); await Promise.race([G.world.whenReady?.(x, z, 200), new Promise(r => setTimeout(r, 4000))]); G.hold = false; fade.style.opacity = 0; setTimeout(() => { fade.style.transition = ''; }, 550); }, 520);
+}
+
+// ------------------------------------------------------------------ input events
+input.on('pause', () => { if (G.mode === 'title') { if (panel.open) closePanel(); return; } if (phone.open) return phone.show(false); overlay(G.overlay ? null : 'pause'); });
+input.on('unlock', () => { if (G.mode === 'play' && !G.overlay && !phone.open && !wheel.isOpen) overlay('pause'); });
+input.on('map', () => { if (G.mode === 'play' && (!G.overlay || G.overlay === 'map')) overlay('map'); });
+input.on('phone', () => { if (G.mode !== 'play' || G.overlay) return; const on = !phone.open; phone.show(on); if (on) input.unlock(); else { canvas.focus({ preventScroll: true }); if (input.device === 'keys') input.lock(); } audio.uiSound(on ? 'ok' : 'back'); });
+input.on('camera', () => { if (G.mode === 'play' && S().player.mode === 'car') hud.toast({ chase: 'Chase camera', far: 'Far camera', bonnet: 'Bonnet camera', cinematic: 'Cinematic camera' }[rig.cycle()], 1200); });
+input.on('radio', () => { if (G.mode !== 'play') return; if (S().player.mode !== 'car' && !radio.on) return; audio.start(); if (!radio.on) { G.radioOff = false; radio.play(true); radioToast(); return; } const s = radio.next(); G.radioOff = !s; if (!s) { radio.play(false); radio.station = 0; hud.toast('Radio off', 1500); } else radioToast(); });
+radio.changed = () => {}; const radioToast = () => { const i = radio.info; if (i) hud.toast(`${i.name}: ${i.title}, ${i.by}`, 2600); };
+const ICON = { melee: 'fist', pistol: 'pistol', smg: 'smg', shotgun: 'shotgun', rifle: 'rifle' }, iconOf = w => (w ? (w.kind === 'melee' ? (/bat/i.test(w.id) ? 'bat' : /knife|machete/i.test(w.id) ? 'knife' : 'fist') : ICON[w.kind] || 'pistol') : 'fist');
+input.on('wheel', on => {
+  if (G.mode !== 'play' || G.overlay) return; const p = S().player;
+  if (on) { if (p.mode === 'dead' || p.mode === 'busted') return; G.wheelT = performance.now(); wheel.open(p.weapons.map(w => ({ name: w.name, icon: iconOf(w), ammo: w.magSize ? `${w.mag} / ${w.ammo}` : '', note: w.magSize ? `${w.mag} loaded, ${w.ammo} spare` : 'Close range', none: w.magSize && !w.mag && !w.ammo })), p.slot); if (input.device === 'touch') wheel.tapped = () => pickWheel(); else wheel.tapped = null; }
+  else if (wheel.isOpen && input.device !== 'touch') pickWheel();
+});
+function pickWheel() { const tap = performance.now() - G.wheelT < 170; wheel.close(); if (tap && input.device !== 'touch') { const p = S().player, m = p.weapons.findIndex(w => w.kind === 'melee'); G.slot = p.slot === m ? (G.lastSlot ?? p.weapons.findIndex(w => w.kind !== 'melee')) : (G.lastSlot = p.slot, m); if (G.slot < 0) G.slot = null; } else G.slot = wheel.sel; input.look.x = input.look.y = 0; }
+wheel.onmove = () => audio.uiSound('move');
+input.on('wheelAim', v => { if (Math.hypot(v.x, v.y) > 0.5) wheel.aim(v.x, v.y); });
+input.on('digit', n => { if (wheel.isOpen) wheel.pick(n - 1); else if (G.mode === 'play' && S().player.weapons[n - 1]) G.slot = n - 1; });
+const focusables = () => [...(panel.open ? panel.el : title.el).querySelectorAll('button:not(:disabled),select,input')].filter(e => e.offsetParent);
+input.on('padA', () => { if (panel.open || G.mode === 'title' || phone.open) document.activeElement?.click?.(); }); input.on('padB', () => { if (phone.open) phone.show(false); else if (G.overlay) overlay(null); else if (G.mode === 'title' && panel.open) closePanel(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { input.release(); if (G.mode === 'play' && !G.overlay) overlay('pause'); audio.suspend(true); } else audio.suspend(false); });
+addEventListener('pagehide', () => save());
+canvas.addEventListener('pointerdown', () => { audio.start(); if (G.mode === 'play' && phone.open && input.device === 'keys') phone.show(false); });
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (G.mode === 'play') save(); G.lost = true; hud.toast('The graphics driver was reset. Reload the page: your game is saved.', 60000); });
+ui.addEventListener('click', e => { if (e.target.closest?.('button')) audio.start(); });
+
+function resize() { const d = Math.min(touchy ? 1.6 : 2, devicePixelRatio || 1) * settings.resScale; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (G.world?.setSize) G.world.setSize(innerWidth, innerHeight, d); else if (renderer) { renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); } hud.resize(); map.dirty = true; }
+addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 120));
+onSetting((k, v) => { if (k === 'resScale') resize(); if (k === 'quality') G.world?.setQuality?.(qualityOf()); if (k === 'difficulty') G.sim?.setDifficulty?.(v); if (k === 'reducedMotion') document.body.classList.toggle('reduced', v); if (k === 'touch') { touch.enable(v === 'on' || (v === 'auto' && touchy)); hud.resize(); } });
+document.body.classList.toggle('reduced', settings.reducedMotion); touch.onchange = () => hud.resize();
+
+// ------------------------------------------------------------------ what the interface needs to know
+const BL = { mission: ['flag', 'mission', 'Jobs'], job: ['jobs', 'mission', 'Jobs'], race: ['flag', 'friend', 'Races'], gun: ['pistol', 'shop', 'Weapons'], clothes: ['shirt', 'shop', 'Clothes'], respray: ['spray', 'spray', 'Respray'], store: ['cart', 'shop', 'Corner stores'], safehouse: ['house', 'home', 'Safehouses'], hospital: ['heart', 'home', 'Hospitals'], police: ['cctv', 'enemy', 'Police stations'], collectible: ['star', 'shop', 'Found items'], partner: ['person', 'friend', 'Partner'], target: ['flag', 'target', 'Objective'] };
+function blips(full) {
+  const s = S(), out = []; if (!s) return out;
+  for (const b of s.blips || []) { const d = BL[b.kind] || BL.mission; if (!full && b.kind === 'collectible' && dist(b, s.player) > 250) continue; out.push({ x: b.x, z: b.z, icon: d[0], kind: d[1], group: d[2], label: b.name, pin: b.kind === 'target', big: b.kind === 'target' || b.kind === 'mission' }); }
+  const m = s.mission; if (m?.target && m.state === 'active' && !(s.blips || []).some(b => b.kind === 'target')) out.push({ x: m.target.x, z: m.target.z, icon: 'flag', kind: 'target', group: 'Objective', label: m.name, pin: true, big: true });
+  if (nav.way && !full) out.push({ x: nav.way.x, z: nav.way.z, icon: 'pin', kind: 'way', group: 'Waypoint', pin: true, big: true });
+  const o = s.protagonists.find(q => q !== s.player); if (o && !(s.blips || []).some(b => b.kind === 'partner') && dist(o, s.player) > 6) out.push({ x: o.x, z: o.z, icon: 'person', kind: 'friend', group: 'Partner', label: o.name, pin: full });
+  return out;
+}
+const WST = { grey: ['called', 'Police called. They have no description.'], unknown: ['unknown', 'They see a suspect, not you by name.'], identified: ['seen', 'They see you.'], search: ['search', 'They lost you. Stay out of sight.'], heat: ['zoneknown', 'This area knows you. Leave, or change your look.'], heatHollow: ['zone', 'This area is on alert. You look different now.'] };
+let place = {}, placeT = 0;
+function where(p, dt) {
+  if ((placeT -= dt) > 0) return place; placeT = 0.35; let st = ''; try { const s = G.roads.snap(fromLocal(p.x, -p.z), { maxDist: 60 }); st = s?.name || ''; } catch {}
+  let b = 2600, n = ''; for (const q of G.places) { const d = Math.hypot(q.e - p.x, -q.n - p.z); if (d < b) { b = d; n = q.name; } } place = { st: st || place.st && dist(p, place.p) < 90 && place.st || '', hd: n, p: { x: p.x, z: p.z } }; return place;
+}
+const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+function model(v, dt) {
+  const s = S(), p = v.player, w = s.wanted, car = p.vehicle != null ? v.vehicles.find(c => c.id === p.vehicle) : null, wp = p.weapons[p.slot], st = WST[w.state] || ['none', ''], pl = where(p, dt), m = s.mission, inCar = !!car, vis = hud.e;
+  G.car = car; const escaping = w.state === 'search' && w.timer != null && w.timerMax;
+  return {
+    health: p.health / (p.maxHealth || 100), armor: (p.armor || 0) / 100, money: p.money, weapon: wp && { name: wp.kind === 'melee' && !/bat|knife/i.test(wp.id) ? 'Hands' : wp.name, icon: iconOf(wp), mag: wp.magSize ? wp.mag : null, ammo: wp.ammo },
+    inCar, speed: car?.speed || 0, rpm: car?.rpm || 0, carLine: car ? G.names?.[car.type] || '' : '', dev: input.device, street: pl.st, hood: pl.hd, nav: nav.dest ? nav.info : null,
+    wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
+    objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : null,
+    prompt: s.prompt && !rig.busy ? { act: s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || (inCar && input.held('aim')), spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
+    map: { x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) },
+  };
+}
+
+// First minutes: one tip at a time, each shown only until it is used.
+function coach(p, inCar) {
+  const T = G.tips, t = G.playT, dev = input.device; let c = null;
+  const tip = (id, list, secs) => { if (T.has(id) || c) return; G.tipT ??= {}; G.tipT[id] = (G.tipT[id] || 0) + G.dt; if (G.tipT[id] > secs) T.add(id); else c = list; };
+  if (rig.busy || t < 1 || s_busy()) return null;
+  if (inCar) { T.add('walk'); tip('drive', dev === 'touch' ? [[['=Stick'], 'Steer'], [['=Pedals'], 'Go and brake']] : dev === 'pad' ? [[['forward'], 'Go'], [['back'], 'Brake'], [['=A'], 'Handbrake']] : [[['forward'], 'Go'], [['back'], 'Brake'], [['left', 'right'], 'Steer'], [['jump'], 'Handbrake']], 7); if (t > 45) tip('car2', dev === 'touch' ? [[['=Drag right side'], 'Look around']] : [[['radio'], 'Radio'], [['camera'], 'Camera'], [['lookBack'], 'Look back']], 6); }
+  else { tip('walk', dev === 'touch' ? [[['=Left thumb'], 'Walk'], [['=Right thumb'], 'Look']] : dev === 'pad' ? [[['=Left stick'], 'Walk'], [['=Right stick'], 'Look'], [['sprint'], 'Run']] : [[['forward', 'left', 'back', 'right'], 'Walk'], [['=Mouse'], input.lockRefused ? 'Drag to look' : 'Look'], [['sprint'], 'Run']], 9); if (S().wanted.state !== 'clear') tip('fight', dev === 'touch' ? [[['=Aim'], 'then attack']] : [[['wheel'], 'Hold for weapons'], [['=Right mouse'], 'Aim'], [['=Left mouse'], 'Fire']], 7); }
+  if (S().stats?.missions > 0 && S().wanted.state === 'clear') tip('free', dev === 'touch' ? [[['=Map'], 'Find more jobs'], [['=Phone'], 'Call people']] : [[['map'], 'Map'], [['phone'], 'Phone'], [['switchChar'], 'Switch character']], 9);
+  return c;
+}
+const s_busy = () => !hud.e.result.hidden;
+
+// ------------------------------------------------------------------ sim events
+function events() {
+  const s = S(), p = s.player, ev = G.sim.drainEvents ? G.sim.drainEvents() : s.events.splice(0); const near = e => e.x == null || (Math.abs(e.x - p.x) < 0.6 && Math.abs(e.z - p.z) < 0.6) ? null : e, near2 = e => (e.x == null ? 0 : dist(e, p));
+  for (const e of ev) switch (e.type) {
+    case 'say': hud.say(e.who, e.text, e.dur); break; case 'bark': if (near2(e) < 14 && !hud.subs.length) hud.say('', e.text, 2); break;
+    case 'gunshot': audio.shot(near(e), G.kinds?.[e.weapon] || e.weapon); if (e.by === 'player') rig.kick(0.22); break; case 'dry': audio.uiSound('move'); break; case 'reload': audio.door(null); break;
+    case 'impact': if (e.kind === 'body') { if (e.by === 'player' || e.player) hud.hit(); audio.punch(near(e)); } else audio.impact(near(e), 0.16, e.kind === 'car' ? 'metal' : 'stone'); break; case 'melee': audio.punch(near(e)); break;
+    case 'explosion': audio.impact(near(e), 1); audio.shot(near(e), 'shotgun'); if (near2(e) < 60) rig.kick(1 - near2(e) / 70); break; case 'crash': audio.impact(near(e), e.force); if (e.player) { rig.kick(e.force * 0.9); try { if (touch.on && e.force > 0.3) navigator.vibrate?.(e.force * 90); } catch {} } break;
+    case 'horn': audio.horn(near(e)); break; case 'enterCar': audio.door(null); G.newCar = true; break; case 'exitCar': audio.door(null); break; case 'carjack': audio.door(null); break; case 'pedHit': audio.impact(near(e), 0.35, 'body'); break; case 'splash': audio.splash(near(e)); break; case 'land': audio.step('hard', true); break;
+    case 'report': hud.toast('A witness called the police.'); break; case 'witnessStopped': hud.toast('The witness will not call.'); break;
+    case 'stars': if (e.to > e.from) audio.uiSound('star'); break; case 'wantedClear': hud.toast('The police gave up.'); audio.uiSound('ok'); save(); break; case 'recognised': hud.toast('They recognised you.'); audio.uiSound('star'); break;
+    case 'busted': card('bad', 'Booked', `Bail and fines: $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'wasted': card('bad', 'Lights out', `The clinic took $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'respawn': rig.snap(p); break;
+    case 'money': phone.money(e.amount, e.why); if (e.amount > 0) audio.uiSound('cash'); break; case 'pickup': hud.toast(e.name ? `Picked up: ${e.name}` : 'Picked up', 1600); audio.uiSound('ok'); break; case 'alarm': if (e.on) audio.alarm(near(e)); G.alarm = e.on ? e : null; break; case 'till': audio.uiSound('cash'); break;
+    case 'mission': if (e.phase === 'start') { hud.toast(e.name); audio.uiSound('ok'); } else if (e.phase === 'step') audio.uiSound('move'); else if (e.phase === 'passed') { card('good', 'Settled', `${e.name}${e.reward ? `. You earned $${Math.round(e.reward).toLocaleString('en-US')}` : ''}.`, 4.2); audio.uiSound('pass'); setTimeout(save, 500); } else if (e.phase === 'failed') { card('bad', 'Fell through', e.text || e.name, 3.6); audio.uiSound('fail'); } break;
+    case 'checkpoint': audio.uiSound('ok'); break; case 'switch': { const q = s.player; rig.flyTo(q); hud.toast(q.name, 1500); break; }
+    case 'respray': hud.toast('New paint. Nobody is looking for this car now.'); break; case 'mask': hud.toast(e.on ? 'Mask on' : 'Mask off', 1200); break; case 'message': phone.message(e.who, e.text); hud.toast(`Message from ${e.who}`); break; case 'toast': hud.toast(e.text); break; case 'jump': break;
+  }
+}
+function card(kind, t, text, secs) { hud.result(kind, t, text); G.cardT = secs; }
+
+// aim: what is under the crosshair
+function aimPoint(p) {
+  const r = rig.aimRay(), L = 160; let t = L; const ex = r.x + r.dx * L, ey = r.y + r.dy * L, ez = r.z + r.dz * L, skip = Math.max(0, (p.x - r.x) * r.dx + (p.z - r.z) * r.dz) + 0.4;
+  if (r.dy < -0.01) { let g = G.world.ground?.height?.(p.x, p.z, 0, p.y) ?? 0; t = Math.min(t, (r.y - g) / -r.dy); }
+  const f = wallHit(G.world.colliders, r.x, r.y, r.z, ex, ey, ez, 0.01); if (f < 1) t = Math.min(t, Math.max(skip, f * L)); let hot = false;
+  const s = S(); for (const q of s.peds) { if (q.anim === 'dead') continue; const dx = q.x - r.x, dz = q.z - r.z, a = dx * r.dx + (q.y + 1 - r.y) * r.dy + dz * r.dz; if (a < skip || a > t) continue; const px = r.x + r.dx * a - q.x, pz = r.z + r.dz * a - q.z, py = r.y + r.dy * a - q.y; if (px * px + pz * pz < 0.16 && py > 0 && py < 1.9) { t = a; hot = true; } }
+  G.hot = hot; return { x: r.x + r.dx * t, y: r.y + r.dy * t, z: r.z + r.dz * t };
+}
+
+// ------------------------------------------------------------------ frame
+let last = 0, stepFoot = 0; const vel = { x: 0, z: 0 }; let focus = { x: 0, z: 0, vx: 0, vz: 0 };
+function tick(now) { requestAnimationFrame(tick); const dt = last ? Math.min(0.25, (now - last) / 1000) : STEP; last = now; try { frame(dt); G.err = 0; } catch (e) { G.err = (G.err || 0) + 1; if (G.err < 4 || G.err % 300 === 0) console.error(e); } }
+function advance(dt, scale = 1) { // fixed steps; returns number of steps
+  G.acc += dt * scale; let n = 0; const s = S(), sim = G.sim, max = MAX_STEPS;
+  while (G.acc >= STEP) {
+    if (n === max) { stats.dropped += G.acc; G.acc = 0; break; } // too slow to keep up: slow the game down instead of spiralling
+    const p = s.player, inp = input.sample(p.mode === 'car'); inp.aimYaw = rig.yawNow ?? p.heading; inp.aimPitch = -(rig.pitchNow ?? 0) * (p.mode === 'car' ? 0 : 1); inp.camX = rig.pos.x; inp.camZ = rig.pos.z; inp.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect); inp.phone = phone.open;
+    if (inp.aim || inp.attack) inp.aimPoint = G.aimP; if (G.slot != null) { inp.weaponSlot = G.slot; G.slot = null; }
+    if (rig.busy) { inp.moveX = inp.moveY = inp.throttle = inp.steer = 0; inp.brake = 0; inp.attack = false; }
+    if (G.bot?.on) { const g = nav.way ? { ...nav.way, r: 8 } : G.botGoal ? G.botGoal(s) : s.mission?.state === 'active' ? s.mission.target : null; Object.assign(inp, G.bot.step(STEP, g)); }
+    interp.before(s); sim.step(STEP, inp); G.acc -= STEP; n++;
+  }
+  return n;
+}
+function frame(dt) {
+  const c0 = performance.now(); G.dt = dt; input.pollPad(dt); let c1 = c0, c2 = c0;
+  if (G.lost) return;
+  if (G.mode === 'title') titleCam(dt);
+  else {
+    const stop = paused() || G.hold; G.slow += ((wheel.isOpen ? 0.12 : input.focus ? 0.4 : 1) - G.slow) * Math.min(1, dt * 18); if (wheel.isOpen && G.slow > 0.3) G.slow = 0.25;
+    if (!stop) { G.playT += dt; advance(dt, G.slow); events(); }
+    c1 = performance.now(); const s = S(), v = G.view = interp.view(s, stop ? 1 : clamp(G.acc / STEP, 0, 1)), p = v.player, car = p.vehicle != null ? v.vehicles.find(q => q.id === p.vehicle) : null, inCar = !!car; input.vehicle = inCar;
+    const look = input.takeLook(); if (wheel.isOpen) { if (input.locked) wheel.move(look.x, look.y); look.x = look.y = 0; }
+    const T = car && G.types?.[car.type];
+    if (G.overlay === 'photo') photoCam(p); else if (!stop || rig.first) rig.update(dt, { p: car ? { ...car, speed: car.speed } : p, inCar, aim: p.aiming, crouch: p.crouch, look, lookBack: input.lookBack, lastLook: input.lastLook, zoom: input.zoom, colliders: G.world.colliders, groundAt, carLen: T?.length, carHeight: T?.height }); input.zoom = 0;
+    camera.updateMatrixWorld(); if (!inCar && p.aiming) G.aimP = aimPoint(p); else { G.aimP = undefined; G.hot = false; }
+    G.world.entities?.hide?.(inCar && rig.view === 2 && G.overlay !== 'photo' && !rig.busy ? car.id : null);
+    const k = Math.min(1, dt * 6); vel.x += ((rig.pos.x - focus.x) / Math.max(dt, 0.004) - vel.x) * k; vel.z += ((rig.pos.z - focus.z) / Math.max(dt, 0.004) - vel.z) * k; focus = rig.busy ? { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: 0, vz: 0 } : { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: clamp(vel.x, -90, 90), vz: clamp(vel.z, -90, 90) };
+    G.world.update(stop ? 0 : dt * G.slow, focus, v); G.world.render(); c2 = performance.now();
+    // GPS follows the waypoint, or the job when there is none
+    const m = s.mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); if (!stop) { nav.update(dt, p, inCar); if (nav.arrived) { nav.arrived = null; hud.toast('You have arrived.', 1800); } }
+    hud.update(model(v, dt), dt); hud.coach(coach(p, inCar), input.device); map.frame(dt);
+    if (!G.hold && !G.overlay) { const f = Math.round(Math.max(rig.busy ? 0 : s.fade || 0, 0) * 50) / 50; if (f !== G.fadeV) { G.fadeV = f; fade.style.opacity = f; } } if (s.flash > 0.02) hud.hurt(s.flash * dt * 8);
+    if (G.cardT > 0 && (G.cardT -= dt) <= 0) hud.result(null);
+    touch.update(inCar, { enter: s.prompt?.key === 'enter', interact: !!s.prompt && s.prompt.key !== 'enter', weapon: iconOf(p.weapons[p.slot]) }); if (phone.open && (G.frame % 30 === 0)) phone.tick();
+    sound(v, p, car, dt, stop); if (performance.now() - G.saveAt > 30000 && !stop && s.wanted.state === 'clear') save();
+  }
+  const c3 = performance.now(); G.frame++; stats.cpu += (c3 - c0 - stats.cpu) * 0.05; stats.simMs += (c1 - c0 - stats.simMs) * 0.05; stats.worldMs += (c2 - c1 - stats.worldMs) * 0.05; stats.uiMs += (c3 - c2 - stats.uiMs) * 0.05; stats.fps += (1 / Math.max(dt, 1e-3) - stats.fps) * 0.05; stats.hist[stats.n++ % 600] = c3 - c0;
+}
+const groundAt = (x, z, y) => G.world.ground?.height?.(x, z, 0, y + 0.5) ?? 0;
+function photoCam(p) { const cp = Math.cos(PH.pitch), a = PH.yaw, y0 = p.y + 1.2, tx = p.x - Math.sin(a) * cp * PH.dist, tz = p.z + Math.cos(a) * cp * PH.dist, ty = y0 + Math.sin(PH.pitch) * PH.dist, f = wallHit(G.world.colliders, p.x, y0, p.z, tx, ty, tz); const y = Math.max(groundAt(tx, tz, p.y) + 0.25, y0 + (ty - y0) * f); camera.position.set(p.x + (tx - p.x) * f, y, p.z + (tz - p.z) * f); camera.lookAt(p.x, y0, p.z); camera.fov = PH.fov; camera.updateProjectionMatrix(); }
+let ta = 2.2; function titleCam(dt) {
+  if (!settings.reducedMotion) ta += dt * 0.016; const v = G.view, c = { x: 700, z: 1900 }, R = 760, x = c.x + Math.sin(ta) * R, z = c.z - Math.cos(ta) * R, y = 95; camera.position.set(x, y, z); const yaw = Math.atan2(c.x - x, -(c.z - z)) - 0.32; G.titleYaw = yaw; camera.lookAt(x + Math.sin(yaw) * 100, y - 9, z - Math.cos(yaw) * 100); camera.fov = 48; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  if (!G.titleT) { G.titleT = 1; G.world.setTimeOfDay?.(18.6 * 3600); } G.world.update(dt, { x: camera.position.x, z: camera.position.z, y, vx: 0, vz: 0 }, { ...v, time: 18.6 * 3600, weather: 'clear', peds: [], projectiles: [] }); G.world.render();
+}
+const ECLS = { compact: 'compact', sedan: 'sedan', taxi: 'sedan', police: 'muscle', sports: 'sport', super: 'sport', suv: 'muscle', pickup: 'muscle', van: 'van', truck: 'van', bus: 'van', armored: 'van', moto: 'bike', scooter: 'bike', boat: 'muscle' };
+function sound(v, p, car, dt, stop) {
+  if (!audio.ctx) return; const s = v, yaw = rig.yawNow || 0; if (stop && !G.overlay) return;
+  const V = o => ({ id: o.id, x: o.x, z: o.z, cls: ECLS[o.type] || 'sedan', speed: Math.abs(o.speed), vx: Math.sin(o.heading) * o.speed, vz: -Math.cos(o.heading) * o.speed });
+  let cs = car && { cls: ECLS[car.type] || 'sedan', rpm: 750 + car.rpm * 5800, load: car.reversing ? 0.4 : input.held('forward') || input.pad?.rt > 0.1 || input.held('gas') || G.bot?.on ? 1 : 0.1, skid: clamp((car.slip - 0.25) * 1.5, 0, 1) * (car.surface === 'road' || car.surface === 'sidewalk' ? 1 : 0.2), speed: Math.abs(car.speed) };
+  if (stop) cs = cs && { ...cs, load: 0, skid: 0, speed: 0 };
+  if (G.frame % 6 === 0) { const L = []; for (const o of s.vehicles) { if (o.id === p.vehicle || o.wreck || !o.driver) continue; const d = dist(o, p); if (d < 70 || (o.siren && d < 400)) L.push([d, o]); } L.sort((a, b) => a[0] - b[0]); G.nearCars = L.filter(q => q[0] < 70).slice(0, 5).map(q => q[1].id); G.sirens = L.filter(q => q[1].siren).slice(0, 4).map(q => q[1].id); let coast = 0; for (let i = 0; i < 8; i++) { const a = i * 0.785; for (const r of [40, 110, 200]) if (G.world.water?.isWater?.(p.x + Math.sin(a) * r, p.z + Math.cos(a) * r)) { coast += r === 40 ? 0.2 : 0.07; } } G.coast = Math.min(1, coast); }
+  const by = ids => (ids || []).map(id => s.vehicles.find(q => q.id === id)).filter(Boolean).map(V);
+  audio.frame({ ear: { x: rig.pos.x, z: rig.pos.z, yaw, vx: car ? Math.sin(car.heading) * car.speed : 0, vz: car ? -Math.cos(car.heading) * car.speed : 0 }, car: cs, near: stop ? [] : by(G.nearCars), sirens: stop ? [] : by(G.sirens), rain: s.weather === 'storm' ? 1 : s.weather === 'rain' ? 0.65 : 0, coast: G.coast || 0, city: 0.55, heli: stop ? null : s.heli, night: s.time < 23000 || s.time > 70000 }, dt);
+  if (!car && !stop && p.speed > 0.6 && p.mode === 'foot') { stepFoot += p.speed * dt; const L = p.speed > 3.5 ? 1.5 : 0.8; if (stepFoot > L) { stepFoot = 0; audio.step(G.world.ground?.surface?.(p.x, p.z, p.y) === 'sand' ? 'sand' : 'hard', p.speed > 3.5); } }
+  if (car && input.held('horn')) audio.horn(null); if (G.alarm && G.frame % 50 === 0) audio.alarm(G.alarm);
+  // the car radio comes on with the car and stays with it
+  const want = (!!car && !G.radioOff) || !!G.phoneRadio; if (want !== radio.on && !stop) { if (want) { radio.play(true); if (car && radio.info) radioToast(); } else radio.play(false); }
+}
+if (typeof window !== 'undefined') import('./sim/vehicles.js').then(m => { G.types = m.TYPES; G.names = Object.fromEntries(Object.entries(m.TYPES).map(([k, t]) => [k, t.name])); }).catch(() => {});
+
+// ------------------------------------------------------------------ debug and tests
+window.__city = {
+  get sim() { return G.sim; }, get world() { return G.world; }, get fps() { return stats.fps; }, get frameCpu() { return stats.cpu; }, stats, G, input, nav, rig, hud, phone, map, radio, audio, mapStats, settings, setSetting, STATIONS, renderer, camera,
+  teleport(lonlat, heading = 0) { const [e, n] = toLocal(lonlat[0], lonlat[1]); G.sim.teleport(e, -n, heading); rig.snap(S().player); return G.world.whenReady?.(e, -n, 250); }, setTime: s => G.sim.setTime(s), setWeather: w => G.sim.setWeather(w), setWanted: n => G.sim.police.setStars(n), autopilot: on => (on ? G.bot.start() : G.bot.stop()),
+  /** Runs the sim without drawing. Used by tests, because software rendering is far slower than real time. */
+  fast(seconds) { const n = Math.round(seconds * 60), t = performance.now(); for (let i = 0; i < n; i++) { advance(STEP + 1e-9); if (i % 6 === 5) { events(); const m = S().mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); nav.update(0.1, S().player, S().player.mode === 'car'); } } rig.first = true; return (performance.now() - t) / n; },
+  start, overlay, save,
+};
+boot().catch(e => { console.error(e); title.fail('The city could not be loaded. Check your connection and reload the page.'); });

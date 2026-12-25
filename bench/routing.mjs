@@ -1,0 +1,22 @@
+// node bench/routing.mjs [--json] : is routing a bottleneck? Same city, same pairs, same integer costs, three algorithms.
+import os from 'node:os'; import { Router, INF } from '../core/router.js'; import { rng } from '../tests/helpers/tinygraph.mjs'; import { plainSearch } from '../tests/helpers/plainsearch.mjs';
+const pct = (a, p) => a.slice().sort((x, y) => x - y)[Math.min(a.length - 1, a.length * p | 0)], out = {}, row = (k, a) => { out[k] = { p50: +pct(a, .5).toFixed(3), p95: +pct(a, .95).toFixed(3), p99: +pct(a, .99).toFixed(3), max: +Math.max(...a).toFixed(3), n: a.length }; };
+let R; const load = [], parts = { fetch: [], graph: [], topology: [], customize: [] }; let first;
+for (let i = 0; i < 6; i++) { const t = performance.now(); R = await Router.load(); const d = performance.now() - t; if (!i) first = d; load.push(d); for (const k in parts) parts[k].push(R.timing[k]); }
+const g = R.car, T = g.turns, r = rng(1), m0 = R.metric('live');
+out.machine = `${os.cpus()[0].model} x${os.cpus().length}, node ${process.version}`; out.graph = { nodes: g.nodeCount, edges: g.edgeCount, turns: T.to.length, cchArcs: R.cch.m };
+out.load_ms = { first: +first.toFixed(0), warmMedian: +pct(load, .5).toFixed(0), phasesFirstToLast: Object.fromEntries(Object.entries(parts).map(([k, a]) => [k, a.map(x => +x.toFixed(0))])) };
+const w = new Float32Array(g.edgeCount), cz = []; for (let i = 0; i < 15; i++) { for (let e = 0; e < w.length; e++) w[e] = .6 + 2 * r(); cz.push(R.setTraffic(w)); } row('customize_all_edges_ms', cz); R.setTraffic(null);
+const pos = () => { const e = r() * g.edgeCount | 0, t = r(), v = g.edgeReverse[e]; return v < 0 ? [{ edge: e, t }] : [{ edge: e, t }, { edge: v, t: 1 - t }]; }, P = Array.from({ length: 5000 }, () => [pos(), pos()]);
+const m = R.metric('live'), cost = [], c1 = []; for (const [a, b] of P) { const t = performance.now(), q = R._carQuery(m, a, b); cost.push(performance.now() - t); c1.push(q ? q.best.cost : INF); } row('car_cch_query_unpacked_ms', cost);
+// Dijkstra / A* on the same turn-expanded graph, typed arrays, early exit
+const search = plainSearch(R);
+for (const [name, a] of [['dijkstra', false], ['astar', true]]) { const t0 = [], N = 400; search.stat.settled = 0; for (let i = 0; i < N; i++) { const t = performance.now(), c = search(m, P[i][0], P[i][1], a); t0.push(performance.now() - t); if (c !== c1[i]) throw new Error(`${name} disagrees with CCH on pair ${i}: ${c} ${c1[i]}`); } row(`car_${name}_same_pairs_ms`, t0); out[`car_${name}_same_pairs_ms`].settledPerQuery = Math.round(search.stat.settled / N); out[`speedup_vs_${name}_median`] = Math.round(pct(t0, .5) / pct(cost.slice(0, N), .5)); }
+const ll = p => { const G = g.base, l = g.edgeLink[p[0].edge] >> 1, k = G.ptFirst[l]; return [-81 + G.px[k] / 1e6, 25 + G.py[k] / 1e6]; }; const full = [], one = [], alts = [0, 0, 0]; R.route(ll(P[0][0]), ll(P[0][1])); for (let i = 0; i < 2000; i++) { const a = ll(P[i][0]), b = ll(P[i][1]); let t = performance.now(); R.route(a, b); one.push(performance.now() - t); t = performance.now(); const x = R.route(a, b, { alternatives: 2 }); full.push(performance.now() - t); alts[x.routes.length - 1]++; }
+row('car_route_with_steps_ms', one); row('car_route_steps_2_alternatives_ms', full); out.alternatives_found_0_1_2 = alts;
+let t = performance.now(); R._footMetric('walk'); out.walk_first_use_ms = +(performance.now() - t).toFixed(0); t = performance.now(); R._footMetric('bike'); out.bike_customize_ms = +(performance.now() - t).toFixed(0);
+for (const mode of ['walk', 'bike']) { R.snap(ll(P[0][0]), { mode }); const a = []; for (let i = 0; i < 1000; i++) { const x = ll(P[i][0]), y = ll(P[i][1]), t = performance.now(); R.route(x, y, { mode }); a.push(performance.now() - t); } row(`${mode}_route_with_steps_ms`, a); }
+const sn = []; for (let i = 0; i < 5000; i++) { const p = ll(P[i][0]), q = [p[0] + (r() - .5) * .002, p[1] + (r() - .5) * .002], t = performance.now(); R.snap(q); sn.push(performance.now() - t); } row('snap_ms', sn);
+t = performance.now(); const iso = R.isochrone([-80.1918, 25.7617], 900); out.isochrone_15min = { ms: +(performance.now() - t).toFixed(1), edges: iso.length };
+let geomBytes = g.base.px.byteLength * 2 + g.base.ptFirst.byteLength; out.car_geometry_MB = +(geomBytes / 1e6).toFixed(2);
+if (process.argv.includes('--json')) console.log(JSON.stringify(out)); else console.dir(out, { depth: 4, breakLength: 160 });

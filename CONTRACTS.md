@@ -62,3 +62,10 @@ input = `{moveX,moveY,throttle,brake,steer,handbrake,sprint,jump,enter,attack,ai
 three r186 (MIT): `vendor/three.module.js` (+ `three.core.js`). Import map in the page: `"three": "../../vendor/three.module.js"`. Examples/addons source to read: /tmp/claude-0/s/849154421767/scratchpad/three/package/examples/jsm (copy one into vendor/ only if really needed).
 ## Edit note
 The dev server is `PORT=<n> node tools/serve.mjs` from the repo root; use your own port and stop only your own process.
+
+## Tile notes as built (tiles owner)
+- Feature ids are in `props.id` for buildings/pois. Same-prop roads are merged into multi-line features; `oneway` is 0 or 1 only (reversed ones are flipped).
+- `roads.sub`: sidewalk, crosswalk, parking_aisle, driveway, alley, private, cycle_crossing, subway, monorail, narrow_gauge. Extra road kind `pedestrian`.
+- Extra landuse kinds: apron, runway, taxiway, helipad, scrub, wetland, rock, pedestrian, construction, religious, railway, stadium, playground, track, marina, military; golf has `sub` green|fairway|tee. `waterway` kind `ferry`; `places` kinds island, water.
+- Search: `S.session()` drops stale keystrokes; `restrict`, `kinds` options; results carry `precision`, `highlights`; `core/search.worker.js` exists.
+- Earth/ocean continue past the study area at z10-13: clamp pan.

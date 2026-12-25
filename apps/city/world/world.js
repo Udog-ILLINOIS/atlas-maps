@@ -1,0 +1,175 @@
+// createWorld: streams the city around a focus point and renders it. See API.md.
+import * as THREE from 'three';
+import { U, noiseTexture } from './glsl.js';
+import { Sky, WEATHER } from './sky.js';
+import { PhysIndex, cellAt, tileBox, CZ, WATER_Y } from './worlddata.js';
+import { groundMaterial, buildMaterial, staticDepth, waterMaterial, waterGeometry, splatMaterial, glowMaterial, rainMaterial } from './materials.js';
+import { PropField, signAtlas } from './props.js';
+import { Post } from './post.js';
+import { Entities } from './entities.js';
+
+export const QUALITY = {
+  low: { scale: .75, msaa: 0, taps: 1, clouds: 3, base: 800, detail: 220, sh: 1024, sh1: 160, planar: 0, bloom: true, sharp: false, treeNear: 28, treeMid: 140, treeFar: 600, light: 256, workers: 2 },
+  med: { scale: 1, msaa: 0, taps: 3, clouds: 5, base: 1100, detail: 330, sh: 2048, sh1: 230, planar: .35, bloom: true, sharp: true, treeNear: 48, treeMid: 230, treeFar: 950, light: 512, workers: 3 },
+  high: { scale: 1, msaa: 4, taps: 4, clouds: 8, base: 1500, detail: 460, sh: 2048, sh1: 300, planar: .5, bloom: true, sharp: true, treeNear: 75, treeMid: 340, treeFar: 1300, light: 512, workers: 3 },
+  ultra: { scale: 1, msaa: 4, taps: 6, clouds: 12, base: 2100, detail: 650, sh: 4096, sh1: 380, planar: .7, bloom: true, sharp: true, treeNear: 110, treeMid: 500, treeFar: 1900, light: 1024, workers: 4 },
+};
+const key = (x, y) => x * 1048576 + y;
+
+class Pool { // worker pool with tile affinity; falls back to the main thread
+  constructor(n, base) { this.id = 0; this.wait = new Map(); this.w = []; this.busy = []; this.n = n; this.base = base; }
+  async start() {
+    if (this.n > 0 && typeof Worker !== 'undefined') try {
+      for (let i = 0; i < this.n; i++) { const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.onmessage = e => this.got(i, e.data); w.onerror = e => { this.dead = e.message || 'worker error'; for (const [, p] of this.wait) p.no(new Error(this.dead)); this.wait.clear(); }; this.w.push(w); this.busy.push(0); }
+      await Promise.race([Promise.all(this.w.map((_, i) => this.send(i, 'init', [this.base]))), new Promise((_, no) => setTimeout(() => no(new Error('worker start timeout')), 15000))]); return;
+    } catch (e) { console.warn('mesh workers unavailable, using the main thread:', e.message); this.w.forEach(w => w.terminate()); }
+    this.w = []; this.busy = [0]; this.jobs = await import('./jobs.js'); await this.jobs.init(this.base);
+  }
+  got(i, { id, r, e }) { this.busy[i]--; const p = this.wait.get(id); this.wait.delete(id); if (p) e ? p.no(new Error(e)) : p.ok(r); }
+  send(i, fn, args) { this.busy[i]++; const id = ++this.id; return new Promise((ok, no) => { this.wait.set(id, { ok, no }); this.w[i].postMessage({ id, fn, args }); }); }
+  slot(tile) { if (!this.w.length) return this.busy[0] < 1 ? 0 : -1; const a = tile % this.w.length; if (this.busy[a] < 2) return a; for (let i = 0; i < this.w.length; i++) if (this.busy[i] < 1) return i; return -1; }
+  run(i, fn, args) { if (this.w.length) return this.send(i, fn, args); this.busy[0]++; return new Promise(r => setTimeout(r)).then(() => this.jobs[fn](...args)).finally(() => { this.busy[0]--; }); }
+}
+
+export async function createWorld({ renderer, scene, camera, quality = 'med', dataBase, options = {} }) {
+  let Q = { ...QUALITY[quality] || QUALITY.med, ...options.q }; const gl = renderer.getContext(), phys = new PhysIndex(), opt = { timeSlice: true, budgetMs: 2.5, dynamicRes: true, ...options };
+  U.uNoise.value = noiseTexture(256); U.uSigns.value = signAtlas(); renderer.info.autoReset = false; renderer.shadowMap.enabled = false;
+  const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; for (const k of ['uLight', 'uPlanar', 'uSea', 'uMask']) U[k].value = black;
+  const sky = new Sky(renderer, scene, Q), post = new Post(renderer, Q), stats = { drawCalls: 0, triangles: 0, chunks: 0, loadMs: 0, updateMs: 0, uploadMs: 0, queued: 0, bytes: 0, latency: [], scale: 1 };
+  const mats = { g: groundMaterial(Q), b: buildMaterial(Q), gf: groundMaterial(Q, true), bf: buildMaterial(Q, true), depth: staticDepth(), water: waterMaterial(Q) }; for (const m of [mats.b, mats.bf]) m.side = THREE.DoubleSide;
+  const shadowScene = new THREE.Scene(); shadowScene.matrixWorldAutoUpdate = false; const statics = new THREE.Group(); statics.matrixAutoUpdate = false; scene.add(statics);
+  const base = dataBase || new URL('../../../data/out/', import.meta.url).href, pool = new Pool(options.workers ?? Math.min(Q.workers, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)), base); await pool.start();
+
+  // ---- GPU buffers are filled by hand so that uploads can be sliced to a time budget
+  const uploads = []; let bytes = 0;
+  const FMT = { position: [3, 'pos', gl.FLOAT, 4, false], aUV: [2, 'uv', gl.FLOAT, 4, false], aN: [4, 'nrm', gl.BYTE, 1, true], aM: [4, 'dat', gl.UNSIGNED_BYTE, 1, false], aB: [4, 'dat', gl.UNSIGNED_BYTE, 1, false], aC: [4, 'col', gl.UNSIGNED_BYTE, 1, false], aCen: [2, 'cen', gl.FLOAT, 4, false] };
+  function makeGeometry(o, names) {
+    const g = new THREE.BufferGeometry(); g.userData = { bufs: [], bytes: 0 }; g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e6);
+    const put = (arr, target, set) => { const b = gl.createBuffer(); g.userData.bufs.push(b); g.userData.bytes += arr.byteLength; uploads.push({ g, b, arr, target, off: -1 }); set(b); };
+    for (const n of names) { const [k, src, type, sz, norm] = FMT[n]; put(o[src], gl.ARRAY_BUFFER, b => g.setAttribute(n, new THREE.GLBufferAttribute(b, type, k, sz, o.n, norm))); }
+    put(o.idx, gl.ELEMENT_ARRAY_BUFFER, b => { const big = o.idx.BYTES_PER_ELEMENT === 4, a = new THREE.GLBufferAttribute(b, big ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, 1, big ? 4 : 2, o.idx.length); g.setIndex(a); }); bytes += g.userData.bytes; return g;
+  }
+  const CHUNK = 192 * 1024;
+  function pump(ms) { // returns true when the queue is empty
+    if (!uploads.length) return true; const t0 = performance.now(); gl.bindVertexArray(null);
+    while (uploads.length) { const u = uploads[0]; if (u.g.userData.dead) { uploads.shift(); continue; } gl.bindBuffer(u.target, u.b); if (u.off < 0) { if (u.arr.byteLength <= CHUNK || !opt.timeSlice) { gl.bufferData(u.target, u.arr, gl.STATIC_DRAW); u.off = u.arr.byteLength; } else { gl.bufferData(u.target, u.arr.byteLength, gl.STATIC_DRAW); u.off = 0; } } else { const n = Math.min(CHUNK, u.arr.byteLength - u.off); gl.bufferSubData(u.target, u.off, new Uint8Array(u.arr.buffer, u.arr.byteOffset + u.off, n)); u.off += n; } if (u.off >= u.arr.byteLength) { uploads.shift(); u.done?.(); } if (opt.timeSlice && performance.now() - t0 > ms) break; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, null); renderer.state.reset?.call; stats.uploadMs = Math.max(stats.uploadMs, performance.now() - t0); return !uploads.length;
+  }
+  function freeGeometry(g) { if (!g) return; bytes -= g.userData.bytes; g.userData.dead = true; g.dispose(); for (const b of g.userData.bufs) gl.deleteBuffer(b); }
+  const mesh = (g, m, order, cast) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; o.renderOrder = order; o.visible = false; statics.add(o); if (cast) { const s = o.userData.shadow = new THREE.Mesh(g, mats.depth); s.frustumCulled = false; s.matrixAutoUpdate = false; s.visible = false; shadowScene.add(s); } return o; };
+  const setFade = (o, a, out) => { const e = o.matrixWorld.elements; e[3] = a; e[7] = out ? 1 : 0; };
+
+  // ---- cells
+  const cells = new Map(), arrived = [], M0 = cellAt(-9300, -9700), MN = 128, mask = new Uint8Array(MN * MN * 4), maskTex = new THREE.DataTexture(mask, MN, MN); maskTex.minFilter = maskTex.magFilter = THREE.NearestFilter; maskTex.needsUpdate = true; U.uMask.value = maskTex;
+  { const a = tileBox(CZ, M0[0], M0[1]), b = tileBox(CZ, M0[0] + MN - 1, M0[1] + MN - 1), m = tileBox(CZ, M0[0] + 34, M0[1] + 34), w = m[2] - m[0], h = m[3] - m[1]; void b; U.uMaskX.value.set(a[0], m[1] - 34 * h, 1 / (w * MN), 1 / (h * MN)); }
+  const setMask = (c, r, g) => { const i = ((c.cy - M0[1]) * MN + c.cx - M0[0]) * 4; if (i < 0 || i >= mask.length) return; if (mask[i] !== r || mask[i + 1] !== g) { mask[i] = r; mask[i + 1] = g; maskTex.needsUpdate = true; } };
+  let inflight = 0, listDirty = true, want = [], fcx = 0, fcy = 0, lastErr = null;
+  const cellBox = (cx, cy) => tileBox(CZ, cx, cy), distBox = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
+  function finish(c, r) {
+    c.t1 = performance.now(); stats.latency.push(c.t1 - c.t0); if (stats.latency.length > 400) stats.latency.shift(); stats.loadMs = stats.loadMs * .9 + (c.t1 - c.t0) * .1; c.data = r; phys.add(r.phys); c.state = 'phys'; arrived.push(c);
+  }
+  function materialise(c) {
+    const m = c.data.mesh; c.trees = m.trees; c.props = m.props; c.lamps = m.lamps; c.sigs = m.sigs; c.data = null; let y = 6; const p = m.build.pos; for (let i = 1; i < p.length; i += 3) if (p[i] > y) y = p[i]; c.top = y;
+    if (m.ground.n) c.g = mesh(makeGeometry(m.ground, ['position', 'aUV', 'aN', 'aM']), mats.g, 20, false); if (m.build.n) c.b = mesh(makeGeometry(m.build, ['position', 'aUV', 'aN', 'aB', 'aC']), mats.b, 5, true); if (m.detail.n) c.d = mesh(makeGeometry(m.detail, ['position', 'aUV', 'aN', 'aB', 'aC']), mats.b, 6, true); c.state = 'upload'; const last = uploads[uploads.length - 1], done = () => { c.state = 'live'; c.fade = 0; c.born = clock; propsDirty = true; lightDirty = true; }; if (last && (c.g || c.b)) last.done = done; else done();
+  }
+  function drop(c) { for (const o of [c.g, c.b, c.d]) if (o) { statics.remove(o); if (o.userData.shadow) shadowScene.remove(o.userData.shadow); freeGeometry(o.geometry); } phys.remove(c.cx, c.cy); setMask(c, 0, 0); cells.delete(key(c.cx, c.cy)); c.state = 'dead'; propsDirty = lightDirty = true; }
+  function plan(x, z, vx, vz, R) {
+    const a = cellAt(x - R, z - R), b = cellAt(x + R, z + R), sp = Math.hypot(vx, vz), ux = sp > 3 ? vx / sp : 0, uz = sp > 3 ? vz / sp : 0; want = [];
+    for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { const q = cellBox(i, j), d = distBox(q, x, z); if (d > R) continue; const mx = (q[0] + q[2]) / 2 - x, mz = (q[1] + q[3]) / 2 - z; if (!cells.has(key(i, j))) want.push([d - Math.min(1, sp / 40) * .55 * (mx * ux + mz * uz), i, j]); }
+    want.sort((p, q) => q[0] - p[0]); for (const c of [...cells.values()]) { const d = distBox(c.box, x, z); c.dist = d; if (d > R + 320 && c.state !== 'loading') c.dying ? 0 : c.state === 'live' ? c.dying = true : drop(c); else if (d < R + 200) c.dying = false; }
+  }
+  function dispatch() {
+    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: 0 }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
+  }
+
+  // ---- far city, sea map, water
+  const fars = []; const farDone = (async () => {
+    const S = await pool.run(0, 'sea', []), t = new THREE.DataTexture(S.data, S.n, S.n); t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; U.uSea.value = t; U.uSeaX.value.set(S.x0, S.z0, 1 / S.S, 1 / S.S); water.visible = true;
+    const list = await pool.run(0, 'farList', []); await Promise.all(list.map(async ([x, y], i) => { const r = await pool.run(i % Math.max(1, pool.w.length), 'far', [x, y]); const f = { box: r.box }; if (r.ground.n) f.g = mesh(makeGeometry(r.ground, ['position', 'aUV', 'aN', 'aM']), mats.gf, 25, false); if (r.build.n) f.b = mesh(makeGeometry(r.build, ['position', 'aUV', 'aN', 'aB', 'aC', 'aCen']), mats.bf, 12, false); for (const o of [f.g, f.b]) if (o) { setFade(o, 1, 0); o.layers.enable(1); } f.wait = uploads[uploads.length - 1]; if (f.wait) f.wait.done = () => { f.live = true; }; else f.live = true; fars.push(f); }));
+  })().catch(e => console.error('far city', e));
+  const water = new THREE.Mesh(waterGeometry(), mats.water); water.frustumCulled = false; water.renderOrder = 60; water.visible = false; scene.add(water); sky.mesh.layers.enable(1);
+
+  // ---- light map: every lamp, sign and headlight near the camera, seen from above
+  const LCAP = 6144, quad = new THREE.InstancedBufferGeometry(); quad.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, -1, 1, -1, 1, 1, -1, 1]), 2)); quad.setIndex([0, 1, 2, 0, 2, 3]);
+  const lp = new THREE.InstancedBufferAttribute(new Float32Array(LCAP * 4), 4), lc = new THREE.InstancedBufferAttribute(new Float32Array(LCAP * 4), 4); lp.setUsage(THREE.DynamicDrawUsage); lc.setUsage(THREE.DynamicDrawUsage); quad.setAttribute('iP', lp); quad.setAttribute('iC', lc);
+  const lightScene = new THREE.Scene(), splat = new THREE.Mesh(quad, splatMaterial()); splat.frustumCulled = false; lightScene.add(splat); const lightRT = new THREE.WebGLRenderTarget(Q.light, Q.light, { type: THREE.HalfFloatType, depthBuffer: false }), nullCam = new THREE.Camera();
+  const GCAP = 9000, gq = new THREE.InstancedBufferGeometry(); gq.setAttribute('position', quad.getAttribute('position')); gq.setIndex([0, 1, 2, 0, 2, 3]); const gp = new THREE.InstancedBufferAttribute(new Float32Array(GCAP * 4), 4), gc = new THREE.InstancedBufferAttribute(new Float32Array(GCAP * 4), 4); gp.setUsage(THREE.DynamicDrawUsage); gc.setUsage(THREE.DynamicDrawUsage); gq.setAttribute('iP', gp); gq.setAttribute('iC', gc); const glow = new THREE.Mesh(gq, glowMaterial()); glow.frustumCulled = false; glow.renderOrder = 70; glow.layers.enable(1); scene.add(glow);
+  let lightDirty = true, nStatic = 0, nGlow = 0, lightC = new THREE.Vector2(1e9, 0), glowC = new THREE.Vector3(1e9, 0, 0), lightT = 0; const LS = 330;
+  function lights(eye) {
+    const on = Math.min(1, U.uNight.value * 1.4 + U.uOvercast.value * .55), dyn = entities.lights; if (on <= .001 && !dyn.n) { if (U.uLight.value !== black) { U.uLight.value = black; } glow.visible = false; return; }
+    const fx = camera.matrixWorld.elements[8], fz = camera.matrixWorld.elements[10], l = Math.hypot(fx, fz) || 1, cx = eye.x - fx / l * LS * .28, cz = eye.z - fz / l * LS * .28;
+    if (lightDirty || Math.hypot(cx - lightC.x, cz - lightC.y) > 24) { lightDirty = false; lightC.set(cx, cz); let n = 0, m = 0; const A = lp.array, B = lc.array, G = gp.array, H = gc.array; for (const c of cells.values()) { if (!c.lamps || c.state !== 'live') continue; const L = c.lamps, d = distBox(c.box, cx, cz); for (let i = 0; i < L.length; i += 8) { const x = L[i], z = L[i + 2]; if (d < LS * .55 && n < LCAP - 700 && Math.abs(x - cx) < LS * .56 && Math.abs(z - cz) < LS * .56) { const k = L[i + 7] ? 1 : 1.25; A[4 * n] = x; A[4 * n + 1] = z; A[4 * n + 2] = L[i + 6]; A[4 * n + 3] = 0; B[4 * n] = L[i + 3] * k; B[4 * n + 1] = L[i + 4] * k; B[4 * n + 2] = L[i + 5] * k; B[4 * n + 3] = 0; n++; } if (!L[i + 7] && m < GCAP - 700) { G[4 * m] = x; G[4 * m + 1] = L[i + 1] - .12; G[4 * m + 2] = z; G[4 * m + 3] = L[i + 6] > 12 ? 1.5 : 1.1; H[4 * m] = L[i + 3]; H[4 * m + 1] = L[i + 4]; H[4 * m + 2] = L[i + 5]; H[4 * m + 3] = 0; m++; } } } nStatic = n; nGlow = m; lp.clearUpdateRanges(); lc.clearUpdateRanges(); }
+    const E = on * .62 / U.uExposure.value; splat.material.uniforms.uK && (splat.material.uniforms.uK.value = E); let n = nStatic; for (let i = 0; i < dyn.n && n < LCAP; i++, n++) { const o = i * 8, k = on > .02 ? 1 / on : 1; lp.array.set(dyn.a.subarray(o, o + 4), n * 4); lc.array.set(dyn.a.subarray(o + 4, o + 8), n * 4); void k; } let m = nGlow; for (let i = 0; i < dyn.g && m < GCAP; i++, m++) { gp.array.set(dyn.gp.subarray(i * 4, i * 4 + 4), m * 4); gc.array.set(dyn.gc.subarray(i * 4, i * 4 + 4), m * 4); }
+    lp.needsUpdate = lc.needsUpdate = gp.needsUpdate = gc.needsUpdate = true; quad.instanceCount = n; gq.instanceCount = m; glow.visible = m > 0; U.uLightX.value.set(lightC.x, lightC.y, 1 / LS, E); U.uLight.value = black; renderer.setRenderTarget(lightRT); renderer.setClearColor(0, 1); renderer.clear(true, false, false); renderer.render(lightScene, nullCam); renderer.setRenderTarget(null); U.uLight.value = lightRT.texture;
+  }
+
+  // ---- shadows: a tight map for the street and a wide one for the block
+  const SH = [0, 1].map(() => { const rt = new THREE.WebGLRenderTarget(Q.sh, Q.sh, { depthBuffer: true, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }); rt.depthTexture = new THREE.DepthTexture(Q.sh, Q.sh, THREE.UnsignedIntType); rt.depthTexture.compareFunction = THREE.LessEqualCompare; rt.depthTexture.minFilter = rt.depthTexture.magFilter = THREE.LinearFilter; return { rt, cam: new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 1000), c: new THREE.Vector3(1e9, 0, 0), sun: new THREE.Vector3() }; });
+  U.uShadow0.value = SH[0].rt.depthTexture; U.uShadow1.value = SH[1].rt.depthTexture; U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); const bias = new THREE.Matrix4().set(.5, 0, 0, .5, 0, .5, 0, .5, 0, 0, .5, .5, 0, 0, 0, 1), tmp = new THREE.Vector3(), fwd = new THREE.Vector3(), rgt = new THREE.Vector3(), up = new THREE.Vector3(); let frame = 0, clock = 0;
+  function shadows(eye) {
+    const strength = Math.max(U.uSunCol.value.x, U.uSunCol.value.y); U.uShadowOn.value = strength > .012 ? 1 : 0; if (!U.uShadowOn.value) return; const sun = U.uSunDir.value; camera.getWorldDirection(fwd); const alt = Math.max(0, eye.y - 20);
+    for (let i = 0; i < 2; i++) {
+      const s = SH[i], R = (i ? Q.sh1 : 34) * (1 + alt / 60), res = Q.sh; tmp.copy(eye).addScaledVector(fwd, R * (i ? .72 : .78)); if (tmp.y < 0 || i) { tmp.y = Math.max(0, Math.min(tmp.y, i ? 10 : tmp.y)); }
+      if (i && frame & 1 && s.sun.distanceTo(sun) < .002 && s.c.distanceTo(tmp) < R * .12 && !opt.everyShadow) continue; // the wide map refreshes every other frame
+      s.c.copy(tmp); s.sun.copy(sun); rgt.set(0, 1, 0).cross(sun).normalize(); if (!isFinite(rgt.x) || rgt.lengthSq() < .1) rgt.set(1, 0, 0); up.crossVectors(sun, rgt); const tx = 2 * R / res, a = Math.round(tmp.dot(rgt) / tx) * tx, b = Math.round(tmp.dot(up) / tx) * tx, c = tmp.dot(sun), D = i ? 420 : 160; const cam = s.cam; cam.left = cam.bottom = -R; cam.right = cam.top = R; cam.near = 1; cam.far = D + R * 1.6 + 60; cam.position.set(0, 0, 0).addScaledVector(rgt, a).addScaledVector(up, b).addScaledVector(sun, c + D); cam.up.copy(up); cam.matrix.makeBasis(rgt, up, sun).setPosition(cam.position); cam.matrixAutoUpdate = false; cam.matrixWorld.copy(cam.matrix); cam.matrixWorldInverse.copy(cam.matrixWorld).invert(); cam.matrixWorldAutoUpdate = false; cam.updateProjectionMatrix(); (i ? U.uShM1 : U.uShM0).value.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).premultiply(bias);
+      for (const q of cells.values()) if (q.state === 'live') { const ext = R + Math.min(260, q.top / Math.max(.12, sun.y)) , v = distBox(q.box, tmp.x, tmp.z) < ext; for (const o of [q.b, q.d]) if (o) o.userData.shadow.visible = v && (o === q.b || q.dist < (i ? 160 : 90)); }
+      field.shadowPass(shadowScene, i); entities.shadowPass(shadowScene, i); const U0 = i ? U.uShadow1 : U.uShadow0, dt = U0.value; U0.value = null; renderer.setRenderTarget(s.rt); renderer.clear(true, true, false); renderer.render(shadowScene, cam); renderer.setRenderTarget(null); U0.value = dt;
+    }
+  }
+
+  // ---- planar reflection for bay and wet streets
+  const vcam = new THREE.PerspectiveCamera(); let plRT = null; vcam.layers.set(1); vcam.matrixAutoUpdate = false; vcam.matrixWorldAutoUpdate = false;
+  function reflection(eye) {
+    const use = Q.planar > 0 && eye.y < 260 && (U.uWet.value > .05 || nearWater(eye)); U.uPlanarOn.value = use ? 1 : 0; if (!use) return; if (frame & 1 && plRT && !opt.everyShadow) return;
+    const w = Math.round(post.w * Q.planar), h = Math.round(post.h * Q.planar); if (!plRT || plRT.width !== w || plRT.height !== h) { plRT?.dispose(); plRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter }); }
+    const Y = eye.y < 6 && U.uWet.value > .05 && phys.ground.height(eye.x, eye.z, 0) > -.5 ? 0 : WATER_Y, f = fwd.set(0, 0, -1).transformDirection(camera.matrixWorld), uu = up.set(0, 1, 0).transformDirection(camera.matrixWorld); vcam.position.set(eye.x, 2 * Y - eye.y, eye.z); vcam.up.set(-uu.x, uu.y, -uu.z); tmp.set(eye.x + f.x, vcam.position.y - f.y, eye.z + f.z); vcam.up.set(uu.x, -uu.y, uu.z).negate(); vcam.lookAt(tmp); vcam.updateMatrix(); vcam.matrixWorld.copy(vcam.matrix); vcam.matrixWorldInverse.copy(vcam.matrixWorld).invert(); vcam.projectionMatrix.copy(camera.projectionMatrix); vcam.projectionMatrixInverse.copy(camera.projectionMatrixInverse); U.uPlM.value.multiplyMatrices(vcam.projectionMatrix, vcam.matrixWorldInverse);
+    const e0 = U.uEye.value.clone(), inv = sky.inv.value.clone(); U.uEye.value.copy(vcam.position); sky.inv.value.copy(U.uPlM.value).invert(); U.uClipY.value = Y + .05; U.uMaskOn.value = 0; U.uPlanar.value = black; U.uPlanarOn.value = 0; renderer.setRenderTarget(plRT); renderer.setClearColor(0, 1); renderer.clear(); renderer.render(scene, vcam); renderer.setRenderTarget(null); U.uEye.value.copy(e0); sky.inv.value.copy(inv); U.uClipY.value = -1e5; U.uMaskOn.value = 1; U.uPlanar.value = plRT.texture; U.uPlanarOn.value = 1;
+  }
+  let nwT = 0, nwV = true; function nearWater(eye) { if (frame - nwT > 20) { nwT = frame; nwV = eye.y > 12; for (let a = 0; a < 8 && !nwV; a++) for (const r of [25, 80, 200]) if (phys.isWater(eye.x + Math.cos(a * .785) * r, eye.z + Math.sin(a * .785) * r)) { nwV = true; break; } } return nwV; }
+
+  // ---- rain
+  const rg = new THREE.InstancedBufferGeometry(); rg.setAttribute('position', new THREE.BufferAttribute(new Float32Array([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0]), 3)); rg.setIndex([0, 1, 2, 0, 2, 3]); { const n = 5200, a = new Float32Array(n * 3); for (let i = 0; i < a.length; i++) a[i] = (Math.sin(i * 127.1 + 3) * 43758.5453) % 1 + (Math.sin(i * 127.1 + 3) < 0 ? 1 : 0); rg.setAttribute('iP', new THREE.InstancedBufferAttribute(a, 3)); rg.instanceCount = n; } const rain = new THREE.Mesh(rg, rainMaterial()); rain.frustumCulled = false; rain.renderOrder = 80; rain.visible = false; scene.add(rain);
+
+  const field = new PropField(scene, Q, shadowScene), entities = new Entities({ scene, shadowScene, q: Q, phys, camera }); let propsDirty = true; const pEye = new THREE.Vector3(1e9, 0, 0), pDir = new THREE.Vector3(), frustum = new THREE.Frustum(), PV = new THREE.Matrix4(), bx = new THREE.Box3();
+  // ---- per frame
+  let speed = { x: 0, z: 0 }, fx0 = null, planT = 0, W = 0, Hh = 0, acc = 16, last = { x: 0, z: 0 }, todLocked = false; const size = new THREE.Vector2(), waiters = []; const farOff = 24000;
+  const cpu = []; let curFrame = 0;
+  function update(dt, focus = camera.position, state) {
+    const t0 = performance.now(); frame++; dt = Math.min(dt, .25); clock += dt; U.uTime.value = clock % 3600; stats.uploadMs = 0; if (state) { if (state.time !== undefined && !todLocked) sky.time = state.time; if (state.weather && state.weather !== sky.name && WEATHER[state.weather] && !todLocked) sky.setWeather(state.weather); }
+    const x = focus.x, z = focus.z; if (fx0) { const k = Math.min(1, dt * 3); if (focus.vx !== undefined) speed = { x: focus.vx, z: focus.vz }; else if (dt > 0) { const vx = (x - fx0.x) / dt, vz = (z - fx0.z) / dt; if (Math.hypot(vx, vz) < 150) { speed.x += (vx - speed.x) * k; speed.z += (vz - speed.z) * k; } } } fx0 = { x, z }; last = fx0;
+    // near/far for this altitude
+    const eye = camera.position; const nr = .18 + Math.max(0, eye.y - 6) * .012; if (Math.abs(camera.near - nr) > nr * .15 || camera.far !== farOff) { camera.near = nr; camera.far = farOff; camera.updateProjectionMatrix(); }
+    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch();
+    // time-sliced upload; geometry objects are only created while there is budget left
+    const b0 = performance.now(), B = opt.timeSlice ? opt.budgetMs : 1e9; arrived.sort((p, q) => q.dist - p.dist); pump(B); while (arrived.length && (performance.now() - b0 < B * .6) && uploads.length < 40) { const a = arrived.pop(); if (a.state !== 'phys') continue; materialise(a); pump(Math.max(0, B - (performance.now() - b0))); }
+    sky.update(dt); U.uEye.value.copy(eye); entities.sync(state, dt, clock);
+    for (let i = waiters.length - 1; i >= 0; i--) { const w = waiters[i]; if (w.test()) { waiters.splice(i, 1); w.ok(); } }
+    stats.chunks = cells.size; stats.queued = want.length + inflight + arrived.length; stats.bytes = bytes; stats.updateMs = performance.now() - t0; curFrame = stats.updateMs; stats.dt = dt;
+  }
+  function cull(dt) {
+    camera.updateMatrixWorld(); PV.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse); frustum.setFromProjectionMatrix(PV); sky.inv.value.copy(PV).invert(); const eye = U.uEye.value.setFromMatrixPosition(camera.matrixWorld), wet = U.uWet.value > .05;
+    for (const c of [...cells.values()]) {
+      if (c.state !== 'live') continue; if (c.dying) { c.fade -= dt * 1.5; if (c.fade <= 0) { drop(c); continue; } } else if (c.fade < 1) c.fade = Math.min(1, c.fade + dt * (c.dist < 60 ? 6 : 1.6)); const b = c.box, d = distBox(b, eye.x, eye.z); bx.min.set(b[0] - 25, -5, b[1] - 25); bx.max.set(b[2] + 25, c.top + 30, b[3] + 25); const v = frustum.intersectsBox(bx); setMask(c, Math.round(c.fade * 255), Math.round(c.fade * 255));
+      if (c.g) { c.g.visible = v; setFade(c.g, c.fade, 0); } if (c.b) { c.b.visible = v; setFade(c.b, c.fade, 0); c.b.renderOrder = 5 + Math.min(6, d / 200 | 0); c.d && (c.d.renderOrder = c.b.renderOrder); } const dd = Math.max(0, Math.min(1, (Q.detail - Math.hypot(d, eye.y * .7)) / 70)) * c.fade; if (c.d) { c.d.visible = v && dd > 0; setFade(c.d, dd, 0); }
+      const L = d < 170 && (wet || true); for (const o of [c.b, c.d]) if (o) L ? o.layers.enable(1) : o.layers.disable(1);
+    }
+    for (const f of fars) { const b = f.box; bx.min.set(b[0], -5, b[1]); bx.max.set(b[2], 330, b[3]); const v = f.live && frustum.intersectsBox(bx); if (f.g) f.g.visible = v; if (f.b) f.b.visible = v; }
+    camera.getWorldDirection(fwd); if (propsDirty || pEye.distanceTo(eye) > 6 || pDir.dot(fwd) < .995) { propsDirty = false; pEye.copy(eye); pDir.copy(fwd); // widen the frustum a little so small turns need no rebuild
+      const near = [...cells.values()].filter(c => c.state === 'live'); stats.props = field.rebuild(near, eye, frustum, 1); } field.updateSignals(entities.signals, clock);
+    const step = eye.y > 60 ? 8 : 2; mats.water.uniforms.uOff.value.set(Math.round(eye.x / step) * step, Math.round(eye.z / step) * step); rain.visible = U.uRain.value > .02 && eye.y < 300;
+  }
+  function render(target = null) {
+    const t0 = performance.now(), info = renderer.info; info.reset(); renderer.getDrawingBufferSize(size); if (opt.dynamicRes && stats.dt) { acc += (stats.dt * 1000 - acc) * .05; if (frame % 40 === 0) { if (acc > 21 && stats.scale > .6) stats.scale = Math.max(.6, stats.scale - .08); else if (acc < 17.2 && stats.scale < 1) stats.scale = Math.min(1, stats.scale + .04); } } else if (!opt.dynamicRes) stats.scale = 1; const s = Q.scale * stats.scale; post.size((W || size.x) * s, (Hh || size.y) * s); U.uRes.value.set(post.w, post.h);
+    const asp = (W || size.x) / (Hh || size.y); if (Math.abs(camera.aspect - asp) > .001) { camera.aspect = asp; camera.updateProjectionMatrix(); } cull(stats.dt || .016); const eye = U.uEye.value, ac = renderer.autoClear; renderer.autoClear = false; U.uTone.value = 0; entities.frame(camera, clock); lights(eye); shadows(eye); reflection(eye);
+    renderer.setRenderTarget(post.main); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera); post.finish(target, sky.sunY); renderer.setRenderTarget(null); U.uTone.value = 1; renderer.autoClear = ac;
+    stats.drawCalls = info.render.calls; stats.triangles = info.render.triangles; stats.renderMs = performance.now() - t0; stats.cpuMs = curFrame + stats.renderMs; cpu.push(stats.cpuMs); if (cpu.length > 600) cpu.shift();
+  }
+  const whenReady = (x, z, r = 250) => new Promise(ok => waiters.push({ ok, test: () => { const a = cellAt(x - r, z - r), b = cellAt(x + r, z + r); for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) if (distBox(cellBox(i, j), x, z) < r) { const c = cells.get(key(i, j)); if (!c || c.state !== 'live') return false; } return true; } }));
+  let readyOk; const ready = new Promise(ok => { readyOk = ok; }); waiters.push({ ok: () => readyOk(), test: () => { const p = fx0; if (!p) return false; const c = cells.get(key(...cellAt(p.x, p.z))); if (!c || c.state !== 'live') return false; for (const q of cells.values()) if (q.dist < 200 && q.state !== 'live') return false; return want.every(w => distBox(cellBox(w[1], w[2]), p.x, p.z) > 200); } });
+  return {
+    update, render, ready, whenReady, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt,
+    setTimeOfDay(s) { sky.time = ((s % 86400) + 86400) % 86400; }, setWeather(w, snap) { sky.setWeather(w); if (snap) sky.snap(); }, lockSky(v) { todLocked = v; }, setSize(w, h, dpr = 1) { W = w * dpr; Hh = h * dpr; }, lightning: () => sky.strike,
+    setQuality(q) { const n = QUALITY[q]; if (!n) return; const keep = Q; Q = Object.assign(Q, n); void keep; post.q = Q; post.w = 0; for (const m of [mats.g, mats.b, mats.gf, mats.bf, field.mat]) { m.defines.SH_TAPS = Q.taps; m.needsUpdate = true; } sky.mat.defines.CLOUD_STEPS = Q.clouds; sky.mat.needsUpdate = true; for (const s of SH) { s.rt.setSize(Q.sh, Q.sh); s.c.set(1e9, 0, 0); } U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); lightRT.setSize(Q.light, Q.light); planT = 0; propsDirty = true; quality = q; }, get quality() { return quality; },
+    dispose() { for (const c of [...cells.values()]) drop(c); pool.w.forEach(w => w.terminate()); },
+  };
+}

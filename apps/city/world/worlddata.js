@@ -1,0 +1,407 @@
+// World data without three.js or the DOM: vector tiles -> local metres, road elevation, colliders, water, ground height.
+// Shared by the mesh workers, the main thread and headless Node tests, so that what is drawn and what is driven on agree.
+// Coordinates: x east, z south (= -north), y up, metres from the world origin.
+import { decodeTile } from '../../../core/mvt.js';
+import { tileToLocal, lonLatToWorld, fromLocal, tileBounds, toLocal } from '../../../core/geo.js';
+
+export const WATER_Y = -1.3, KERB = 0.13, TZ = 14, CZ = 17, DIV = 8, HF_N = 48;
+const SLOPE = 0.07, MARGIN = 640, SUB = 14;
+const CAR = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'service', 'track', 'busway', 'unknown']);
+const BIG = new Set(['motorway', 'trunk']);
+const STREET = new Set(['primary', 'secondary', 'tertiary', 'residential', 'unclassified', 'living_street', 'trunk']);
+export const isCar = k => CAR.has(k);
+
+export const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+export const smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+export const hash1 = n => { n = Math.imul(n ^ n >>> 16, 0x45d9f3b); n = Math.imul(n ^ n >>> 16, 0x45d9f3b); return ((n ^ n >>> 16) >>> 0) / 4294967296; };
+
+// ---------- plane geometry ----------
+export function inRing(p, x, z) {
+  let c = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2)
+    if ((p[i + 1] > z) !== (p[j + 1] > z) && x < (p[j] - p[i]) * (z - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c;
+  return c;
+}
+export const inPoly = (rings, x, z) => { let c = false; for (const r of rings) if (inRing(r, x, z)) c = !c; return c; };
+export function ringArea(p) { let a = 0; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) a += p[j] * p[i + 1] - p[i] * p[j + 1]; return a / 2; }
+export function ringBox(p, b = [1e9, 1e9, -1e9, -1e9]) { for (let i = 0; i < p.length; i += 2) { if (p[i] < b[0]) b[0] = p[i]; if (p[i] > b[2]) b[2] = p[i]; if (p[i + 1] < b[1]) b[1] = p[i + 1]; if (p[i + 1] > b[3]) b[3] = p[i + 1]; } return b; }
+export const hit = (a, b, m = 0) => a[0] <= b[2] + m && a[2] >= b[0] - m && a[1] <= b[3] + m && a[3] >= b[1] - m;
+export function segDist(px, pz, ax, az, bx, bz) {
+  const dx = bx - ax, dz = bz - az, l = dx * dx + dz * dz; let t = l ? ((px - ax) * dx + (pz - az) * dz) / l : 0; t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return Math.hypot(px - ax - dx * t, pz - az - dz * t);
+}
+function clipHalf(p, ax, v, keepLess) {
+  const out = [], n = p.length;
+  for (let i = 0; i < n; i += 2) {
+    const j = (i + 2) % n, a = p[i + ax], b = p[j + ax], ia = keepLess ? a <= v : a >= v, ib = keepLess ? b <= v : b >= v;
+    if (ia) out.push(p[i], p[i + 1]);
+    if (ia !== ib) { const t = (v - a) / (b - a), o = p[i + 1 - ax] + (p[j + 1 - ax] - p[i + 1 - ax]) * t; if (ax) out.push(o, v); else out.push(v, o); }
+  }
+  return out;
+}
+/** Clip one ring to a box [x0,z0,x1,z1]. */
+export function clipRing(p, b) {
+  const q = ringBox(p); if (!hit(q, b)) return [];
+  if (q[0] >= b[0] && q[1] >= b[1] && q[2] <= b[2] && q[3] <= b[3]) return p;
+  let r = p; if (q[0] < b[0]) r = clipHalf(r, 0, b[0], false); if (r.length && q[2] > b[2]) r = clipHalf(r, 0, b[2], true);
+  if (r.length && q[1] < b[1]) r = clipHalf(r, 1, b[1], false); if (r.length && q[3] > b[3]) r = clipHalf(r, 1, b[3], true);
+  return r.length >= 6 ? r : [];
+}
+export function clipPoly(rings, b) { const o = clipRing(rings[0], b); if (!o.length) return null; const out = [o]; for (let i = 1; i < rings.length; i++) { const h = clipRing(rings[i], b); if (h.length) out.push(h); } return out; }
+/** Clip a polyline (flat x,z) to a box; returns pieces. */
+export function clipLine(p, b) {
+  const out = []; let cur = null;
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const ax = p[i], az = p[i + 1], dx = p[i + 2] - ax, dz = p[i + 3] - az; let t0 = 0, t1 = 1, ok = true;
+    for (const [d, q0, q1] of [[dx, b[0] - ax, b[2] - ax], [dz, b[1] - az, b[3] - az]]) {
+      if (d === 0) { if (q0 > 0 || q1 < 0) ok = false; continue; }
+      let a = q0 / d, c = q1 / d; if (a > c) [a, c] = [c, a]; if (a > t0) t0 = a; if (c < t1) t1 = c;
+    }
+    if (!ok || t0 >= t1) { cur = null; continue; }
+    if (!cur || t0 > 0) out.push(cur = [ax + dx * t0, az + dz * t0]);
+    cur.push(ax + dx * t1, az + dz * t1); if (t1 < 1) cur = null;
+  }
+  return out;
+}
+/** MVT polygon rings (outer positive, holes negative) -> [[outer, hole...], ...]. */
+function polys(geom, f) {
+  const out = [];
+  for (const g of geom) {
+    let r = new Array(g.length); for (let i = 0; i < g.length; i += 2) { const p = f(g[i], g[i + 1]); r[i] = p[0]; r[i + 1] = -p[1]; }
+    if (r.length < 6) continue;
+    if (ringArea(r) > 0 || !out.length) out.push([r]); else out[out.length - 1].push(r);
+  }
+  return out;
+}
+
+// ---------- districts: what a neighbourhood looks like (our reading of public geography) ----------
+export const D = { HOUSES: 0, DECO: 1, DOWNTOWN: 2, EDGE: 3, ARTS: 4, HAVANA: 5, LITTLEHAITI: 6, INDUSTRY: 7, BEACHN: 8, PORT: 9, ISLAND: 10, GROVE: 11 };
+export function district(x, z) {
+  const [lon, lat] = fromLocal(x, -z);
+  if (lon > -80.1465) { if (lat < 25.7985 && lat > 25.757 && lon > -80.1435) return D.DECO; if (lat < 25.757) return D.ISLAND; return D.BEACHN; }
+  if (lon > -80.1835 && lat > 25.763 && lat < 25.7815 && lon < -80.15) return D.PORT;
+  if (lon > -80.1835 && lat > 25.7815) return D.ISLAND;
+  if (lon > -80.1845 && lat < 25.763) return D.ISLAND;
+  if (lon > -80.201 && lat > 25.752 && lat <= 25.7925) return D.DOWNTOWN;
+  if (lon > -80.1945 && lat > 25.7925 && lat < 25.8135) return D.EDGE;
+  if (lon > -80.2065 && lat > 25.7925 && lat < 25.8135) return D.ARTS;
+  if (lat > 25.7905 && lat < 25.8135 && lon < -80.2065) return D.INDUSTRY;
+  if (lat <= 25.7905 && lat > 25.756) return D.HAVANA;
+  if (lat <= 25.756) return D.GROVE;
+  if (lon > -80.205) return D.LITTLEHAITI;
+  return D.HOUSES;
+}
+
+// ---------- tile parsing ----------
+export const tileBox = (z, x, y) => { const b = tileBounds(z, x, y), a = toLocal(b[0], b[1]), c = toLocal(b[2], b[3]); return [a[0], -c[1], c[0], -a[1]]; };
+export function cellAt(x, z) { const [lon, lat] = fromLocal(x, -z), w = lonLatToWorld(lon, lat), n = 2 ** CZ; return [Math.floor(w[0] * n), Math.floor(w[1] * n)]; }
+export function parseTile(buf, tx, ty, tz = TZ) {
+  const L = buf ? decodeTile(new Uint8Array(buf)) : {}, box = tileBox(tz, tx, ty), out = { tx, ty, box, earth: [], water: [], landuse: [], roads: [], paths: [], buildings: [], trees: [], lamps: [], signals: [], pois: [] };
+  const f = n => tileToLocal(tz, tx, ty, L[n].extent), feats = n => L[n] ? L[n].features : [];
+  const inBox = (x, z) => x >= box[0] && x < box[2] && z >= box[1] && z < box[3];
+  for (const n of ['earth', 'water', 'landuse']) for (const F of feats(n)) if (F.type === 3) for (const rings of polys(F.geom, f(n))) { const b = ringBox(rings[0]); out[n].push({ rings, box: b, kind: F.props.kind || n, name: F.props.name }); }
+  let id = 0;
+  for (const F of feats('roads')) {
+    if (F.type !== 2) continue; const P = F.props, t = f('roads');
+    for (const g of F.geom) {
+      const p = []; for (let i = 0; i < g.length; i += 2) { const q = t(g[i], g[i + 1]); p.push(q[0], -q[1]); }
+      for (const pts of clipLine(p, box)) {
+        const r = { pts, box: ringBox(pts), kind: P.kind, link: !!P.link, bridge: +P.bridge || 0, tunnel: !!P.tunnel, oneway: P.oneway | 0, lanes: P.lanes || 0, w: P.w || 0, name: P.name || '', id: tx * 7919 + ty * 104729 + id++ };
+        if (CAR.has(r.kind)) { if (!r.w) r.w = r.kind === 'service' ? 4.5 : 7; if (!r.lanes) r.lanes = Math.max(1, Math.round(r.w / 3.4)); out.roads.push(r); } else out.paths.push(r);
+      }
+    }
+  }
+  for (const F of feats('buildings')) if (F.type === 3) for (const rings of polys(F.geom, f('buildings'))) {
+    const p = F.props, b = ringBox(rings[0]); if (Math.abs(ringArea(rings[0])) < 6) continue;
+    out.buildings.push({ rings, box: b, cx: (b[0] + b[2]) / 2, cz: (b[1] + b[3]) / 2, h: p.h || 4.5, mh: p.mh || 0, kind: p.kind || '', id: (F.id ?? p.id ?? 0) >>> 0 });
+  }
+  for (const n of ['trees', 'lamps', 'signals', 'pois']) for (const F of feats(n)) for (const g of F.geom) for (let i = 0; i < g.length; i += 2) { const q = f(n)(g[i], g[i + 1]), x = q[0], z = -q[1]; if (inBox(x, z)) out[n].push(n === 'pois' ? { x, z, name: F.props.name, cat: F.props.cat, rank: F.props.rank } : { x, z }); }
+  return out;
+}
+
+// ---------- road network + elevation ----------
+class Heap { // binary heap of (key, value)
+  constructor() { this.k = []; this.v = []; }
+  push(k, v) { const K = this.k, V = this.v; let i = K.length; K.push(k); V.push(v); while (i) { const p = i - 1 >> 1; if (K[p] <= k) break; K[i] = K[p]; V[i] = V[p]; i = p; } K[i] = k; V[i] = v; }
+  pop() { const K = this.k, V = this.v, r = [K[0], V[0]], k = K.pop(), v = V.pop(), n = K.length; if (n) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= n) break; if (c + 1 < n && K[c + 1] < K[c]) c++; if (K[c] >= k) break; K[i] = K[c]; V[i] = V[c]; i = c; } K[i] = k; V[i] = v; } return r; }
+  get size() { return this.k.length; }
+}
+/**
+ * Heights for every road near one tile. Depends only on data within MARGIN metres, so neighbouring tiles agree at the seam.
+ * 1. street junctions are pinned to the ground; 2. bridges want a clearance per level, limited by a maximum gradient from the pins;
+ * 3. approaches fall away from the bridges at the same gradient (rendered as embankments with retaining walls).
+ */
+export function solveRoads(tile, around) {
+  const R = [tile.box[0] - MARGIN, tile.box[1] - MARGIN, tile.box[2] + MARGIN, tile.box[3] + MARGIN], roads = [];
+  const isLand = (x, z) => { for (const t of around) if (x >= t.box[0] && x < t.box[2] && z >= t.box[1] && z < t.box[3]) { let e = false; for (const p of t.earth) if (x >= p.box[0] && x <= p.box[2] && z >= p.box[1] && z <= p.box[3] && inPoly(p.rings, x, z)) { e = true; break; } if (e) for (const p of t.water) if (x >= p.box[0] && x <= p.box[2] && z >= p.box[1] && z <= p.box[3] && inPoly(p.rings, x, z)) return false; return e; } return false; };
+  for (const t of around) for (const r of t.roads) if (hit(r.box, R)) roads.push(r);
+  const X = [], Z = [], grid = new Map(), adj = [], EPS = 0.75;
+  const node = (x, z) => { // merge vertices closer than EPS (tile cuts are quantised separately on each side)
+    const gx = Math.floor(x), gz = Math.floor(z);
+    for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = grid.get((gx + i) * 65536 + gz + j); if (c) for (const n of c) if (Math.abs(X[n] - x) < EPS && Math.abs(Z[n] - z) < EPS) return n; }
+    const n = X.length; X.push(x); Z.push(z); adj.push([]); const k = gx * 65536 + gz, c = grid.get(k); if (c) c.push(n); else grid.set(k, [n]); return n;
+  };
+  const fl = [], street = [], net = [];
+  for (const r of roads) {
+    const p = r.pts, ids = [], q = [];
+    const lev = r.tunnel ? -1 : r.bridge;
+    for (let i = 0; i < p.length; i += 2) {
+      if (i) { const ax = p[i - 2], az = p[i - 1], l = Math.hypot(p[i] - ax, p[i + 1] - az), n = Math.ceil(l / SUB); for (let k = 1; k < n; k++) { const x = ax + (p[i] - ax) * k / n, z = az + (p[i + 1] - az) * k / n, id = X.length; X.push(x); Z.push(z); adj.push([]); ids.push(id); } }
+      const id = node(p[i], p[i + 1]); if (ids[ids.length - 1] !== id) ids.push(id);
+    }
+    if (ids.length < 2) continue;
+    for (let i = 0; i < ids.length; i++) { const a = ids[i]; q.push(X[a], Z[a]); if (lev) fl[a] = Math.abs(lev) > Math.abs(fl[a] || 0) ? lev : fl[a]; if (i) { const b = ids[i - 1], l = Math.hypot(X[a] - X[b], Z[a] - Z[b]); adj[a].push(b, l); adj[b].push(a, l); if (!lev && STREET.has(r.kind) && !r.link) { street[a] = (street[a] || 0) + 1; street[b] = (street[b] || 0) + 1; } } }
+    net.push({ ...r, pts: q, ids, box: ringBox(q), lev, y: null });
+  }
+  const N = X.length, inf = 1e9, U = new Float32Array(N).fill(inf), H = new Float32Array(N), near = new Float32Array(N).fill(inf), h = new Heap();
+  // nodes that a bridge can influence
+  for (let i = 0; i < N; i++) if (fl[i]) { near[i] = 0; h.push(0, i); }
+  const LIM = 330, reach = [];
+  while (h.size) { const [d, i] = h.pop(); if (d > near[i]) continue; reach.push(i); const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1]; if (e < near[a[k]] && e < LIM) { near[a[k]] = e; h.push(e, a[k]); } } }
+  const hard = i => !fl[i] && (street[i] || 0) >= 3;
+  for (const i of reach) if (hard(i)) { U[i] = 0; h.push(0, i); }
+  while (h.size) { const [d, i] = h.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; h.push(e, a[k]); } } }
+  for (const s of [1, -1]) {
+    for (const i of reach) if (fl[i] && Math.sign(fl[i]) === s) { const want = s > 0 ? 6.2 * fl[i] + (isLand(X[i], Z[i]) ? 0 : .6) : 7; const v = Math.min(want, U[i]); if (v > Math.abs(H[i])) { H[i] = v; } h.push(-Math.abs(H[i]), i); }
+    while (h.size) { const [d, i] = h.pop(); if (-d < Math.abs(H[i]) - 1e-6) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = -d - a[k + 1] * SLOPE; if (e > Math.abs(H[a[k]]) + 1e-6) { H[a[k]] = e; h.push(-e, a[k]); } } }
+    if (s < 0) break; for (let i = 0; i < N; i++) if (H[i] === 0) continue;
+  }
+  for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
+  for (let it = 0; it < 6; it++) for (const i of reach) { const a = adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
+  const T = [tile.box[0] - 60, tile.box[1] - 60, tile.box[2] + 60, tile.box[3] + 60], out = [];
+  for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
+  // junctions: ground-level nodes where three or more street arms meet
+  const at = new Map(); for (const r of out) if (!r.lev && r.kind !== 'service' && r.kind !== 'track' && r.kind !== 'unknown') r.ids.forEach((n, i) => { let a = at.get(n); if (!a) at.set(n, a = []); if (i) a.push([r, i, -1]); if (i < r.ids.length - 1) a.push([r, i, 1]); });
+  const joints = []; for (const [n, arms] of at) if (arms.length >= 3) joints.push({ x: X[n], z: Z[n], arms });
+  return { roads: out, isLand, near: roadIndex(out), joints };
+}
+
+// ---------- per-cell physics ----------
+/** Sidewalks: strips beside streets, cut where another carriageway crosses. Returns [x0,z0,y0,x1,z1,y1,halfWidth, ...] */
+export const walkWidth = (r, d) => r.kind === 'service' || r.kind === 'track' || r.kind === 'unknown' || r.link || BIG.has(r.kind) && !r.bridge ? 0 : (d === D.DOWNTOWN || d === D.EDGE ? 3.2 : d === D.DECO || d === D.ARTS ? 3 : d === D.HOUSES || d === D.GROVE || d === D.ISLAND ? 1.7 : 2.3);
+/** Parameter intervals of segment a-b that lie OUTSIDE all given roads (capsules inflated by pad). self excluded; only roads at a similar height count. */
+export function outside(ax, az, bx, bz, y, list, self, pad) {
+  let iv = [[0, 1]]; const dx = bx - ax, dz = bz - az, L = Math.hypot(dx, dz); if (L < 1e-3) return [];
+  const bb = [Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz)];
+  for (const r of list) {
+    if (r === self) continue; const w = r.w / 2 + pad; if (!hit(r.box, bb, w)) continue; const p = r.pts;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const cx = p[i], cz = p[i + 1], ex = p[i + 2], ez = p[i + 3];
+      if (Math.min(cx, ex) > bb[2] + w || Math.max(cx, ex) < bb[0] - w || Math.min(cz, ez) > bb[3] + w || Math.max(cz, ez) < bb[1] - w) continue;
+      if (Math.abs((r.y ? (r.y[i / 2] + r.y[i / 2 + 1]) / 2 : 0) - y) > 1.6) continue;
+      const g = capsuleSpan(ax, az, dx, dz, L, cx, cz, ex, ez, w); if (!g) continue;
+      const n = []; for (const [s, t] of iv) { if (g[1] <= s || g[0] >= t) n.push([s, t]); else { if (g[0] > s) n.push([s, g[0]]); if (g[1] < t) n.push([g[1], t]); } } iv = n; if (!iv.length) return iv;
+    }
+  }
+  return iv.filter(s => (s[1] - s[0]) * L > .15);
+}
+function capsuleSpan(ax, az, dx, dz, L, cx, cz, ex, ez, w) { // where a+t*d is within w of segment c-e
+  let lo = 2, hi = -1; const fx = ex - cx, fz = ez - cz, l = Math.hypot(fx, fz);
+  if (l > 1e-6) { // slab part
+    const ux = fx / l, uz = fz / l, px = ax - cx, pz = az - cz; let t0 = 0, t1 = 1;
+    for (const [o, d, a, b] of [[px * ux + pz * uz, dx * ux + dz * uz, 0, l], [px * -uz + pz * ux, dx * -uz + dz * ux, -w, w]]) {
+      if (Math.abs(d) < 1e-9) { if (o < a || o > b) { t0 = 2; } continue; } let s = (a - o) / d, t = (b - o) / d; if (s > t) [s, t] = [t, s]; if (s > t0) t0 = s; if (t < t1) t1 = t;
+    }
+    if (t0 < t1) { lo = t0; hi = t1; }
+  }
+  for (const [qx, qz] of [[cx, cz], [ex, ez]]) { const mx = ax - qx, mz = az - qz, b = (mx * dx + mz * dz) / (L * L), c = (mx * mx + mz * mz - w * w) / (L * L), q = b * b - c; if (q <= 0) continue; const s = Math.sqrt(q), t0 = Math.max(0, -b - s), t1 = Math.min(1, -b + s); if (t0 < t1) { lo = Math.min(lo, t0); hi = Math.max(hi, t1); } }
+  return hi > lo ? [lo, hi] : null;
+}
+/** offset polyline with mitred joints; d>0 = right-hand side in (x east, z south) looking along the line */
+export function offsetLine(p, d) {
+  const n = p.length / 2, o = new Array(p.length);
+  for (let i = 0; i < n; i++) {
+    let nx = 0, nz = 0, k = 0, ax, az;
+    if (i > 0) { const x = p[2 * i] - p[2 * i - 2], z = p[2 * i + 1] - p[2 * i - 1], l = Math.hypot(x, z) || 1; ax = -z / l; az = x / l; nx += ax; nz += az; k++; }
+    if (i < n - 1) { const x = p[2 * i + 2] - p[2 * i], z = p[2 * i + 3] - p[2 * i + 1], l = Math.hypot(x, z) || 1; nx += -z / l; nz += x / l; k++; }
+    const m = nx * nx + nz * nz, s = k === 2 ? Math.min(2 / Math.max(m, .2), 2.2) : 1;
+    o[2 * i] = p[2 * i] + nx * s * d; o[2 * i + 1] = p[2 * i + 1] + nz * s * d;
+  }
+  return o;
+}
+/** Spatial index of roads: near(x,z) lists every road that can touch the 64 m square around the point. */
+export function roadIndex(roads) {
+  const G = 64, m = new Map(), none = [];
+  for (const r of roads) { const w = r.w / 2 + 24, seen = new Set(), p = r.pts; for (let i = 0; i + 3 < p.length; i += 2) for (let a = Math.floor((Math.min(p[i], p[i + 2]) - w) / G); a <= Math.floor((Math.max(p[i], p[i + 2]) + w) / G); a++) for (let b = Math.floor((Math.min(p[i + 1], p[i + 3]) - w) / G); b <= Math.floor((Math.max(p[i + 1], p[i + 3]) + w) / G); b++) { const k = a * 65536 + b; if (seen.has(k)) continue; seen.add(k); const c = m.get(k); if (c) c.push(r); else m.set(k, [r]); } }
+  return (x, z) => m.get(Math.floor(x / G) * 65536 + Math.floor(z / G)) || none;
+}
+function buildWalks(solved) {
+  const W = [];
+  for (const r of solved.roads) {
+    if (r.lev) continue; const m = r.pts.length >> 2 << 1, d = district(r.pts[m], r.pts[m + 1]), ww = walkWidth(r, d); if (!ww) continue;
+    for (const s of [-1, 1]) {
+      const a = offsetLine(r.pts, s * (r.w / 2 + ww / 2));
+      for (let i = 0; i + 3 < a.length; i += 2) {
+        const y = (r.y[i / 2] + r.y[i / 2 + 1]) / 2; if (y > .35) continue; // embankments carry a parapet instead
+        const near = solved.near((a[i] + a[i + 2]) / 2, (a[i + 1] + a[i + 3]) / 2);
+        for (const [t0, t1] of outside(a[i], a[i + 1], a[i + 2], a[i + 3], y, near, null, .05)) {
+          const dx = a[i + 2] - a[i], dz = a[i + 3] - a[i + 1];
+          W.push(a[i] + dx * t0, a[i + 1] + dz * t0, r.y[i / 2] + KERB, a[i] + dx * t1, a[i + 1] + dz * t1, r.y[i / 2 + 1] + KERB, ww / 2, s);
+        }
+      }
+    }
+  }
+  return W;
+}
+const SEG = 9; // x0,y0,z0,x1,y1,z1,half width, level, type(0 road, 1 bridge, 2 sidewalk, 3 pier)
+const BN = 16;
+/** Physics for one cell as flat transferable arrays. */
+export function buildCellPhys(cx, cy, T) {
+  const box = tileBox(CZ, cx, cy), segs = [], B = { v: [], off: [0], h: [], mh: [], kind: [] };
+  const M = 14, big = [box[0] - M, box[1] - M, box[2] + M, box[3] + M];
+  for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) segs.push(p[i], r.y[k], p[i + 1], p[i + 2], r.y[k + 1], p[i + 3], w, r.lev, r.lev ? 1 : 0); }
+  const W = T.walks; for (let i = 0; i < W.length; i += 8) if (Math.min(W[i], W[i + 3]) < big[2] && Math.max(W[i], W[i + 3]) > big[0] && Math.min(W[i + 1], W[i + 4]) < big[3] && Math.max(W[i + 1], W[i + 4]) > big[1]) segs.push(W[i], W[i + 2], W[i + 1], W[i + 3], W[i + 5], W[i + 4], W[i + 6], 0, 2);
+  const addPoly = (r, h, mh, kind) => { for (const v of r) B.v.push(v); B.off.push(B.v.length); B.h.push(h); B.mh.push(mh); B.kind.push(kind); };
+  for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) addPoly(b.rings[0], b.h, b.mh, 0);
+  // parapets on elevated roads, as thin quads (same intervals as the mesh)
+  for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, lo = Math.min(q[1], q[4]), hi = Math.max(q[1], q[4]); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
+  const land = [], wat = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };
+  for (const t of T.around) { if (!hit(t.box, box, 2)) continue; for (const p of t.earth) if (hit(p.box, box)) put(land, p.rings); for (const p of t.water) if (hit(p.box, box)) put(wat, p.rings); for (const p of t.landuse) if (p.kind === 'pier' && hit(p.box, box)) put(piers, p.rings); }
+  const hf = beachField(box, T);
+  const phys = { cx, cy, box, segs: Float32Array.from(segs), bv: Float32Array.from(B.v), bo: Uint32Array.from(B.off), bh: Float32Array.from(B.h), bmh: Float32Array.from(B.mh), bk: Uint8Array.from(B.kind), land, wat, piers, hf };
+  return index(phys);
+}
+function index(p) { // bins as CSR
+  const { box } = p, sx = BN / (box[2] - box[0]), sz = BN / (box[3] - box[1]), c = v => clamp(Math.floor(v), 0, BN - 1);
+  const bin = (n, get) => { const L = Array.from({ length: BN * BN }, () => []); for (let i = 0; i < n; i++) { const b = get(i); if (b[0] > box[2] || b[2] < box[0] || b[1] > box[3] || b[3] < box[1]) continue; for (let a = c((b[0] - box[0]) * sx); a <= c((b[2] - box[0]) * sx); a++) for (let d = c((b[1] - box[1]) * sz); d <= c((b[3] - box[1]) * sz); d++) L[d * BN + a].push(i); } const o = new Uint32Array(BN * BN + 1); let t = 0; for (let i = 0; i < L.length; i++) { o[i] = t; t += L[i].length; } o[BN * BN] = t; const l = new Uint16Array(t); t = 0; for (const a of L) for (const i of a) l[t++] = i; return [o, l]; };
+  const s = p.segs; [p.so, p.sl] = bin(s.length / SEG, i => { i *= SEG; const w = s[i + 6]; return [Math.min(s[i], s[i + 3]) - w, Math.min(s[i + 2], s[i + 5]) - w, Math.max(s[i], s[i + 3]) + w, Math.max(s[i + 2], s[i + 5]) + w]; });
+  [p.po, p.pl] = bin(p.bh.length, i => ringBox(p.bv.subarray(p.bo[i], p.bo[i + 1])));
+  return p;
+}
+/** Beach and near-shore sea bed: a height grid shared by mesh and physics. null where the land is flat. */
+export function beachField(box, T) {
+  const reach = [box[0] - 170, box[1] - 170, box[2] + 170, box[3] + 170], bs = [], sh = [];
+  for (const t of T.around) for (const p of t.landuse) if ((p.kind === 'beach' || p.kind === 'sand') && hit(p.box, reach)) bs.push(p);
+  if (!bs.length) return null;
+  // ocean shoreline: earth boundary, minus the artificial edges where polygons were cut at the tile border
+  for (const t of T.around) if (hit(t.box, reach)) for (const p of t.earth) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, ax = r[i], az = r[i + 1], bx = r[j], bz = r[j + 1]; if (Math.max(ax, bx) < reach[0] || Math.min(ax, bx) > reach[2] || Math.max(az, bz) < reach[1] || Math.min(az, bz) > reach[3]) continue; const e = 1.0; const edge = (v0, v1, lim, s) => s > 0 ? v0 > lim - e && v1 > lim - e : v0 < lim + e && v1 < lim + e; if (edge(ax, bx, t.box[0], -1) || edge(ax, bx, t.box[2], 1) || edge(az, bz, t.box[1], -1) || edge(az, bz, t.box[3], 1)) continue; sh.push(ax, az, bx, bz); }
+  if (!sh.length) return null;
+  const n = HF_N + 1, H = new Float32Array(n * n), be = []; let any = false;
+  for (const p of bs) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; be.push(r[i], r[i + 1], r[j], r[j + 1]); }
+  const D2 = (L, x, z) => { let m = 1e9; for (let i = 0; i < L.length; i += 4) { const d = segDist(x, z, L[i], L[i + 1], L[i + 2], L[i + 3]); if (d < m) m = d; } return m; };
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = box[0] + (box[2] - box[0]) * i / HF_N, z = box[1] + (box[3] - box[1]) * j / HF_N;
+    let land = false; for (const t of T.around) { if (land) break; if (x < t.box[0] || x >= t.box[2] || z < t.box[1] || z >= t.box[3]) continue; for (const p of t.earth) if (inPoly(p.rings, x, z)) { land = true; break; } }
+    const ds = D2(sh, x, z), inB = bs.some(p => inPoly(p.rings, x, z)), db = D2(be, x, z);
+    let h; if (land) { const slope = Math.min(.5, WATER_Y - .15 + ds * .062 - Math.max(0, ds - 34) * .012), b = inB ? smooth(0, 9, Math.max(0, Math.min(db, 40)) + 0) : 0; h = inB ? (ds < 30 ? slope * Math.max(b, smooth(40, 14, ds)) : slope * b) : 0; if (inB) any = true; }
+    else h = WATER_Y - .15 - Math.min(4.5, ds * .055);
+    H[j * n + i] = h;
+  }
+  return any || true ? H : null;
+}
+
+/** Answers ground/collider/water questions from loaded cells. Pure lookups, no allocation except query results. */
+export class PhysIndex {
+  constructor() {
+    this.cells = new Map(); this.last = null; this.stamp = 0;
+    this.colliders = { query: (x, z, r) => this.query(x, z, r) };
+    this.water = { isWater: (x, z, y) => this.isWater(x, z, y), level: WATER_Y };
+    this.ground = { height: (x, z, level, y) => this.height(x, z, level, y), ready: (x, z) => !!this.cell(x, z), surface: (x, z, y) => this.surface(x, z, y) };
+  }
+  add(p) { p.polys = null; this.cells.set(p.cx * 1048576 + p.cy, p); this.last = null; }
+  remove(cx, cy) { this.cells.delete(cx * 1048576 + cy); this.last = null; }
+  cell(x, z) {
+    const l = this.last; if (l && x >= l.box[0] && x < l.box[2] && z >= l.box[1] && z < l.box[3]) return l;
+    const [a, b] = cellAt(x, z), p = this.cells.get(a * 1048576 + b); if (p) this.last = p; return p;
+  }
+  land(p, x, z) { // height of terrain, or null over water
+    if (p.hf) { const b = p.box, n = HF_N + 1, u = clamp((x - b[0]) / (b[2] - b[0]) * HF_N, 0, HF_N - 1e-6), v = clamp((z - b[1]) / (b[3] - b[1]) * HF_N, 0, HF_N - 1e-6), i = u | 0, j = v | 0, f = u - i, g = v - j, H = p.hf, k = j * n + i, a = H[k], c = H[k + 1], d = H[k + n], e = H[k + n + 1]; return f + g < 1 ? a + (c - a) * f + (d - a) * g : e + (d - e) * (1 - f) + (c - e) * (1 - g); }
+    return null;
+  }
+  isWater(x, z, y) {
+    const p = this.cell(x, z); if (y !== undefined && y > WATER_Y + .9) return false; if (!p) return false;
+    for (const r of p.piers) if (inPoly(r, x, z)) return false;
+    if (p.hf) return this.land(p, x, z) < WATER_Y - .45;
+    let e = false; for (const r of p.land) if (inPoly(r, x, z)) { e = true; break; } if (!e) return true;
+    for (const r of p.wat) if (inPoly(r, x, z)) return true; return false;
+  }
+  /** Height of the surface on a road level (0 = ground). With y given, the highest surface not more than 1.3 m above y wins (use this for free movement). */
+  height(x, z, level = 0, y) {
+    const p = this.cell(x, z); if (!p) return 0;
+    let base = this.land(p, x, z); if (base === null) base = this.isWater(x, z) ? WATER_Y - 2.5 : 0;
+    const b = p.box, k = Math.min(BN - 1, (z - b[1]) / (b[3] - b[1]) * BN | 0) * BN + Math.min(BN - 1, (x - b[0]) / (b[2] - b[0]) * BN | 0), s = p.segs;
+    let g = base, gd = 1e9, br = null, bd = 1e9, bl = -99, best = base, any = null;
+    for (let q = p.so[k]; q < p.so[k + 1]; q++) {
+      const i = p.sl[q] * SEG, ax = s[i], az = s[i + 2], dx = s[i + 3] - ax, dz = s[i + 5] - az, l2 = dx * dx + dz * dz, w = s[i + 6], ty = s[i + 8];
+      let t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; if (ty === 2) { if (t < 0 || t > 1) continue; } else t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const ex = x - ax - dx * t, ez = z - az - dz * t, d = Math.sqrt(ex * ex + ez * ez); if (d > w) continue;
+      const h = s[i + 1] + (s[i + 4] - s[i + 1]) * t;
+      if (y !== undefined) { if (h <= y + 1.3 && h > best) best = h; if (h < 0 && y < h + 1.3 && y < -1) best = h; continue; }
+      if (ty === 1) { const v = s[i + 7]; any = any === null ? h : Math.max(any, h); if (v === level ? bl !== level || d < bd : bl !== level && v < level && v > bl) { br = h; bl = v; bd = d; } }
+      else if (ty === 2) { if (h > g) g = h; } else if (d < gd) { gd = d; if (h > g || g === base) g = Math.max(h, base < WATER_Y ? h : base); }
+    }
+    if (p.piers.length && best < .6) for (const r of p.piers) if (inPoly(r, x, z)) { if (y !== undefined) best = Math.max(best, .25); g = Math.max(g, .25); }
+    if (y !== undefined) return best;
+    if (level !== 0 && br !== null) return br;
+    if (g < WATER_Y && any !== null) return any; // asked for the ground, but only a bridge spans the water here
+    return g;
+  }
+  /** What is underfoot, for sound and grip: 'road'|'walk'|'bridge'|'sand'|'water'|'pier'|'land' */
+  surface(x, z, y = 0) {
+    const p = this.cell(x, z); if (!p) return 'land'; const b = p.box, k = Math.min(BN - 1, (z - b[1]) / (b[3] - b[1]) * BN | 0) * BN + Math.min(BN - 1, (x - b[0]) / (b[2] - b[0]) * BN | 0), s = p.segs; let r = null;
+    for (let q = p.so[k]; q < p.so[k + 1]; q++) { const i = p.sl[q] * SEG; if (segDist(x, z, s[i], s[i + 2], s[i + 3], s[i + 5]) <= s[i + 6] && Math.abs((s[i + 1] + s[i + 4]) / 2 - y) < 2) { if (s[i + 8] === 2) return 'walk'; r = s[i + 8] === 1 ? 'bridge' : 'road'; } }
+    if (r) return r; for (const q of p.piers) if (inPoly(q, x, z)) return 'pier'; if (this.isWater(x, z)) return 'water'; return p.hf && this.land(p, x, z) !== 0 ? 'sand' : 'land';
+  }
+  /** Buildings and bridge parapets near a point: [{poly:Float32Array, h, mh, kind:'building'|'parapet'}], h and mh are absolute heights. */
+  query(x, z, r = 0) {
+    const out = [], st = ++this.stamp, c0 = cellAt(x - r, z - r), c1 = cellAt(x + r, z + r);
+    for (let cx = c0[0]; cx <= c1[0]; cx++) for (let cy = c0[1]; cy <= c1[1]; cy++) {
+      const p = this.cells.get(cx * 1048576 + cy); if (!p) continue;
+      if (!p.polys) { p.polys = Array.from(p.bh, (h, i) => { const poly = p.bv.subarray(p.bo[i], p.bo[i + 1]); return { poly, h, mh: p.bmh[i], kind: p.bk[i] ? 'parapet' : 'building', box: ringBox(poly), s: 0 }; }); }
+      const b = p.box, f = (v, a, e) => clamp((v - a) / (e - a) * BN | 0, 0, BN - 1);
+      for (let j = f(z - r, b[1], b[3]); j <= f(z + r, b[1], b[3]); j++) for (let i = f(x - r, b[0], b[2]); i <= f(x + r, b[0], b[2]); i++) for (let q = p.po[j * BN + i]; q < p.po[j * BN + i + 1]; q++) {
+        const o = p.polys[p.pl[q]]; if (o.s === st) continue; o.s = st; const e = o.box; if (e[0] > x + r || e[2] < x - r || e[1] > z + r || e[3] < z - r) continue;
+        let dup = false; if (e[0] < b[0] || e[1] < b[1]) for (const w of out) if (w.poly.length === o.poly.length && w.poly[0] === o.poly[0] && w.poly[1] === o.poly[1]) { dup = true; break; } // building listed by two cells
+        if (!dup) out.push(o);
+      }
+    }
+    return out;
+  }
+}
+
+/** Loads tiles and derives cells. `read(path)` returns an ArrayBuffer (core/load.js loadBin by default). */
+export class WorldData {
+  constructor({ read, keep = 24 } = {}) { this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
+  get colliders() { return this.phys.colliders; } get water() { return this.phys.water; } get ground() { return this.phys.ground; }
+  async init() { if (!this.read) { const m = await import('../../../core/load.js'); this.read = m.loadBin; } if (!this.index) { const m = await import('../../../core/load.js'); try { this.index = new Set((await m.loadJSON('tiles/index.json')).tiles); } catch { this.index = null; } } return this; }
+  async rawTile(tx, ty) {
+    const k = tx + '/' + ty; let p = this.raw.get(k); if (p) { this.raw.delete(k); this.raw.set(k, p); return p; }
+    p = (async () => { let buf = null; const path = `tiles/${TZ}/${k}`; if (!this.index || this.index.has(`${TZ}/${k}`)) try { buf = await this.read(path + '.bin'); } catch { /* outside the data area: open sea */ } return parseTile(buf, tx, ty); })();
+    this.raw.set(k, p); if (this.raw.size > this.keep) this.raw.delete(this.raw.keys().next().value); return p;
+  }
+  /** Tile with its neighbours, elevation solved. */
+  async tile(tx, ty) {
+    const k = tx + '/' + ty; let p = this.done.get(k); if (p) { this.done.delete(k); this.done.set(k, p); return p; }
+    p = (async () => {
+      const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around };
+      T.solved = solveRoads(around[4], around); T.walks = buildWalks(T.solved); T.parapets = buildParapets(T.solved); return T;
+    })();
+    this.done.set(k, p); if (this.done.size > 6) this.done.delete(this.done.keys().next().value); return p;
+  }
+  async cell(cx, cy) { const T = await this.tile(cx >> 3, cy >> 3); return buildCellPhys(cx, cy, T); }
+  /** Make physics available within r metres of a point. */
+  async ensure(x, z, r = 300) {
+    await this.init(); const a = cellAt(x - r, z - r), b = cellAt(x + r, z + r), jobs = [];
+    for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) if (!this.phys.cells.has(i * 1048576 + j)) jobs.push([i, j]);
+    jobs.sort((p, q) => (p[0] >> 3) - (q[0] >> 3) || (p[1] >> 3) - (q[1] >> 3));
+    for (const [i, j] of jobs) this.phys.add(await this.cell(i, j)); return jobs.length;
+  }
+}
+/** Convenience for headless users: `const w = await loadWorldData({x,z,r})` -> {colliders, water, ground, ensure}. */
+export async function loadWorldData({ x = 0, z = 0, r = 800, read } = {}) { const w = new WorldData({ read }); await w.init(); await w.ensure(x, z, r); return w; }
+
+/** Edges of elevated roads that need a parapet: [x0,y0,z0,x1,y1,z1,onBridge]. */
+export function buildParapets(solved) {
+  const out = [];
+  for (const r of solved.roads) {
+    if (!r.y.some(v => v > .35)) continue;
+    for (const s of [-1, 1]) {
+      const a = offsetLine(r.pts, s * (r.w / 2 + .12));
+      for (let i = 0; i + 3 < a.length; i += 2) {
+        const y0 = r.y[i / 2], y1 = r.y[i / 2 + 1]; if (Math.max(y0, y1) < .35 && !(r.lev > 0)) continue;
+        for (const [t0, t1] of outside(a[i], a[i + 1], a[i + 2], a[i + 3], (y0 + y1) / 2, solved.near(a[i], a[i + 1]), r, .1)) out.push([a[i] + (a[i + 2] - a[i]) * t0, y0 + (y1 - y0) * t0, a[i + 1] + (a[i + 3] - a[i + 1]) * t0, a[i] + (a[i + 2] - a[i]) * t1, y0 + (y1 - y0) * t1, a[i + 1] + (a[i + 3] - a[i + 1]) * t1, r.lev > 0 ? 1 : 0]);
+      }
+    }
+  }
+  return out;
+}

@@ -1,1 +1,1 @@
-{"name":"atlas","private":true,"type":"module","scripts":{"test":"node --test tests/","serve":"node tools/serve.mjs"},"license":"MIT"}
+{"name":"atlas","private":true,"type":"module","scripts":{"test":"node --test tests/","serve":"node tools/serve.mjs"},"license":"MIT","devDependencies":{"@mapbox/vector-tile":"^3.0.0","pbf":"^5.2.1"}}

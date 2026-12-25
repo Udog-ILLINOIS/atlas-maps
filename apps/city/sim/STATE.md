@@ -1,0 +1,42 @@
+# Sim state, input and events (read by ui and world)
+
+```js
+import { createSim } from './sim/index.js';
+const sim = createSim({ graph: R.graph, colliders, water, ground, seed: 7, difficulty: 'normal', start: 'marisol' });
+sim.step(1/60, input);            // fixed 60 Hz. For the weapon wheel call it less often (scale your accumulator).
+const evs = sim.drainEvents();     // since the last call. (Or read sim.state.events and set .length = 0.) Capped at 256.
+const save = sim.serialize();      // plain JSON object;  sim.restore(save) -> true|false
+```
+`router` is not needed; the sim has its own A* over `graph`. Until streamed ground is `ready` around the player, the sim keeps the player still.
+
+Axes: x east, **z south**, y up, metres. **heading: compass radians, 0 = north (-z), clockwise**; forward = (sin h, -cos h). three.js: `rotation.y = -heading` for a model whose nose is -z.
+
+## input (all optional)
+`moveX` right / `moveY` forward, -1..1, relative to `aimYaw` · `aimYaw` compass, `aimPitch` up + (always send; also used as the camera direction for off-screen spawning; `camX, camZ` optional camera position, `fov` horizontal radians optional) · `throttle` `brake` 0..1 · `steer` -1 left..1 right · `handbrake` `sprint` `aim` `attack` `horn` held · edges (true for one step): `jump` `enter` `interact` `crouch` `reload` `weaponNext` `weaponPrev` `switchChar` `greet` `antagonize` `surrender` `mask` `radio` `respawn` (skip the busted/wasted wait) · `weaponSlot` index (one step) · `aimPoint {x,y,z}` optional; when absent shots leave from the shoulder along aimYaw/aimPitch with mild target snap · `phone` held (anim only) · `focus` ignored by the sim.
+In a car: moveY/moveX are used when throttle/brake/steer are absent. In a boat the same.
+
+## sim.state
+- `time` s of day, `day`, `weather` 'clear'|'cloudy'|'rain'|'storm'|'fog', `wet` 0..1, `t` sim seconds, `difficulty`.
+- `player` = the active protagonist: `{id:'marisol'|'dex', name, x,y,z, heading, speed, mode:'foot'|'car'|'swim'|'dead'|'busted', vehicle: vehicleId|null, seat, health, maxHealth, armor, stamina 0..1, money, anim, look, aimPitch, crouch, aiming, weapon: weaponId, slot, weapons:[{id,name,kind:'melee'|'pistol'|'smg'|'shotgun'|'rifle',ammo,mag,magSize}], reloading 0..1, outfit:{id,name,top,bottom}, mask:bool, hidden:bool, notoriety 0..1}`
+- `protagonists` `[Marisol, Dex]`, same shape; the other one also has `ai:'follow'|'idle'|'away'`.
+- `vehicles[]` `{id,type,color,x,y,z,heading,pitch,roll,steer,wheelSpin,speed,health,maxHealth,brake,reversing,indicator -1|0|1,horn>0,siren,lights,smoke 0..1,fire>0 seconds left,wreck,dents:[front,right,rear,left] 0..1,driver:null|'npc'|'cop'|'player'|'partner',occupants,rpm 0..1,gear,slip 0..1 (tyre noise/marks),surface}`
+  types: compact sedan suv pickup sports super van taxi bus police moto boat, plus `truck` (box truck), `scooter`, `armored`. Names and sizes: `import {TYPES} from './sim/vehicles.js'` (`TYPES[type].name/.length/.width/.height/.L`).
+- `peds[]` `{id,x,y,z,heading,speed,anim,look:int (hash for body/outfit),kind:'civ'|'cop'|'clerk'|'mission'|'partner',health,mood,talk:string|null,name?}`. anims: idle walk run aim fall dead cower drive sit punch phone film swim jump crouch handsup enter. The active player is NOT in peds; the other protagonist is NOT either (draw `protagonists`).
+- `projectiles[]` tracers `{x,y,z,dx,dy,dz,life,len}` · `pickups[]` `{id,kind:'cash'|'weapon'|'health'|'armor'|'collectible',x,y,z,amount,weapon?}`
+- `heli` null or `{x,y,z,heading,spotX,spotZ,lock:bool}` · `blocks[]` police barricades `{id,x,y,z,heading,w}`
+- `signals[]` near the player `{id,x,y,z,heading,state:'r'|'y'|'g',color 0|1|2,lanes}`; one per approach, `heading` = travel direction it governs.
+- `wanted` `{stars 0..6, state, style:'none'|'grey'|'hollow'|'solid'|'flash'|'heat'|'heatHollow', heat 0..1 within the current star, searchArea:{x,z,r,inner}|null, timer, timerMax (escape countdown), hidden, seenBy, known:{face,outfit,vehicle,weapon,partner,cctv}, knownVehicle, knownOutfit, zones:[{x,z,r,stars,left,total,who}]}`
+  states: `clear` no police · `grey` report in, officers coming, nobody knows it is you · `unknown` they chase a suspect they cannot name (hollow) · `identified` in sight and known (solid) · `search` lost you (flash) · `heat` you are in a heat zone and they hold your details · `heatHollow` in a zone, current looks not held.
+- `prompt` null or `{key:'enter'|'interact'|'surrender'|'mask', text, hold?:0..1}`
+- `mission` null or `{id,name,kind:'story'|'robbery'|'delivery'|'taxi'|'race',giver,objective, target:{x,z,r,y}|null, targetId (ped/vehicle id)|null, timer|null, step, steps, checklist:[{text,done}], state:'active'|'passed'|'failed', reason, checkpoints?, position?}`
+- `jobs[]` offered now `{id,kind,name,x,z,blip,desc,who?,locked}` · `blips[]` `{id,kind:'gun'|'clothes'|'respray'|'store'|'safehouse'|'hospital'|'police'|'mission'|'job'|'race'|'target'|'collectible'|'partner', name,x,z,r}`
+- `stores[]` `{id,name,x,y,z,heading,clerk:pedId,till:{x,z,open},safe:{x,z,open},alarm:{x,z,ringing,cut},camera:{x,z,broken},cool}`: walk-up counters on the pavement, in front of a real facade.
+- `shop` null or `{kind,name,items:[{id,name,price,owned}]}` when the player stands at a shop; buy with `sim.buy(itemId)` -> `{ok,reason}`.
+- `feed[]` newest first `{id,t,app:'Pelican',who,text,likes}` · `stats` `{crimes,cash,distance,cars,shots,hits,kills,busted,wasted,missions,collectibles,collectiblesTotal,topSpeed,nearMisses,...}`
+- `fade` 0..1 black fade wanted by the sim (respawn, switch) · `cam` null or `{type:'aerial',from:{x,z},to:{x,z},k 0..1}` during a protagonist switch · `flash` 0..1 damage.
+
+## methods
+`buy(id)`, `startJob(id)`, `abortMission()`, `switchTo(i)`, `setWeather(w)`, `setTime(s)`, `setDifficulty(d)`, `teleport(x,z,heading)`, `routeTo(x,z) -> Float32Array|null` flat x,z lane points for the game GPS (own A*, <10 ms), `serialize()`, `restore(o)`, `drainEvents()`.
+
+## events `{type, t, x?,y?,z?, ...}`
+say{who,text,dur} · gunshot{weapon,by} · impact{kind:'wall'|'body'|'car'|'ground'} · melee · reload · dry · explosion{r} · crash{force 0..1,what,player} · horn{vehicle} · vehicleFire · enterCar{vehicle} · exitCar · carjack · roadRage · pedHit{force} · scream · splash · bark{ped,text} · witness{ped,left s} · witnessStopped · report · stars{from,to} · spotted · lost · wantedClear · recognised · arrestStart · busted{fee} · wasted{fee} · respawn · money{amount,why} · pickup{kind,name} · alarm{on} · safe{progress} · till · mission{phase:'start'|'step'|'passed'|'failed',id,name,text,reward} · checkpoint{i,n} · switch{to,ms,apart} · respray · outfit · mask{on} · shopEnter · feed{who,text} · nearMiss · npcIncident{kind} · jump · land · radio · toast{text}
