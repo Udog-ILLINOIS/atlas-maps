@@ -1,0 +1,55 @@
+diff --git a/apps/city/sim/traffic.js b/apps/city/sim/traffic.js
+index dcc0df1..2b26d28 100644
+--- a/apps/city/sim/traffic.js
++++ b/apps/city/sim/traffic.js
+@@ -206,12 +206,13 @@ export class Traffic {
+ 
+   /** A civil driver whose car was shoved off its rails: stop, react, then rejoin the nearest lane. */
+   looseThink(n, dt) {
+-    const v = n.v, sim = this.sim, net = this.net; if (n.stun > 0) { n.stun -= dt; v._thr = 0; v._brk = Math.abs(v.speed) > 0.4 ? 0.8 : 0; v._str = 0; v._stay = true; return; } v._stay = false;
++    const v = n.v, sim = this.sim, net = this.net; if (v._leanT > sim.t) { v._str = v._brk = 0; v._stay = true; v._thr = v._leanF > 0.7 && v.speed < 3 && this.clearAhead(v) ? 0.35 : 0; return; } /* leaned on: let it roll, and roll on if there is room */ if (n.stun > 0) { n.stun -= dt; v._thr = 0; v._brk = Math.abs(v.speed) > 0.4 ? 0.8 : 0; v._str = 0; v._stay = true; return; } v._stay = false;
+     if (v._limp && v.health < v.maxHealth * 0.12) { this.bail(n, 'flee'); return; }
+     if (!n.drv) { if (!net.nearest(v.x, v.z, 40, _n, v.heading, 5, null, v.y)) { v._brk = 1; v._stay = true; n.stuck += dt; return; } n.plan.length = 0; n.plan.push(_n.edge); for (let i = 0; i < 4; i++) { const nx = net.next(n.plan[n.plan.length - 1]); if (nx.length) n.plan.push(nx[sim.rng.int(nx.length)]); } n.drv = resetDrive(null); net.lanePoints(n.plan, n.drv.pts); }
+     const left = drivePath(sim, v, n.drv, n.freeT > 0 ? 5 : 9, dt, n.freeT > 0 ? PUSH : undefined); if (Math.abs(v.speed) < 0.6) n.stuck += dt; else n.stuck = Math.max(0, n.stuck - dt * 0.5); if (left < 6) n.drv = null;
+     if ((n.freeT = (n.freeT ?? 0) - dt) > 0) return; if ((n.rjT -= dt) < 0) { n.rjT = 0.25; if (v.speed > 1.5 && net.nearest(v.x, v.z, 14, _n, v.heading, 6, null, v.y)) { const e = _n.edge; for (let l = 0; l < net.lanes(e); l++) if (this.rejoin(n, net.lane(e, l))) break; } }
+   }
++  clearAhead(v) { const H = this.sim.vehicles.hash, sh = Math.sin(v.heading), ch = Math.cos(v.heading), c = H.query(v.x + sh * 6, v.z - ch * 6, 6); for (let i = 0; i < c; i++) { const o = H.out[i], dx = o.x - v.x, dz = o.z - v.z, f = dx * sh - dz * ch; if (o !== v && f > 0 && f - (v._t.length + o._t.length) / 2 < 2 && Math.abs(dx * ch + dz * sh) < 1.9) return false; } return !this.sim.env.polysNear(v, v._t.length / 2 + 1.5).length; }
+   rejoin(n, p) {
+     const v = n.v, sh = Math.sin(v.heading), ch = Math.cos(v.heading), hx = v.x + sh * v._t.a, hz = v.z - ch * v._t.a; let bs = -1, bd = 1.1; _p.seg = 0; for (let s = 0; s < p.len; s += 1) { p.at(s, _p); const d = dist(_p.px, _p.pz, hx, hz); if (d < bd) { bd = d; bs = s; } } if (bs < 0) return false; p.at(bs, _p); if (Math.abs(wrap(_p.ph - v.heading)) > 0.3) return false; for (const m of p.cars) if (Math.abs(m.s - bs) < (m.len + n.len) / 2 + 3) return false;
+     n.lat = (hx - _p.px) * Math.cos(_p.ph) + (hz - _p.pz) * Math.sin(_p.ph); n.latT = 0; n.path = p; n.s = bs; n.seg = 0; n.q.length = 0; n.spd = Math.max(0, v.speed); n.acc = 0; n.state = 'rail'; n.rx = hx - sh * v._t.L; n.rz = hz + ch * v._t.L; v._mode = RAIL; v._thr = v._brk = v._str = 0; this.insert(n); this.extend(n); n.stuck = 0; return true;
+diff --git a/apps/city/sim/vehicles.js b/apps/city/sim/vehicles.js
+index 383ea8b..ebdf52d 100644
+--- a/apps/city/sim/vehicles.js
++++ b/apps/city/sim/vehicles.js
+@@ -159,6 +159,11 @@ export class VehicleSys {
+       for (let k = 0; k < c; k++) { const b = out[k]; if (b === a || (b._mode !== RAIL && b.id < a.id && !(b._sleep > 20 && b._mode !== LOOSE)) || (a._sleep > 20 && b._sleep > 20 && b._mode !== RAIL)) continue; if (Math.abs(a.y - b.y) > 2.2) continue; this.pair(a, b); }
+     }
+   }
++  /** A steady push at walking pace slides a stopped car, and the one in front of it; police boxing you in hold. (nx,nz): from a to b. */
++  shove(a, b, nx, nz) {
++    const t = this.sim.t, me = a.driver === 'player', k = me ? 0 : a._leanT > t ? a._leanN : 9; if (k > 2 || b.driver === 'player' || b._force || (b.driver && b.driver !== 'npc') || (b._leanT > t && b._leanN <= k) || Math.abs(a.speed) > 4) return; if (me ? !(a._thr > 0 || a._rev) : a.vx * nx + a.vz * nz < 0.02) return;
++    b._leanT = t + 0.1; b._leanN = k + 1; b._leanF = nx * Math.sin(b.heading) - nz * Math.cos(b.heading);
++  }
+   /** SAT of two oriented boxes in the plane. */
+   pair(a, b) {
+     const dx = b.x - a.x, dz = b.z - a.z, R = a._t.rad + b._t.rad; if (dx * dx + dz * dz > R * R) return false;
+@@ -180,7 +185,7 @@ export class VehicleSys {
+     if (b._mode === RAIL) this.sim.traffic.knock(b); if (a._mode === RAIL) this.sim.traffic.knock(a);
+     const ma = a._t.mass, mb = b._t.mass, sum = 1 / ma + 1 / mb, cor = Math.max(0, best - 0.01) * 0.7; a.x -= nx * cor * (1 / ma / sum); a.z -= nz * cor * (1 / ma / sum); b.x += nx * cor * (1 / mb / sum); b.z += nz * cor * (1 / mb / sum);
+     const rax = px - a.x, raz = pz - a.z, rbx = px - b.x, rbz = pz - b.z, rvx = b.vx - b.w * rbz - a.vx + a.w * raz, rvz = b.vz + b.w * rbx - a.vz - a.w * rax, vn = rvx * nx + rvz * nz;
+-    if (a.driver === 'player' && !b.driver && !b._force && Math.abs(a.speed) < 4 && (a._thr > 0 || a._rev)) b._leanT = this.sim.t + 0.1; else if (b.driver === 'player' && !a.driver && !a._force && Math.abs(b.speed) < 4 && (b._thr > 0 || b._rev)) a._leanT = this.sim.t + 0.1; /* a steady push slides an empty car; police boxing you in hold */
++    this.shove(a, b, nx, nz); this.shove(b, a, -nx, -nz);
+     if (vn >= 0) return true;
+     const va = a.vx * nx + a.vz * nz, vb = -(b.vx * nx + b.vz * nz); // how fast each drove into the other
+     const ra = rax * nz - raz * nx, rb = rbx * nz - rbz * nx, K = 1 / ma + 1 / mb + (ra * ra) / a._t.izz + (rb * rb) / b._t.izz, J = (-1.2 * vn) / K; this.impulse(a, -nx * J, -nz * J, rax, raz); this.impulse(b, nx * J, nz * J, rbx, rbz);
+diff --git a/tests/sim-lots.test.mjs b/tests/sim-lots.test.mjs
+index 1c26619..2fd7ead 100644
+--- a/tests/sim-lots.test.mjs
++++ b/tests/sim-lots.test.mjs
+@@ -28,3 +28,6 @@ test('how full a lot is follows the hour and the place, between 30 and 70 %', ()
+ 
+ test('a car that has stood still backs up when asked', async () => { const L = await lot('chicago'), { sim } = L, v = sim.playerVehicle; sim.traffic.enabled = false; await drive(L, 2, still); const x = v.x, z = v.z, f = [Math.sin(v.heading), -Math.cos(v.heading)]; assert.ok(v._sleep > 20); await drive(L, 2, { aimYaw: 0, brake: 1 }); assert.ok((v.x - x) * f[0] + (v.z - z) * f[1] < -2); });
+ test('a steady push shoves a parked car aside, forward and in reverse, square on and at a corner', async (t) => { const out = []; for (const dir of [1, -1]) for (const side of [0, 1.2]) for (const type of ['sedan', 'suv', 'van']) { const L = await lot('chicago'), { sim } = L, v = sim.playerVehicle; sim.traffic.enabled = false; sim.peds.enabled = false; for (const n of sim.traffic.cars.slice()) sim.traffic.despawn(n); for (const o of sim.vehicles.list.slice()) if (o !== v) sim.vehicles.remove(o); await drive(L, 1, still); const s = Math.sin(v.heading), c = Math.cos(v.heading), g = (v._t.length + ({ sedan: 4.7, suv: 4.95, van: 5.1 }[type])) / 2 + 0.02, o = sim.vehicles.create(type, v.x + s * g * dir + c * side, v.z - c * g * dir + s * side, v.heading, v.y); o._mode = 2; o._sleep = 999; o._stay = true; const x = v.x, z = v.z, ox = o.x, oz = o.z; await drive(L, 4, { aimYaw: 0, [dir > 0 ? 'throttle' : 'brake']: 1 }); const me = Math.hypot(v.x - x, v.z - z), it = Math.hypot(o.x - ox, o.z - oz); out.push(`${dir > 0 ? 'forward' : 'reverse'} ${side} ${type}: ${me.toFixed(1)}/${it.toFixed(1)} m`); assert.ok(me > 1, out.at(-1)); assert.ok(it > 0.5, out.at(-1)); } t.diagnostic(out.join(', ')); });
++test('full throttle against stopped traffic: one or two taxis with drivers, or your own empty car against a taxi, give way; nobody is launched and it is no hit-and-run', async (t) => { const out = []; for (const kind of ['taxi', 'two taxis', 'empty and taxi', 'van', 'police']) for (const side of [0, 1]) { const L = await lot('chicago'), { sim } = L, v = sim.playerVehicle, crimes = []; sim.peds.enabled = false; await drive(L, 1, still); const net = sim.net, m = { seg: 0 }; let P = null, pd = 1e9; for (const e of sim.traffic.edges) { if (net.g.edgeLen[e] < 45 || net.cls[e] > 5 || net.g.edgeLevel[e]) continue; const p = net.lane(e, net.lanes(e) - 1); if (p.stale || p.len < 40) continue; p.at(20, m); const d = Math.hypot(m.px - v.x, m.pz - v.z); if (d < pd) { pd = d; P = p; } } assert.ok(P, 'no lane'); for (const n of sim.traffic.cars.slice()) sim.traffic.despawn(n); sim.traffic.enabled = false; P.at(12, m); sim.teleport(m.px, m.pz, m.ph); await drive(L, 0.3, still); for (const o of sim.vehicles.list.slice()) if (o !== v) sim.vehicles.remove(o); const cr = sim.police.crime.bind(sim.police); sim.police.crime = (k, ...a) => { crimes.push(k); return cr(k, ...a); };
++    const s = Math.sin(v.heading), c = Math.cos(v.heading), made = []; let g = v._t.length / 2 + 0.6; for (const [type, who] of { taxi: [['taxi', 'npc']], 'two taxis': [['taxi', 'npc'], ['taxi', 'npc']], 'empty and taxi': [['sedan', null], ['taxi', 'npc']], van: [['van', 'npc']], police: [['police', 'cop']] }[kind]) { const o = sim.vehicles.create(type, v.x, v.z, v.heading, v.y), h = o._t.length / 2; g += h; o.x = v.x + s * g + c * side; o.z = v.z - c * g + s * side; g += h + 0.6; o._mode = 1; o.driver = who; o._stay = true; o._brk = who ? 1 : 0; if (who === 'cop') o._force = true; made.push(o); if (who === 'npc') sim.traffic.adopt(o); } sim.traffic.enabled = true; const cap = sim.traffic.populate; sim.traffic.populate = () => {}; const hold = () => { for (const o of made) if (o._npc) o._npc.stun = 1; /* waiting at a red light */ };
++    const x = v.x, z = v.z, o = made[0], ox = o.x, oz = o.z; let fast = 0; await drive(L, 6, { aimYaw: 0, throttle: 1 }, () => { hold(); for (const q of made) fast = Math.max(fast, Math.hypot(q.vx, q.vz), Math.abs(q.y - v.y) > 1.5 ? 99 : 0); }); sim.traffic.populate = cap; const me = Math.hypot(v.x - x, v.z - z), it = Math.hypot(o.x - ox, o.z - oz); out.push(`${kind} ${side}: me ${me.toFixed(1)}, it ${it.toFixed(1)} m, fastest ${fast.toFixed(1)}`); if (kind === 'police') { if (!side) assert.ok(it < 5, out.at(-1)); continue; } assert.ok(me > 5, out.at(-1)); assert.ok(fast < 7, out.at(-1)); assert.ok(!crimes.includes('hitrun'), `${kind}: ${crimes}`); } t.diagnostic(out.join('; ')); });
