@@ -12,6 +12,7 @@ import { Loops } from './loops.js';
 import { Phone } from './phone.js';
 import { Weather } from './weather.js';
 import { Garage } from './garage.js';
+import { StreetLife } from './streetlife.js';
 import { LAT0 } from '../../../core/geo.js';
 
 export { TYPES };
@@ -26,7 +27,7 @@ export class Sim {
     this.live = live; if (live) story = false;
     this.rng = new RNG(seed); this.seed = seed; this.t = 0; this.tick = 0; this.nextId = 1; this.god = false; this.quiet = false; this.warp = 0; this.playerVehicle = null; this.lastCar = null; this.night = false; this.profile = false; this.prof = {}; this.noPatrol = false; this.roadUsers = []; this._waitGround = 0;
     this.state = { t: 0, time, day: 1, weather: 'clear', wet: 0, difficulty, player: null, protagonists: [], vehicles: [], peds: [], projectiles: [], pickups: [], heli: null, blocks: [], signals: [], wanted: { stars: 0, state: 'clear', style: 'none', heat: 0, searchArea: null, timer: 0, timerMax: 0, hidden: true, outside: false, arrest: 0, known: { face: false, outfit: false, vehicle: false, weapon: false, partner: false, cctv: false }, knownVehicle: null, knownOutfit: null, zones: [] }, prompt: null, mission: null, jobs: [], blips: [], stores: [], shop: null, feed: [], stats: { crimes: 0, cash: 0, distance: 0, cars: 0, shots: 0, hits: 0, kills: 0, busted: 0, wasted: 0, missions: 0, robberies: 0, collectibles: 0, collectiblesTotal: 0, topSpeed: 0, nearMisses: 0, escapes: 0, maxStars: 0 }, fade: 0, flash: 0, cam: null, events: [] };
-    this.garage = new Garage(this); this.garage.sync(); this.sky = live ? new Weather(this, { lat, month }) : null; this.stats = this.state.stats; this.setDifficulty(difficulty);
+    this.street = new StreetLife(this); this.garage = new Garage(this); this.garage.sync(); this.sky = live ? new Weather(this, { lat, month }) : null; this.stats = this.state.stats; this.setDifficulty(difficulty);
     this.env = new Env(this, { colliders, water, ground }); this.net = new RoadNet(graph, this.env.ground); this.vehicles = new VehicleSys(this); this.vehicles.types = TYPES; this.traffic = new Traffic(this); this.peds = new Peds(this); this.phone = new Phone(this); this.player = new Player(this); this.police = new Police(this); this.places = new Places(this); this.loops = new Loops(this, story);
     if (start === 'dex') { this.state.player = this.state.protagonists[1]; this.state.player._away = false; } const h = live ? this.kerbside(at ?? { x: 0, z: 0 }) : at ?? this.places.start(); for (const p of this.state.protagonists) { p.x = h.x; p.z = h.z; p.heading = h.heading; } this.teleport(h.x, h.z, h.heading); if (live) { this.player.board(this.state.player, this.vehicles.create('sedan', h.x, h.z, h.heading, this.state.player.y)); this.playerVehicle._stolen = true; for (const o of this.state.protagonists) if (o !== this.state.player) { o._away = true; o.ai = 'away'; } this.setPlaces(null); } this.loops.begin();
   }
@@ -94,7 +95,7 @@ export class Sim {
     const L = this.vehicles.loose; for (let i = 0; i < L.length; i++) this.vehicles.step(L[i], dt); if (P) lap('vehiclePhysics'); this.vehicles.contacts(); if (P) lap('vehicleContacts');
     this.peds.step(dt); this.peds.contacts(); if (P) lap('peds');
     if (this.tick % 10 === 0 || this.warp) { if (this.warp) this.peds.hash.build(S.peds); if (this.traffic.enabled !== false) this.traffic.populate(p.x, p.z); if (this.peds.enabled !== false) this.peds.populate(p.x, p.z); this.cleanup(); this.net.repair(60); if (this.warp) this.warp--; } if (P) lap('population');
-    this.loops.step(dt, input); this.phone.step(dt); const J = S.projectiles; for (let i = J.length - 1; i >= 0; i--) if ((J[i].life -= dt) <= 0) { J[i] = J[J.length - 1]; J.length--; } if (P) lap('loops');
+    this.loops.step(dt, input); this.street.step(dt); this.phone.step(dt); const J = S.projectiles; for (let i = J.length - 1; i >= 0; i--) if ((J[i].life -= dt) <= 0) { J[i] = J[J.length - 1]; J.length--; } if (P) lap('loops');
   }
   cleanup() { // abandoned and wrecked cars go when nobody looks
     const V = this.vehicles.list, p = this.state.player; for (let i = V.length - 1; i >= 0; i--) { const v = V[i]; if (v._mode !== LOOSE || v.driver || v._mission || v._cop || v === this.playerVehicle) continue; const d = dist(v.x, v.z, p.x, p.z); if (d > 260 || v._sunk && d > 30 || (d > 110 && !this.visible(v.x, v.z, d, 260) && (v.wreck || v._abandon !== undefined || (v._left && this.t - v._left > 60))) || (d > 32 && v._abandon !== undefined && this.t - v._abandon > 45 && !this.visible(v.x, v.z, d, 260))) this.vehicles.remove(v); }

@@ -20,7 +20,7 @@ const FROM = { store: ['store'], respray: ['respray'], clothes: ['clothes'], hos
 const NAMES = { // invented: a shop you can rob never carries the name of the real one
   store: ['{street} Quick Stop', 'Two Sisters Market', '{street} Corner Shop', 'Night Heron Drugs', 'Lucky Penny Grocer', 'Last Bus Snacks'], respray: ['Second Coat', '{street} Finish', 'Salt & Primer', 'Dry by Five'], clothes: ['Sunday Linen', 'Second Lap Thrift', '{street} Threads', 'Plain Good Coats'],
   gun: ['Upriver Arms', 'Long Shot Supply', '{street} Tackle & Arms'], hospital: ['{street} Urgent Care', 'Civic Hospital', 'Good Shepherd Clinic'], police: ['{street} Precinct', 'Central Precinct'], safehouse: ['{street} walk-up', 'Room over the laundry', 'Top-floor back room'],
-  delivery: ['La Ola Bakery', 'Hold Fast Couriers', 'Hot Tray Kitchen'], taxi: ['Pelican Cab stand'], race: ['{street} Run', 'Midnight Loop', 'Long Way Home'], chase: ['Tidewater Towing', 'Fair Play Recovery'] };
+  delivery: ['{street} Bakery', 'Hold Fast Couriers', 'Hot Tray Kitchen'], taxi: ['{street} Cab stand'], race: ['{street} Run', 'Midnight Loop', 'Long Way Home'], chase: ['{street} Towing', 'Fair Play Recovery'] };
 export class Places {
   constructor(sim) { this.sim = sim; this.all = []; this.by = {}; this.cells = new Set(); this.fixed = false; if (sim.net.live) return; for (const d of PLACES) { const [x, z] = ll(d.lat, d.lon), k = this.kerb(x, z); if (!k) continue; const p = { ...d, ...k }; this.all.push(p); this.by[p.id] = p; } }
   /** Point on the pavement nearest (x,z): {x,z,heading (facing the road), rx,rz,rh (lane beside it), edge}. */

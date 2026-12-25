@@ -16,7 +16,7 @@ export class Police {
     this.sim = sim; this.W = sim.state.wanted; this.units = []; this.officers = []; this.wits = []; this.points = 0; this.last = {}; this.sightT = 99; this.lkp = { x: 0, z: 0 }; this.desc = this.blank(); this.saved = [null, null]; this.arrest = 0; this.spawnT = 0; this.blockT = 0; this.heli = null; this.patrols = []; this.surr = false; this.recog = 0; this.carT = 0; this.escaped = 0; this.enabled = true; this.maxStars = 6; this.tick = 0; this.patrolT = 0; this.reach = 0; this.cams = [];
   }
   blank() { return { face: false, outfit: null, vehicle: null, vcol: 0, vmodel: '', weapon: null, partner: false, cctv: false }; }
-  setState(s) { const W = this.W; if (W.state === s) return; const o = W.state; W.state = s; W.style = STYLE[s]; this.sim.emit('police', { from: o, to: s }); if (s === 'search') this.sim.emit('lost', {}); if (s === 'identified' && o !== 'unknown') this.sim.emit('spotted', {}); }
+  setState(s) { const W = this.W; if (W.state === s) return; const o = W.state; W.state = s; W.style = STYLE[s]; this.sim.emit('police', { from: o, to: s }); if (s === 'search') { this.sim.emit('lost', {}); if (o === 'identified' || o === 'unknown') this.sim.street?.radio('lost'); } if (s === 'identified' && o !== 'unknown') this.sim.emit('spotted', {}); }
 
   // ---- what a pair of eyes can tell --------------------------------------------------------------
   /** Flags visible to an observer at distance d who has line of sight. */
@@ -57,13 +57,13 @@ export class Police {
   /** Turn points into stars. */
   raise(why) {
     const W = this.W, sim = this.sim; let s = 0; while (s < this.maxStars && this.points >= NEED[s + 1]) s++;
-    W.heat = s >= 6 ? 1 : clamp((this.points - NEED[s]) / (NEED[s + 1] - NEED[s]), 0, 1); if (s > W.stars) { const f = W.stars; W.stars = s; sim.stats.maxStars = Math.max(sim.stats.maxStars, s); sim.emit('stars', { from: f, to: s, why }); if (f === 0) { this.sightT = 99; this.reach = 0; this.spawnT = s >= 3 ? 1.5 : 5; this.petty = 0; this.blockT = 22; this.setState('grey'); this.lkp.x = sim.state.player.x; this.lkp.z = sim.state.player.z; } this.area(); this.resetTimer(); }
+    W.heat = s >= 6 ? 1 : clamp((this.points - NEED[s]) / (NEED[s + 1] - NEED[s]), 0, 1); if (s > W.stars) { const f = W.stars; W.stars = s; sim.stats.maxStars = Math.max(sim.stats.maxStars, s); sim.emit('stars', { from: f, to: s, why }); if (f === 0) { this._call = why; this.sightT = 99; this.reach = 0; this.spawnT = s >= 3 ? 1.5 : 5; this.petty = 0; this.blockT = 22; this.setState('grey'); this.lkp.x = sim.state.player.x; this.lkp.z = sim.state.player.z; } this.area(); this.resetTimer(); }
   }
   setStars(n, known = true) { if (n <= 0) return this.clearAll(); this.points = NEED[n]; if (this.W.stars > n) this.W.stars = 0; if (known) this.learn(this.observe(10, {})); this.raise('script'); }
   area() { const W = this.W, r = AREA[W.stars]; W.searchArea ??= { x: 0, z: 0, r: 0, inner: 0 }; W.searchArea.x = this.lkp.x; W.searchArea.z = this.lkp.z; W.searchArea.r = r; W.searchArea.inner = r * 0.5; }
   resetTimer() { const W = this.W; W.timerMax = ESCAPE[W.stars] * this.sim.diff.escape; W.timer = W.timerMax; }
   /** An officer has eyes on the suspect. */
-  seen() { const p = this.sim.state.player; this.sightT = 0; this.lkp.x = p.x; this.lkp.z = p.z; this.W.hidden = p.hidden = false; }
+  seen() { const p = this.sim.state.player; this.lkh = Math.abs(p.speed) > 2 ? headingOf(p.vx, p.vz) : undefined; this.sightT = 0; this.lkp.x = p.x; this.lkp.z = p.z; this.W.hidden = p.hidden = false; }
   clearAll() { const W = this.W; W.stars = 0; this.points = 0; W.heat = 0; W.zones.length = 0; W.searchArea = null; this.desc = this.blank(); this.look(); this.setState('clear'); W.timer = W.timerMax = 0; W.hidden = true; this.arrest = 0; for (const w of this.wits) { w.done = true; } this.dismiss(); }
   escape() {
     const W = this.W, s = W.stars, i = this.sim.state.protagonists.indexOf(this.sim.state.player); W.zones.push({ x: this.lkp.x, z: this.lkp.z, r: Math.min(260, AREA[s]), stars: s, left: ZONE_MIN[s] * 60, total: ZONE_MIN[s] * 60, who: i, _desc: this.desc, _pts: this.points }); if (W.zones.length > 5) W.zones.shift(); W.stars = 0; W.heat = 0; this.points = 0; W.searchArea = null; W.timer = W.timerMax = 0; this.desc = this.blank(); this.look(); this.setState('clear'); this.sim.emit('wantedClear', { zone: true }); this.sim.stat('escapes'); this.dismiss();
@@ -94,7 +94,7 @@ export class Police {
     const W = this.W, sim = this.sim, p = sim.state.player; this.tick++; if (!this.enabled) { W.hidden = true; return; } if (this.tick % 10 === 0) this.look();
     for (let i = this.wits.length - 1; i >= 0; i--) { const w = this.wits[i]; if (!w.done && (w.ped._gone || w.ped._st !== 'call')) w.done = true; if (w.done) { removeAt(this.wits, i); continue; } w.left -= dt; if (w.left <= 0) { w.done = true; w.ped._wit = null; this.lkp.x = w.x; this.lkp.z = w.z; const f = W.stars; this.learn(w.flags); this.add(w.points, w.type); if (f === 0) { this.lkp.x = w.x; this.lkp.z = w.z; this.area(); } sim.emit('report', { x: w.x, z: w.z }); } }
     for (let i = W.zones.length - 1; i >= 0; i--) { const z = W.zones[i]; if ((z.left -= dt) <= 0) W.zones.splice(i, 1); } p.notoriety = Math.max(0, p.notoriety - dt / 2400);
-    const down = p.mode === 'dead' || p.mode === 'busted', eye = !down && this.scan(); if (W.stars > 0 && !down) this.wanted(eye, dt, inp); else if (!down) this.calm(eye, dt);
+    const down = p.mode === 'dead' || p.mode === 'busted', eye = !down && this.scan(); if (this._call) { const c = this._call; this._call = null; if (W.stars) sim.street?.radio('call', c); } if (W.stars > 0 && this.sightT < 0.5 && this.tick % 60 === 0 && sim.street && (!this._told || sim.t - sim.street.radioT > 24)) { this._told = true; sim.street.radio('seen'); } if (this.sightT > 3) this._told = false; if (W.stars > 0 && !down) this.wanted(eye, dt, inp); else if (!down) this.calm(eye, dt);
     W.hidden = !(this.sightT < 0.5 && W.stars > 0); p.hidden = W.hidden; this.force(dt); this.moveUnits(dt); this.moveOfficers(dt, inp); this.moveHeli(dt); this.barricades();
   }
   wanted(eye, dt, inp) {

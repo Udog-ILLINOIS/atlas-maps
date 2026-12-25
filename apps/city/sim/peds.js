@@ -4,10 +4,10 @@ import { PED_DENSITY, RED, GREEN, CYCLE } from './roadnet.js';
 import { RAIL } from './vehicles.js';
 const _p = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 }, _c = { x: 0, z: 0, nx: 0, nz: 0, pen: 0 }, _n = {};
 export const BARKS = {
-  bump: ['Easy, easy.', 'Sidewalk’s big enough for two.', 'My coffee!', 'Oye, watch it!', 'You walk like you drive, I bet.'],
+  bump: ['Easy, easy.', 'Sidewalk’s big enough for two.', 'My coffee!', 'Hey, watch it!', 'You walk like you drive, I bet.'],
   crash: ['That was a brand new bumper!', 'Are you KIDDING me?', 'I have your plate, friend!', 'My cousin does bodywork, but still!'],
   scream: ['Run!', 'That’s a gun!', 'Get down!', 'Not today, no no no!'], film: ['This is going straight on Pelican.', 'Hold still, I’m filming.', 'Nobody’s going to believe this.'],
-  call: ['Hello, police? Yeah, right in front of me.', 'I need officers here, now.', 'I saw everything. Everything.'], greet: ['Hey there.', 'Hot enough for you?', 'Buenas.', 'Nice day to do nothing.'],
+  call: ['Hello, police? Yeah, right in front of me.', 'I need officers here, now.', 'I saw everything. Everything.'], greet: ['Hey there.', 'How is it going?', 'Morning.', 'Nice day to do nothing.'],
   mad: ['Say that again.', 'Walk away while it’s funny.', 'You want a problem? Get in line.'], rage: ['Get out here!', 'Who taught you to drive?', 'You’re paying for that!'], rain: ['Every day at four, like a bill.'], owner: ['Hey! That’s my car!', 'Get away from my car!', 'I’m calling the police!'], hands: ['Okay, okay! Hands up, see?', 'Take it easy!'],
 };
 export class Peds {
@@ -81,21 +81,21 @@ export class Peds {
       const V = sim.vehicles.loose; for (let i = 0; i < V.length; i++) { const v = V[i], sp = v.vx * v.vx + v.vz * v.vz; if (sp < 16) continue; const dx = p.x - v.x, dz = p.z - v.z, s = Math.sqrt(sp), f = (dx * v.vx + dz * v.vz) / s; if (f < 0 || f > s * 1.3 + 3) continue; const l = (dx * -v.vz + dz * v.vx) / s; if (Math.abs(l) > v._t.width / 2 + 1) continue; if (p._aware && p._brave > 0.12) { const g = l >= 0 ? 1 : -1; p._back = p._st; p._st = 'dodge'; p._tm = 0.55; p._hx = (-v.vz / s) * g; p._hz = (v.vx / s) * g; if (sim.rng.chance(0.4)) this.say(p, 'scream'); if (v.driver === 'player') sim.stat('nearMisses'); } break; }
     }
     // a drawn weapon pointed at someone
-    if (pl.aiming && pl.weapon !== 'fists' && p.kind === 'civ' && !p._keep && p._st !== 'dead' && p._st !== 'cower' && p._st !== 'flee') { const d = dist(p.x, p.z, pl.x, pl.z); if (d < 16) { const f = Math.abs(wrap(headingOf(p.x - pl.x, p.z - pl.z) - pl.aimYaw)); if (f < 0.12 && d < 12 && p._brave > 0.3) { p._st = 'hands'; p._tm = 3; p.anim = 'handsup'; this.say(p, 'hands'); if (p._wit) sim.police.stopWitness(p); } else if (f < 0.7) this.alarm(p, pl.x, pl.z, 'gun'); sim.police.brandish(p); } }
+    if (pl.aiming && pl.weapon !== 'fists' && p.kind === 'civ' && !p._keep && p._st !== 'dead' && p._st !== 'cower' && p._st !== 'flee') { const d = dist(p.x, p.z, pl.x, pl.z); if (d < 16) { const f = Math.abs(wrap(headingOf(p.x - pl.x, p.z - pl.z) - pl.aimYaw)); if (f < 0.12 && d < 12 && sim.street?.packs(p)) sim.street.draw(p); else if (f < 0.12 && d < 12 && p._brave > 0.3) { p._st = 'hands'; p._tm = 3; p.anim = 'handsup'; this.say(p, 'hands'); if (p._wit) sim.police.stopWitness(p); } else if (f < 0.7) this.alarm(p, pl.x, pl.z, 'gun'); sim.police.brandish(p); } }
   }
   /** Something frightening at (x,z). */
   alarm(p, x, z, why) {
-    if (!p._aware || p._st === 'dead' || p._st === 'down' || p.kind !== 'civ' || (p._keep && p._st !== 'clerk')) return; if (p._st === 'clerk' || p._wit) return; const r = this.sim.rng.next(); p._thx = x; p._thz = z; p._road = false; p.mood = 'scared';
+    if (!p._aware || p._st === 'dead' || p._st === 'down' || p.kind !== 'civ' || (p._keep && p._st !== 'clerk')) return; if (p._st === 'clerk') return; if ((why === 'gun' || why === 'hurt') && this.sim.street?.packs(p) && dist(p.x, p.z, this.sim.state.player.x, this.sim.state.player.z) < 25 && this.sim.state.player.weapon !== 'fists' && this.sim.street.draw(p)) return; if (p._wit) return; const r = this.sim.rng.next(); p._thx = x; p._thz = z; p._road = false; p.mood = 'scared';
     if (r < 0.16) { p._st = 'cower'; p._tm = this.sim.rng.range(6, 14); p.anim = 'cower'; p.vx = p.vz = 0; p.speed = 0; } else { p._st = 'flee'; p._tm = this.sim.rng.range(7, 14); p.anim = 'run'; p._hd = headingOf(p.x - x, p.z - z) + this.sim.rng.range(-0.5, 0.5); p._spdF = this.sim.rng.range(4.2, 6.0); }
-    if (this.sim.rng.chance(0.18)) { this.say(p, 'scream'); this.sim.emit('scream', { x: p.x, y: p.y + 1.6, z: p.z }); }
+    if (this.sim.rng.chance(0.18)) { this.say(p, 'scream'); this.sim.emit('scream', { x: p.x, y: p.y + 1.6, z: p.z, ped: p.id, look: p.look }); }
   }
   scare(x, z, r, why) { const c = this.hash.query(x, z, r), o = this.hash.out; for (let i = 0; i < c; i++) this.alarm(o[i], x, z, why); }
   /** Curious bystanders film from a safe distance. */
   film(x, z) { const c = this.hash.query(x, z, 45), o = this.hash.out; let n = 0; for (let i = 0; i < c && n < 2; i++) { const p = o[i]; if (p.kind !== 'civ' || p._keep || p._wit || !(p._st === 'walk' || p._st === 'idle') || p._brave < 0.6 || dist(p.x, p.z, x, z) < 9) continue; p._back = p._st; p._st = 'film'; p._tm = 7; p.anim = 'film'; p._thx = x; p._thz = z; n++; if (n === 1) this.say(p, 'film'); } return n; }
   hurt(p, dmg, by, ix = 0, iz = 0, how = 'shot') {
     if (p._st === 'dead' || p._god) return; const sim = this.sim; p.health -= dmg; p._by = by; const down = how === 'car' ? dmg > 12 : how === 'melee' ? p.health < 45 && sim.rng.chance(0.5) : how === 'blast';
-    if (p._wit) sim.police.stopWitness(p);
-    if (p.health <= 0) { p._st = 'dead'; p._dead = sim.t; p.anim = 'dead'; p.vx = ix; p.vz = iz; p._road = false; if (by === 'player') { sim.stat('kills'); if (p.kind !== 'cop') sim.police.crime(how === 'car' ? 'runover' : 'kill', p.x, p.z, 1, p); } sim.emit('scream', { x: p.x, y: p.y + 1, z: p.z }); if (p.kind === 'civ' && !p._keep && sim.rng.chance(0.55)) sim.drop('cash', p.x + 0.4, p.z, sim.rng.int(38) + 6); sim.onPedDead(p, by); }
+    if (p._wit) sim.police.stopWitness(p); if (p.health > 0 && by === 'player' && sim.street?.packs(p) && sim.street.draw(p) && !down) { sim.police.crime('assault', p.x, p.z, 1, p); return; }
+    if (p.health <= 0) { p._st = 'dead'; p._dead = sim.t; p.anim = 'dead'; p.vx = ix; p.vz = iz; p._road = false; if (by === 'player') { sim.stat('kills'); if (p.kind !== 'cop') sim.police.crime(how === 'car' ? 'runover' : 'kill', p.x, p.z, 1, p); } sim.emit('scream', { x: p.x, y: p.y + 1, z: p.z, ped: p.id, look: p.look }); if (p.kind === 'civ' && !p._keep && sim.rng.chance(0.55)) sim.drop('cash', p.x + 0.4, p.z, sim.rng.int(38) + 6); sim.onPedDead(p, by); }
     else if (down) { p._st = 'down'; p._tm = sim.rng.range(2.2, 4); p.anim = 'fall'; p.vx = ix; p.vz = iz; if (by === 'player' && p.kind === 'civ') sim.police.crime('assault', p.x, p.z, 1, p); }
     else if (p.kind === 'civ') { if (by === 'player' && how !== 'car') sim.police.crime('assault', p.x, p.z, 1, p); if (!p._keep) { if (how === 'melee' && p._brave > 0.72) { p._st = 'fight'; p._tm = 12; p.anim = 'run'; this.say(p, 'mad'); } else { p._st = 'walk'; this.alarm(p, p.x - ix, p.z - iz, 'hurt'); } } }
   }

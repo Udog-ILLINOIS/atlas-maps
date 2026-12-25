@@ -211,7 +211,7 @@ export class Traffic {
   /** The player hit an NPC car with velocity change dv. */
   bumped(v, by, dv) {
     const n = v._npc, sim = this.sim; if (!n || n.reacted > sim.t - 6) return; n.reacted = sim.t; const r = sim.rng.next(); if (dv > 5) sim.police.crime('hitrun', v.x, v.z, dv);
-    if (dv > 7) this.bail(n, 'flee'); else if (n.temper > 0.6 && r < 0.75) this.rage(n); else if (r < 0.5) { n.stun = 0.4; this.panic(n); }
+    if (dv > 7) this.bail(n, 'flee'); else if (sim.live && dv > 1.2 && n.temper > 0.35 && r < 0.55) this.rage(n); else if (n.temper > 0.6 && r < 0.75) this.rage(n); else if (r < 0.5) { n.stun = 0.4; this.panic(n); }
   }
   panic(n) { n.mood = 'panic'; n.moodT = 14; }
   scare(x, z, r) { for (let i = this.cars.length - 1; i >= 0; i--) { const n = this.cars[i]; if (dist(n.v.x, n.v.z, x, z) < r && n.mood !== 'panic') { if (n.spd < 2 && n.wait > 1 && this.sim.rng.chance(0.3)) { if (n.state === 'rail') this.knock(n.v); this.bail(n, 'flee'); } else this.panic(n); } } }

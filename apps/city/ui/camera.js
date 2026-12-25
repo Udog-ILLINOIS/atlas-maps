@@ -65,7 +65,7 @@ export class CameraRig {
       this.yaw = wrap(this.yaw + s.look.x * (1 - 0.45 * this.aimK)); this.pitch = clamp(this.pitch + s.look.y * (1 - 0.45 * this.aimK), -0.75, 1.2);
       if (this.first) this.pitch = 0.16;
       yaw = this.yaw + (s.lookBack ? PI : 0); pitch = this.pitch; const run = clamp((sp - 3) / 4, 0, 1);
-      dist = lerp(3.5 + run * 0.7, 1.75, this.aimK); h = lerp(s.crouch ? 1.05 : 1.5, 1.55, this.aimK); side = lerp(0.42, 0.62, this.aimK); fov = lerp(58 + run * 5, 46, this.aimK);
+      dist = lerp(3.5 + run * 0.7, 1.75, this.aimK); h = lerp(s.crouch ? 1.05 : 1.5, 1.55, this.aimK); side = lerp(0.42, 0.62, this.aimK); { const c = s.cover; this.cov = damp(this.cov || 0, c ? 1 : 0, 9, dt); this.lean = damp(this.lean ?? 1, c && c.side < 0 ? -1 : 1, 7, dt); side = (side + 0.25 * this.cov) * this.lean; if (c?.low) h = lerp(h, 1.2, this.cov * (1 - this.aimK)); } fov = lerp(58 + run * 5, 46, this.aimK);
     }
     const fx = Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = Math.sin(yaw);
     this.y = this.first || Math.abs(this.y - p.y) > 4 ? p.y : damp(this.y, p.y, inCar ? 9 : 14, dt);

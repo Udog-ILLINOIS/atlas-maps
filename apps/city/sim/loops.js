@@ -100,13 +100,14 @@ export class Loops {
   fix(s) {
     const E = this.sim.env, h = s.heading, sx = -Math.sin(h), sz = Math.cos(h); let k = 0; for (; k < 14; k += 0.25) if (E.inside(s.x + sx * k, s.z + sz * k)) break; const back = k < 14 ? Math.max(0.2, k - 0.9) : 1.2; const rx = Math.cos(h), rz = Math.sin(h); s.x += sx * back; s.z += sz * back; s.y = E.floor(s.x, s.z, 1); const put = (o, r, f) => { o.x = s.x + rx * r - sx * f; o.z = s.z + rz * r - sz * f; o.y = s.y; }; put(s.till, 0.5, 0.4); put(s.safe, -1.7, 0.1); put(s.alarm, 2.3, 0.1); put(s.camera, 1.4, 0); s._fix = true;
   }
-  reset(s) { s._st = 'open'; s._fear = 0; s._safe = 0; s._cash = 0; s.till.open = s.safe.open = s.alarm.ringing = s.alarm.cut = s.camera.broken = false; s._gone = false; s._pre = null; if (s._ped) { s._ped._st = 'clerk'; s._ped.anim = 'idle'; } }
+  reset(s) { s._st = 'open'; s._drew = false; s._fear = 0; s._safe = 0; s._cash = 0; s.till.open = s.safe.open = s.alarm.ringing = s.alarm.cut = s.camera.broken = false; s._gone = false; s._pre = null; if (s._ped) { s._ped._st = 'clerk'; s._ped.anim = 'idle'; } }
   storeStep(s, dt) {
     const sim = this.sim, S = sim.state, p = S.player; if (s.cool > 0 && (s.cool -= dt) <= 0) this.reset(s); const d = dist(s.x, s.z, p.x, p.z);
     if (d > 150) { if (s._ped) { sim.peds.remove(s._ped); s._ped = null; s.clerk = null; } if (s._st === 'rob') s._st = 'after'; if (s._st === 'after' && s.cool <= 0) s.cool = 420; return; } if (!sim.env.ready(s.x, s.z)) return; if (!s._fix) this.fix(s);
     if (!s._ped && s.cool <= 0) { const c = sim.peds.create(s.x, s.z, s.y, 'clerk'); c._keep = true; c._st = 'clerk'; c.heading = s.heading; c._store = s; c._brave = sim.rng.next(); c.name = 'Clerk'; s._ped = c; s.clerk = c.id; } const c = s._ped; if (!c || c._gone || c._st === 'dead' || c._st === 'down') { if (s._st === 'rob') s._st = 'after'; if (s._st === 'after') this.tillAndSafe(s, p, dt); return; }
     if (d > 26 && s._st === 'open') return; const df = Math.abs(wrap(headingOf(c.x - p.x, c.z - p.z) - p.aimYaw)), armed = p.weapon !== 'fists' && p.vehicle === null, threat = armed && d < 8.5 && (p.aiming || p._held) && df < 0.45;
     if (s._st === 'open') { c.anim = 'idle'; c.heading = turnTo(c.heading, d < 6 ? headingOf(p.x - c.x, p.z - c.z) : s.heading, 3 * dt); if (d < 4 && !s._hi) { s._hi = true; sim.emit('bark', { ped: c.id, text: this.talkOf('hello'), x: c.x, y: c.y + 1.7, z: c.z }); } if (d > 12) s._hi = false; if (threat) this.startRob(s); else if (p.vehicle === null) { if (this.near(p, s.alarm, 1.5) && !s.alarm.cut) this.hint('interact', 'Cut the alarm line'), this.inp.interact && ((s.alarm.cut = true), sim.emit('alarm', { on: false, cut: true })); else if (d < 3.2 && armed) this.hint('aim', 'Aim to hold up the counter'); else if (d < 2.6) { this.hint('interact', sim.live ? 'Buy a coffee, $2' : 'Buy a colada, $2'); if (this.inp.interact && p.money >= 2) { sim.money(-2, sim.live ? 'Coffee' : 'Colada'); p.health = Math.min(p.maxHealth, p.health + 12); p.stamina = 1; } } } return; }
+    if (s._st === 'rob' && sim.live && !s._drew && s.till.open && (s._slack ?? 0) > 1.2 && d < 18 && this.packs(s)) { s._drew = true; sim.street.draw(c, 14); } if (c._hostile) { this.tillAndSafe(s, p, dt); if (d > 38) s._st = 'after'; return; } // they gave you the money; nobody said you could turn your back
     if (s._st === 'rob') {
       s._t += dt; const w = p.mask ? 1.25 : 1, k = { pistol: 0.42, smg: 0.55, shotgun: 0.6, rifle: 0.6, melee: 0.3 }[S.player.weapons[p.slot].kind] ?? 0.3; if (threat) { s._fear = Math.min(1, s._fear + dt * k * w); s._slack = 0; } else { s._fear = Math.max(0, s._fear - dt * (d < 5 ? 0.05 : 0.14)); s._slack = (s._slack ?? 0) + dt; } c.anim = 'handsup'; c.speed = 0; c.heading = turnTo(c.heading, headingOf(p.x - c.x, p.z - c.z), 5 * dt);
       if (!s.till.open && s._fear >= 1) { s.till.open = true; s._cash = sim.rng.int(201) + 100; sim.emit('till', { store: s.id }); sim.emit('bark', { ped: c.id, text: this.talkOf('done'), x: c.x, y: c.y + 1.7, z: c.z }); }
@@ -114,6 +115,8 @@ export class Loops {
     }
     this.tillAndSafe(s, p, dt); if (s._st === 'after') { c.anim = 'cower'; if (d > 40 && !s._gone) { s._gone = true; if (!s.alarm.ringing && !s.alarm.cut) this.ring(s); s.cool = 420; } }
   }
+  /** One counter in three keeps something under the till. */
+  packs(s) { let h = 5; for (let i = 0; i < s.id.length; i++) h = (Math.imul(h, 31) + s.id.charCodeAt(i)) | 0; return hash32(h) % 3 === 0; }
   talkOf(k) { const L = CLERK[k], r = this.sim.rng; let t = r.pick(L); if (this.sim.live) for (let i = 0; i < 8 && /colada|pastelit/i.test(t); i++) t = r.pick(L); return this.sim.live && /colada|pastelit/i.test(t) ? 'What can I get you?' : t; }
   near(p, o, r) { return p.vehicle === null && dist(p.x, p.z, o.x, o.z) < r; }
   tillAndSafe(s, p, dt) {
