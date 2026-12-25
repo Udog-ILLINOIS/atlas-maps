@@ -44,7 +44,7 @@ export class Hud {
   hurt(v) { this.hurtV = Math.min(1, this.hurtV + v); }
   hit() { this.e.cross.classList.add('hit'); clearTimeout(this.hitT); this.hitT = setTimeout(() => this.e.cross.classList.remove('hit'), 130); }
   result(kind, title, text) { const r = this.e.result; if (!title) { r.hidden = true; return; } r.className = 'result ' + kind; r.replaceChildren(h('h2', {}, title), text ? h('p', {}, text) : ''); r.hidden = false; }
-  coach(list, dev) { const id = list ? JSON.stringify(list) + dev : ''; this.set('coach', id, () => { this.e.coach.hidden = !list; if (list) this.e.coach.replaceChildren(...list.map(([keys, t]) => h('span', {}, keys.map(k => h('kbd', {}, k.startsWith('=') ? k.slice(1) : this.key(k, dev))), t))); }); }
+  coach(list, dev) { const id = list ? JSON.stringify(list) + dev : ''; this.set('coach', id, () => { this.e.coach.hidden = !list; this.clear = 1; if (list) this.e.coach.replaceChildren(...list.map(([keys, t]) => h('span', {}, keys.map(k => h('kbd', {}, k.startsWith('=') ? k.slice(1) : this.key(k, dev))), t))); }); }
 
   update(v, dt) {
     const e = this.e;
@@ -74,7 +74,8 @@ export class Hud {
     this.set('pr', v.prompt ? v.prompt.act + '|' + v.prompt.text + '|' + v.dev : '', s => { e.prompt.hidden = !s; if (s) e.prompt.replaceChildren(v.dev === 'touch' ? icon(v.prompt.act === 'enter' ? 'enter' : v.prompt.act === 'aim' ? 'aim' : 'hand') : h('kbd', {}, this.key(v.prompt.act, v.dev)), v.prompt.text); });
     const s = this.subs[0]; if (s) { s.dur -= dt; if (s.dur <= 0) this.subs.shift(); }
     this.set('sb', settings.subtitles && this.subs[0] || null, q => { e.sub.hidden = !q; if (q) e.sub.replaceChildren(...(q.who ? [h('b', {}, q.who), ' '] : []), q.text); });
-    const t = this.toasts[0]; if (t) { if (!t.on) { t.on = 1; e.toast.textContent = t.t; e.toast.style.opacity = 1; } t.ms -= dt * 1000; if (t.ms <= 0) { this.toasts.shift(); if (!this.toasts.length) e.toast.style.opacity = 0; } }
+    const t = this.toasts[0]; if (t) { if (!t.on) { t.on = 1; e.toast.textContent = t.t; e.toast.style.opacity = 1; this.clear = 1; } t.ms -= dt * 1000; if (t.ms <= 0) { this.toasts.shift(); if (!this.toasts.length) { e.toast.style.opacity = 0; this.clear = 1; } } }
+    if (this.clear) { this.clear = 0; e.coach.style.marginTop = ''; if (t && this.toasts.length && !e.coach.hidden && e.coach.parentElement === this.el) { const a = e.toast.getBoundingClientRect(), b = e.coach.getBoundingClientRect(); if (a.bottom + 8 > b.top && a.right > b.left && a.left < b.right) e.coach.style.marginTop = Math.ceil(a.bottom + 8 - b.top) + 'px'; } } // the key hints make room for a notice
     // aim
     this.show('cross', !!v.aim); if (v.aim) { this.set('sp', Math.round(v.spread || 4), x => e.cross.style.setProperty('--sp', x + 'px')); this.set('hot', !!v.hot, on => e.cross.classList.toggle('hot', on)); }
     this.hurtV = Math.max(0, this.hurtV - dt * 1.6); this.set('hu', Math.round(this.hurtV * 20) / 20, x => { e.hurt.style.opacity = x; });

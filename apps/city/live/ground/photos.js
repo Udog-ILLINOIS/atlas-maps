@@ -4,7 +4,7 @@
 const q = o => Object.entries(o).map(([k, v]) => k + '=' + v).join('&'), wmts = (base, layer, set, style, z, x, y) => base + '?' + q({ SERVICE: 'WMTS', REQUEST: 'GetTile', VERSION: '1.0.0', LAYER: layer, STYLE: style, TILEMATRIXSET: set, FORMAT: 'image/jpeg', TILEMATRIX: z, TILEROW: y, TILECOL: x });
 export const PHOTOS = [
   { id: 'usgs', z: 16, trust: 1, box: [[-125, 24.3, -66.8, 49.5], [-172, 51, -129.9, 71.5], [-160.6, 18.8, -154.7, 22.3], [-67.4, 17.6, -64.5, 18.6]], url: (z, x, y) => `https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/${z}/${y}/${x}`, licence: 'public domain', credit: 'Aerial photos: USGS The National Map, USDA NAIP' },
-  { id: 'gsi', z: 16, trust: 1, box: [[122.8, 24, 146, 45.7]], url: (z, x, y) => `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${z}/${x}/${y}.jpg`, licence: 'PDL 1.0', credit: '出典：国土地理院（全国最新写真）を加工' },
+  { id: 'gsi', z: 16, trust: 1, box: [[122.8, 24, 146, 45.7]], url: (z, x, y) => `https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/${z}/${x}/${y}.jpg`, licence: 'free for apps that load the tiles live, credit and link required (GSI tile list page)', credit: '国土地理院 地理院タイル（全国最新写真）を加工して作成 https://maps.gsi.go.jp/development/ichiran.html' },
   { id: 'swisstopo', z: 16, trust: 1, box: [[5.95, 45.8, 10.5, 47.82]], url: (z, x, y) => `https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/${z}/${x}/${y}.jpeg`, licence: 'open government data, credit required', credit: '© swisstopo' },
   { id: 'pdok', z: 16, trust: 1, box: [[3.3, 50.74, 7.23, 53.6]], url: (z, x, y) => `https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/${z}/${x}/${y}.jpeg`, licence: 'CC BY 4.0', credit: 'Luchtfoto: Beeldmateriaal Nederland' },
   { id: 'basemap.at', z: 16, trust: 1, box: [[9.5, 46.37, 17.17, 49.02]], url: (z, x, y) => `https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/${z}/${y}/${x}.jpeg`, licence: 'CC BY 4.0', credit: 'Datenquelle: basemap.at' },
@@ -40,6 +40,10 @@ export class Photos {
       return { data: o, trust: s.trust, id: s.id };
     }
     return null;
+  }
+  /** Square of n x n coarse tiles (zoom z) around a tile, for the distance -> { data (RGBA), size, trust } or null */
+  async wide(z, x0, y0, n) {
+    for (const s of this.src) { if (z > s.z) continue; const S = 256 * n, o = new Uint8ClampedArray(S * S * 4), js = []; let got = 0; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) js.push(this.raw(s, z, x0 + i, y0 + j).catch(() => null).then(t => { if (!t || t.w !== 256) return; got++; for (let y = 0; y < 256; y++) o.set(t.data.subarray(y * 1024, y * 1024 + 1024), ((j * 256 + y) * S + i * 256) * 4); })); await Promise.all(js); if (got > n * n * .3) return { data: o, size: S, trust: s.trust }; } return null;
   }
 }
 /** Credit lines for ids like 'usgs s2' (stats.source). */

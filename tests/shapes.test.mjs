@@ -1,0 +1,76 @@
+// Measured building shapes: laser points over real footprints (small samples of the USGS 2017 survey) against what the code builds from them.
+import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import zlib from 'node:zlib';
+import { measure, height, OPEN } from '../apps/city/live/shapes/measure.js';
+import { arrange, area, inRings } from '../apps/city/live/shapes/arrange.js';
+import { drawShape } from '../apps/city/live/shapes/draw.js';
+import { tileId, PMTiles } from '../apps/city/live/shapes/pmtiles.js';
+import { features, release, overtureTile, source } from '../apps/city/live/shapes/overture.js';
+import { lambert93, CopcSet } from '../apps/city/live/shapes/copc.js';
+import { Ept, merc, unmerc } from '../apps/city/live/shapes/ept.js';
+import { net, usgs, ign, sources } from '../apps/city/live/shapes/providers.js';
+
+const here = p => new URL(p, import.meta.url);
+function sample(name) {
+  const s = JSON.parse(zlib.gunzipSync(fs.readFileSync(here(`fixtures/shapes/${name}.json.gz`)))), b = Buffer.from(s.data, 'base64'), n = s.n, f = (o, z) => Float64Array.from({ length: n }, (_, i) => b.readUInt16LE(o + i * 2) / 20 + z);
+  return { q: { rings: s.rings, A: s.A, h: s.h, mapH: s.mapH }, pts: { n, x: f(0, s.x0), z: f(2 * n, s.z0), y: f(4 * n, s.y0), cls: Uint8Array.from(b.subarray(6 * n)), ret: new Uint8Array(n).fill(17) }, spacing: s.spacing };
+}
+const inTri = (v, t, i, x, z) => { const [ax, az, bx, bz, cx, cz] = [t[i], t[i + 1], t[i + 2]].flatMap(k => [v[2 * k], v[2 * k + 1]]), s = (px, pz, qx, qz) => (qx - px) * (z - pz) - (qz - pz) * (x - px), a = s(ax, az, bx, bz), b = s(bx, bz, cx, cz), c = s(cx, cz, ax, az); return a >= 0 && b >= 0 && c >= 0 || a <= 0 && b <= 0 && c <= 0; };
+const at = (s, x, z) => { for (const f of s.faces) for (let i = 0; i < f.t.length; i += 3) if (inTri(s.v, f.t, i, x, z)) return f.p ? f.p[0] * x + f.p[1] * z + f.p[2] : 0; return null; };
+/** Footprint overlap and height error against the raw points: per square (3 m or more) the median of nine small ones, so that a wall full of echoes on its rim does not outvote the roof; squares with mixed heights left out. */
+function compare({ q, pts, spacing }, s) {
+  const G = Math.max(3, spacing * 2.2), C = new Map(), [sx, sz] = s.shift; for (let i = 0; i < pts.n; i++) { if (pts.cls[i] === 7 || pts.cls[i] === 18) continue; const x = pts.x[i] + sx, z = pts.z[i] + sz, k = Math.floor(x / G) + '/' + Math.floor(z / G), t = Math.floor(x / G * 3) + '/' + Math.floor(z / G * 3); let c = C.get(k); if (!c) C.set(k, c = new Map()); let l = c.get(t); if (!l) c.set(t, l = []); l.push(pts.y[i] - s.base); }
+  let e2 = 0, n = 0, ok = 0; for (const [k, m] of C) { if (m.size < 5) continue; const c = [...m.values()].map(l => l.sort((a, b) => a - b)[l.length >> 1]); const [i, j] = k.split('/').map(Number), x = (i + .5) * G, z = (j + .5) * G; if (!inRings(q.rings, x, z)) continue; c.sort((a, b) => a - b); if (c[c.length - 1] - c[0] > 2.5) continue; const h = at(s, x, z); if (h === null) continue; const e = Math.abs(h - c[c.length >> 1]); e2 += e * e; if (e < 2) ok++; n++; }
+  let both = 0, any = 0; const r = q.rings[0], b = [1e9, 1e9, -1e9, -1e9]; for (let i = 0; i < r.length; i += 2) { b[0] = Math.min(b[0], r[i]); b[2] = Math.max(b[2], r[i]); b[1] = Math.min(b[1], r[i + 1]); b[3] = Math.max(b[3], r[i + 1]); }
+  for (let x = b[0] - 3; x < b[2] + 3; x += 2.03) for (let z = b[1] - 3; z < b[3] + 3; z += 2.03) { const A = inRings(q.rings, x, z), B = at(s, x, z) !== null; if (A && B) both++; if (A || B) any++; } return { rmse: Math.sqrt(e2 / n), near: ok / n, n, iou: both / any };
+}
+const edges = s => Array.from({ length: s.edges.length / 7 }, (_, i) => s.edges.subarray(i * 7, i * 7 + 7));
+/** Every side of every face is an edge that knows the face: no gaps between roofs and walls. */
+function closed(s) {
+  const seen = new Map(), id = (a, b) => a < b ? a + ':' + b : b + ':' + a; s.faces.forEach((f, k) => { const m = new Map(); for (let i = 0; i < f.t.length; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const e = id(f.t[i + a], f.t[i + b]); m.set(e, (m.get(e) || 0) + 1); } for (const [e, n] of m) if (n === 1) { const l = seen.get(e); if (l) l.push(k); else seen.set(e, [k]); } });
+  const E = new Map(edges(s).map(e => [id(e[0], e[1]), e])); let bad = 0; for (const [e, F] of seen) { const r = E.get(e); if (r && !F.some(k => r[2] !== k && r[3] !== k)) continue; const [a, c] = e.split(':').map(Number), X = s.v[2 * a], Z = s.v[2 * a + 1], dx = s.v[2 * c] - X, dz = s.v[2 * c + 1] - Z, l = Math.hypot(dx, dz) || 1, on = i => { const x = s.v[2 * i] - X, z = s.v[2 * i + 1] - Z, t = (x * dx + z * dz) / l; return Math.abs(x * dz - z * dx) / l < .02 && t > -.02 && t < l + .02; };
+    let len = 0; for (const r of E.values()) if (F.every(k => r[2] === k || r[3] === k) && on(r[0]) && on(r[1])) len += Math.hypot(s.v[2 * r[0]] - s.v[2 * r[1]], s.v[2 * r[0] + 1] - s.v[2 * r[1] + 1]); if (len < l - .05) bad++; // a straight side may be several edges
+  }
+  return { bad, n: seen.size };
+}
+for (const [name, rmse, top] of [['stadium', 2.2, [28, 40]], ['mart', 1.8, [85, 108]], ['tower', null, [430, 460]]]) test(`${name}: the built shape matches the scan`, () => {
+  const d = sample(name), s = measure(d.q, d.pts, { spacing: d.spacing }); assert.ok(s, 'has a shape'); const c = compare(d, s), w = closed(s); console.log(name, JSON.stringify(c), 'top', s.top.toFixed(1), 'faces', s.faces.length, 'open', s.open.toFixed(2));
+  assert.ok(c.n >= 12, 'enough squares compared: ' + c.n); assert.ok(c.near > .8, 'squares within 2 m: ' + c.near); assert.ok(c.iou > .98, 'footprint overlap ' + c.iou); if (rmse) assert.ok(c.rmse < rmse, 'height error ' + c.rmse); /* on the tower one square on the edge of a 200 m step says nothing in a mean */ assert.ok(s.top > top[0] && s.top < top[1], 'top ' + s.top); assert.ok(w.bad <= w.n * .005, `${w.bad} of ${w.n} sides without a wall`); assert.ok(s.faces.length < 200);
+});
+test('a stadium keeps its field open and walkable', () => { const d = sample('stadium'), s = measure(d.q, d.pts, { spacing: d.spacing }); assert.ok(s.open > .03 || d.q.rings.length > 1); assert.ok(s.colliders.length > 0 && s.colliders.length < 12); });
+test('a building site with a crane is not mistaken for the building on the map', () => { const d = sample('site'); assert.equal(measure(d.q, d.pts, { spacing: d.spacing }), null); });
+test('a tower on the map and an empty lot in the scan: the map wins', () => { const d = sample('mart'), y = d.pts.y.map(() => 180 + Math.random() * .1); assert.equal(measure(d.q, { ...d.pts, y }, { spacing: d.spacing }), null); });
+
+// made-up scans with a known answer
+const house = (roof, W = 12, D = 9, step = 1.1) => { const x = [], z = [], y = [], cls = []; let r = 7; const rnd = () => (r = r * 16807 % 2147483647) / 2147483647; for (let a = -10; a < W + 10; a += step) for (let b = -10; b < D + 10; b += step) { const X = a + rnd() * .4, Z = b + rnd() * .4, i = X > 0 && X < W && Z > 0 && Z < D; x.push(X); z.push(Z); y.push(100 + (i ? roof(X, Z) : 0) + rnd() * .08); cls.push(i ? 6 : 2); } return { q: { rings: [[0, 0, W, 0, W, D, 0, D]], A: W * D, h: 0, mapH: false }, pts: { n: x.length, x, z, y, cls, ret: x.map(() => 17) } }; };
+test('gable roof: two planes, ridge along the house', () => { const d = house((x, z) => 5 + 3 * (1 - Math.abs(z - 4.5) / 4.5)), s = measure(d.q, d.pts, { spacing: 1.1 }); assert.ok(s); const sl = s.faces.filter(f => f.p && Math.hypot(f.p[0], f.p[1]) > .3); assert.equal(sl.length, 2); assert.ok(sl.every(f => Math.abs(f.p[1]) > Math.abs(f.p[0]) * 5)); assert.ok(Math.abs(at(s, 6, 4.5) - 8) < .6, 'ridge ' + at(s, 6, 4.5)); });
+test('hip roof: four planes that all fall outwards', () => { const f = (x, z) => 8 - .7 * Math.max(Math.abs(z - 4.5), Math.abs(x - 7) - 2.5), d = house(f, 14, 9), s = measure(d.q, d.pts, { spacing: 1.1 }); assert.equal(s.form, 'hip'); for (const [x, z] of [[7, 4.5], [1, 4.5], [13, 4.5], [7, 1], [7, 8]]) assert.ok(Math.abs(at(s, x, z) - f(x, z)) < .5, `${x},${z}: ${at(s, x, z)}`); });
+test('flat roof: one level at the right height', () => { const d = house(() => 9), s = measure(d.q, d.pts, { spacing: 1.1 }); assert.ok(s.faces.length <= 2); assert.ok(Math.abs(at(s, 5, 5) - 9) < .3); });
+test('trees over a roof do not raise it', () => { const d = house(() => 6); const n = d.pts.n; for (let i = 0; i < n; i += 5) { const x = d.pts.x[i], z = d.pts.z[i]; if (x < 0 || x > 5 || z < 0 || z > 9) continue; d.pts.x.push(x); d.pts.z.push(z); d.pts.y.push(114); d.pts.cls.push(5); d.pts.ret.push(1 | 3 << 4); } d.pts.n = d.pts.x.length; const s = measure(d.q, d.pts, { spacing: 1.1 }); assert.ok(Math.abs(at(s, 2.5, 4.5) - 6) < .6, String(at(s, 2.5, 4.5))); });
+test('arrange cuts a square along a line into faces that fill it', () => { const G = arrange([[0, 0, 10, 0, 10, 10, 0, 10]], [[4, -1, 4, 11]], x => x < 4 ? 1 : 2); assert.equal(G.faces.length, 2); assert.deepEqual(G.faces.map(f => Math.round(Math.abs(f.A))).sort((a, b) => a - b), [40, 60]); assert.equal(Math.abs(area([0, 0, 10, 0, 10, 10, 0, 10])), 100); });
+test('drawn triangles are finite and stay inside the building', () => {
+  const d = sample('mart'), s = measure(d.q, d.pts, { spacing: d.spacing }), V = [], b = { t: [[]], v: (...a) => V.push(a) - 1 }, S = { PLAIN: 1, FLATROOF: 2, SHINGLE: 3 }; drawShape({ ...d.q, shape: s, o: {}, use: {} }, b, d, { S, st: 9, col: [200, 200, 200], fh: 3.5, h: s.h, A: d.q.A, seed: .5, r3: .3, bays: l => l / 3 });
+  assert.ok(b.t[0].length > 300 && b.t[0].length % 3 === 0); assert.ok(b.t[0].every(i => i >= 0 && i < V.length)); assert.ok(V.every(v => v.every(Number.isFinite) && v[1] < s.top + 25 && v[1] > -1));
+});
+
+test('PMTiles: tile numbers follow the published curve', () => { assert.equal(tileId(0, 0, 0), 0); assert.equal(tileId(1, 1, 0), 4); assert.equal(tileId(12, 3423, 1763), 19078479); });
+test('PMTiles: reads one tile by ranges, and says null for a missing one', async () => {
+  const vi = v => { const o = []; do { o.push(v & 127 | (v > 127 ? 128 : 0)); v = Math.floor(v / 128); } while (v); return o; }, id = tileId(14, 4203, 6086), dir = [...vi(1), ...vi(id), ...vi(1), ...vi(5), ...vi(1)], f = new Uint8Array(200 + 5); f.set([0x50, 0x4d, 0x54, 0x69, 0x6c, 0x65, 0x73, 3]); const w = new DataView(f.buffer); w.setBigUint64(8, 127n, true); w.setBigUint64(16, BigInt(dir.length), true); w.setBigUint64(56, 200n, true); f[97] = 1; f[98] = 1; f.set(dir, 127); f.set([1, 2, 3, 4, 5], 200);
+  const p = new PMTiles('x', async (u, o, l) => f.slice(o, o + l)); assert.deepEqual([...await p.tile(14, 4203, 6086)], [1, 2, 3, 4, 5]); assert.equal(await p.tile(14, 4204, 6086), null);
+});
+const sq = (x, s) => [[x, 0, x + s, 0, x + s, s, x, s]], bl = (props, geom) => ({ type: 3, props, geom });
+test('Overture: storeys give a height, nonsense heights give way to storeys, parts replace a covered whole', () => {
+  const f = p => features({ building: { extent: 4096, features: [bl(p, sq(0, 100))] } })[0].props; assert.ok(Math.abs(f({ id: 'a', num_floors: 5 }).render_height - 17.1) < .5); assert.ok(f({ id: 'a', num_floors: 7, height: 7.5 }).render_height > 20); assert.equal(f({ id: 'a', num_floors: 3, height: 11 }).render_height, 11); assert.equal(f({ id: 'a' }).render_height, undefined);
+  const o = features({ building: { extent: 4096, features: [bl({ id: 'a', height: 50 }, sq(0, 100))] }, building_part: { extent: 4096, features: [bl({ id: 'p', building_id: 'a', height: 50 }, sq(0, 95))] } }); assert.equal(o.length, 1); assert.equal(o[0].props.o.parent, 'a');
+});
+test('Overture: newest release first, a known one when the listing fails, null when nothing answers', async () => {
+  const L = await release(async () => '<Prefix>tiles/2026-10-21.0/</Prefix><Prefix>tiles/2026-11-18.10/</Prefix><Prefix>tiles/2026-11-18.2/</Prefix>'); assert.deepEqual(L, ['2026-11-18.10', '2026-11-18.2', '2026-10-21.0']); assert.equal((await release(async () => { throw new Error('off'); })).length, 1);
+  const keep = { ...source }; Object.assign(source, { range: async () => { throw new Error('fetch failed'); }, release: async () => ['2026-01-01.0'] }); assert.equal(await overtureTile(1, 2, 500), null); Object.assign(source, keep);
+});
+test('Lambert-93: known point, and back', () => { const [x, y] = lambert93.fwd(3, 46.5); assert.ok(Math.abs(x - 700000) < .01 && Math.abs(y - 6600000) < .01); const [a, b] = lambert93.inv(...lambert93.fwd(-1.55, 47.22)); assert.ok(Math.abs(a + 1.55) < 1e-9 && Math.abs(b - 47.22) < 1e-9); const m = unmerc(...merc(12.3, 45.6)); assert.ok(Math.abs(m[1] - 45.6) < 1e-9); });
+test('EPT: only the nodes over the wanted box are listed', async () => {
+  const H = { '0-0-0-0': 10, '1-0-0-0': 5, '1-1-0-0': 6, '1-1-1-0': 7 }, e = new Ept('http://x/ept.json', async u => new TextEncoder().encode(JSON.stringify(/hier/.test(u) ? H : { dataType: 'laszip', srs: { horizontal: '3857' }, bounds: [0, 0, 0, 1024, 1024, 1024], span: 128 }))); const N = await e.find([{ box: [600, 10, 700, 20], depth: 1 }]); assert.deepEqual(N.map(n => n.key), ['0-0-0-0', '1-1-0-0']); assert.equal(e.depthFor(4, 0), 1);
+});
+test('COPC: the first file of a list that exists is used, no file means no scan', async () => { const asked = [], s = new CopcSet({ tiles: () => [['a', 'b']], proj: lambert93, range: async u => { asked.push(u); return null; } }); assert.equal(await s.at(2, 48), false); assert.deepEqual(asked, ['a', 'b']); });
+test('who has scans where', async () => {
+  const keep = { ...net }; net.json = async u => JSON.parse(fs.readFileSync(u)); net.bytes = async () => null; assert.ok((await usgs.cover(-87.6359, 41.8789)).length); assert.equal((await usgs.cover(-30, 35)).length, 0); assert.equal(usgs.near(139.7, 35.7), false); assert.ok(ign.near(2.35, 48.85)); assert.deepEqual(await sources(139.7, 35.7), []); assert.deepEqual(await sources(2.35, 48.85), []); Object.assign(net, keep);
+});

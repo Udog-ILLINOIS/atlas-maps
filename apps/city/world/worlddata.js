@@ -2,6 +2,7 @@
 // Shared by the mesh workers, the main thread and headless Node tests, so that what is drawn and what is driven on agree.
 // Coordinates: x east, z south (= -north), y up, metres from the world origin.
 import { decodeTile } from '../../../core/mvt.js';
+import { hooks } from '../live/hooks.js';
 import { tileToLocal, lonLatToWorld, fromLocal, tileBounds, toLocal } from '../../../core/geo.js';
 
 export const WATER_Y = -1.3, KERB = 0.13, TZ = 14, CZ = 17, DIV = 8, HF_N = 48;
@@ -99,6 +100,23 @@ export function district(x, z) {
 // ---------- tile parsing ----------
 export const tileBox = (z, x, y) => { const b = tileBounds(z, x, y), a = toLocal(b[0], b[1]), c = toLocal(b[2], b[3]); return [a[0], -c[1], c[0], -a[1]]; };
 export function cellAt(x, z) { const [lon, lat] = fromLocal(x, -z), w = lonLatToWorld(lon, lat), n = 2 ** CZ; return [Math.floor(w[0] * n), Math.floor(w[1] * n)]; }
+// ---------- relief: one surface per cell, 8 x 8 squares of two triangles (split north-east to south-west), shared by drawing, colliders and driving
+export const RN = 8; const RC = new Map(); let rl = null;
+export const resetRelief = () => { RC.clear(); rl = null; };
+export function gridAt(g, b, x, z) { const u = (x - b[0]) / (b[2] - b[0]) * RN, v = (z - b[1]) / (b[3] - b[1]) * RN, i = clamp(Math.floor(u), 0, RN - 1), j = clamp(Math.floor(v), 0, RN - 1), f = u - i, e = v - j, k = j * (RN + 1) + i, a = g[k], c = g[k + 1], d = g[k + RN + 1], h = g[k + RN + 2]; return f + e < 1 ? a + (c - a) * f + (d - a) * e : h + (d - h) * (1 - f) + (c - h) * (1 - e); }
+/** { box, g } of a cell; g is null where the ground is level. hooks.terrain.load must have run for the area. */
+export function reliefOf(cx, cy) {
+  const k = cx * 1048576 + cy; let r = RC.get(k); if (r) return r; const b = tileBox(CZ, cx, cy), g = new Float32Array((RN + 1) ** 2); let m = 0; for (let j = 0; j <= RN; j++) for (let i = 0; i <= RN; i++) { const h = hooks.terrain.at(i === RN ? b[2] : b[0] + (b[2] - b[0]) * i / RN, j === RN ? b[3] : b[1] + (b[3] - b[1]) * j / RN) || 0; g[j * (RN + 1) + i] = h; m = Math.max(m, Math.abs(h)); }
+  if (RC.size > 3000) RC.clear(); RC.set(k, r = { box: b, g: m > .004 ? g : null }); return r;
+}
+/** Height of the bare ground; everything else in the world is built relative to it. */
+export function surf(x, z) { if (!hooks.terrain) return 0; if (!rl || x < rl.box[0] || x >= rl.box[2] || z < rl.box[1] || z >= rl.box[3]) rl = reliefOf(...cellAt(x, z)); return rl.g ? gridAt(rl.g, rl.box, x, z) : 0; }
+const lowest = r => { let m = 1e9; for (let i = 0; i < r.length; i += 2) m = Math.min(m, surf(r[i], r[i + 1])); return m; };
+/** Buildings stand level on their lowest corner, ponds and rivers lie level at their lowest bank (0 near the big water). */
+export const footOf = q => !hooks.terrain ? 0 : q.foot ??= lowest(q.rings[0]);
+export const pondOf = p => { if (!hooks.terrain) return 0; if (p.pond === undefined) { const h = lowest(p.rings[0]); p.pond = h < .8 ? 0 : h; } return p.pond; };
+/** Ground height under the centre line of the bridge or tunnel that passes (x, y, z), so that a deck does not roll with the slope beside it. */
+export function deckLift(T, x, y, z) { let b = null, bd = 1e9; if (hooks.terrain && (y > .3 || y < -.6)) for (const r of T.solved.near(x, z)) { if (!r.lev || !r.g) continue; const p = r.pts; for (let i = 0; i + 3 < p.length; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = dx * dx + dz * dz || 1, t = clamp(((x - p[i]) * dx + (z - p[i + 1]) * dz) / l, 0, 1), d = Math.hypot(p[i] + dx * t - x, p[i + 1] + dz * t - z); if (d > r.w / 2 + 2.5) continue; const k = i / 2, Y = r.y[k] + (r.y[k + 1] - r.y[k]) * t, e = d + Math.abs(Y - y) * 3; if (e < bd) { bd = e; b = r.g[k] + (r.g[k + 1] - r.g[k]) * t; } } } return b === null ? surf(x, z) : b; }
 export function parseTile(buf, tx, ty, tz = TZ) {
   const L = buf ? decodeTile(new Uint8Array(buf)) : {}, box = tileBox(tz, tx, ty), out = { tx, ty, box, earth: [], water: [], landuse: [], roads: [], paths: [], buildings: [], trees: [], lamps: [], signals: [], pois: [] };
   const f = n => tileToLocal(tz, tx, ty, L[n].extent), feats = n => L[n] ? L[n].features : [];
@@ -188,8 +206,15 @@ export function* solveRoadsG(tile, around) {
   }
   yield; for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
   yield; for (let it = 0; it < 6; it++) for (const i of reach) { const a = adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
+  // over a valley a deck keeps the line between its two ends, a tunnel does the same under a hill
+  const G = hooks.terrain ? Float32Array.from(X, (x, i) => surf(x, Z[i])) : null;
+  if (G) { yield; const LB = 560, q = new Heap(), lab = [], s1 = new Map(), s2 = new Map(); for (let i = 0; i < N; i++) if (fl[i]) { const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (!fl[a[k]]) { lab.push([i, a[k]]); q.push(a[k + 1], lab.length - 1); } }
+    while (q.size) { const [d, v] = q.pop(), [i, s] = lab[v]; if (d > LB) continue; const a1 = s1.get(i); if (!a1) s1.set(i, [d, s]); else if (a1[1] !== s && !s2.has(i)) s2.set(i, [d, s]); else continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (fl[a[k]] && !s2.has(a[k])) { lab.push([a[k], s]); q.push(d + a[k + 1], lab.length - 1); } }
+    yield; const L = new Map(); for (const [i, [d1, a]] of s1) { const c = s2.get(i); L.set(i, c ? (G[a] * c[0] + G[c[1]] * d1) / (d1 + c[0]) : G[a] + (G[i] - G[a]) * d1 / LB); }
+    for (let it = 0; it < 4; it++) for (const [i, v] of L) { const a = adj[i]; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += (L.get(a[k]) ?? G[a[k]]) * g; w += g; } if (w) L.set(i, v * .5 + s / w * .5); }
+    for (const [i, v] of L) H[i] += fl[i] > 0 ? Math.max(0, v - G[i]) : Math.min(0, v - G[i]); }
   const T = [tile.box[0] - 60, tile.box[1] - 60, tile.box[2] + 60, tile.box[3] + 60], out = [];
-  yield; for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
+  yield; for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); if (G) r.g = Float32Array.from(r.ids, i => G[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
   // junctions: ground-level nodes where three or more street arms meet
   const at = new Map(); for (const r of out) if (!r.lev && r.kind !== 'service' && r.kind !== 'track' && r.kind !== 'unknown') r.ids.forEach((n, i) => { let a = at.get(n); if (!a) at.set(n, a = []); if (i) a.push([r, i, -1]); if (i < r.ids.length - 1) a.push([r, i, 1]); });
   const joints = []; for (const [n, arms] of at) if (arms.length >= 3) joints.push({ x: X[n], z: Z[n], arms });
@@ -271,17 +296,17 @@ const BN = 16;
 export function* buildCellPhysG(cx, cy, T) {
   const box = tileBox(CZ, cx, cy), segs = [], B = { v: [], off: [0], h: [], mh: [], kind: [] };
   const M = 14, big = [box[0] - M, box[1] - M, box[2] + M, box[3] + M];
-  yield; for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) segs.push(p[i], r.y[k], p[i + 1], p[i + 2], r.y[k + 1], p[i + 3], w, r.lev, r.lev ? 1 : 0); }
+  yield; for (const r of T.solved.roads) if (hit(r.box, big)) for (let i = 0; i + 3 < r.pts.length; i += 2) { const p = r.pts, k = i / 2, w = r.w / 2; if (Math.min(p[i], p[i + 2]) < box[2] + w && Math.max(p[i], p[i + 2]) > box[0] - w && Math.min(p[i + 1], p[i + 3]) < box[3] + w && Math.max(p[i + 1], p[i + 3]) > box[1] - w) { const u = r.lev && r.g ? 1 : 0; segs.push(p[i], r.y[k] + (u && r.g[k]), p[i + 1], p[i + 2], r.y[k + 1] + (u && r.g[k + 1]), p[i + 3], w, r.lev, r.lev ? 1 : 0); } }
   const W = T.walks; for (let i = 0; i < W.length; i += 8) if (Math.min(W[i], W[i + 3]) < big[2] && Math.max(W[i], W[i + 3]) > big[0] && Math.min(W[i + 1], W[i + 4]) < big[3] && Math.max(W[i + 1], W[i + 4]) > big[1]) segs.push(W[i], W[i + 2], W[i + 1], W[i + 3], W[i + 5], W[i + 4], W[i + 6], 0, 2);
   const addPoly = (r, h, mh, kind) => { for (const v of r) B.v.push(v); B.off.push(B.v.length); B.h.push(h); B.mh.push(mh); B.kind.push(kind); };
-  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { if (b.shape?.colliders) for (const c of b.shape.colliders) addPoly(c.ring, c.h, c.mh || 0, 0); else addPoly(b.rings[0], b.h, b.mh, 0); }
+  yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { const f = footOf(b); if (b.shape?.colliders) for (const c of b.shape.colliders) addPoly(c.ring, c.h + f, (c.mh || 0) + f, 0); else addPoly(b.rings[0], b.h + f, b.mh + f, 0); }
   // parapets on elevated roads, as thin quads (same intervals as the mesh)
-  yield; for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, lo = Math.min(q[1], q[4]), hi = Math.max(q[1], q[4]); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
-  const land = [], wat = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };
-  yield; for (const t of T.around) { yield; if (!hit(t.box, box, 2)) continue; for (const p of t.earth) if (hit(p.box, box)) put(land, p.rings); for (const p of t.water) if (p.kind !== 'ocean' && hit(p.box, box)) put(wat, p.rings); for (const p of t.landuse) if (p.kind === 'pier' && hit(p.box, box)) put(piers, p.rings); }
+  yield; for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, ga = deckLift(T, q[0], q[1], q[2]), gb = deckLift(T, q[3], q[4], q[5]), lo = Math.min(q[1] + ga, q[4] + gb), hi = Math.max(q[1] + ga, q[4] + gb); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
+  const land = [], wat = [], wl = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };
+  yield; for (const t of T.around) { yield; if (!hit(t.box, box, 2)) continue; for (const p of t.earth) if (hit(p.box, box)) put(land, p.rings); for (const p of t.water) if (p.kind !== 'ocean' && hit(p.box, box)) { const n = wat.length; put(wat, p.rings); if (wat.length > n) wl.push(pondOf(p)); } for (const p of t.landuse) if (p.kind === 'pier' && hit(p.box, box)) put(piers, p.rings); }
   const hf = yield* beachFieldG(box, T);
   const nw = wat.length; for (const t of T.around) if (hit(t.box, box, 2)) for (const p of t.water) if (p.kind === 'ocean' && hit(p.box, box)) put(wat, p.rings); // the bay itself is drawn by the sea surface
-  const phys = { cx, cy, box, nw, segs: Float32Array.from(segs), bv: Float32Array.from(B.v), bo: Uint32Array.from(B.off), bh: Float32Array.from(B.h), bmh: Float32Array.from(B.mh), bk: Uint8Array.from(B.kind), land, wat, piers, hf };
+  const phys = { cx, cy, box, nw, segs: Float32Array.from(segs), bv: Float32Array.from(B.v), bo: Uint32Array.from(B.off), bh: Float32Array.from(B.h), bmh: Float32Array.from(B.mh), bk: Uint8Array.from(B.kind), land, wat, wl, piers, hf, rel: hooks.terrain ? reliefOf(cx, cy).g?.slice() || null : null };
   return index(phys);
 }
 export const buildCellPhys = (...a) => drain(buildCellPhysG(...a));
@@ -333,8 +358,12 @@ export class PhysIndex {
     if (p.hf) { const b = p.box, n = HF_N + 1, u = clamp((x - b[0]) / (b[2] - b[0]) * HF_N, 0, HF_N - 1e-6), v = clamp((z - b[1]) / (b[3] - b[1]) * HF_N, 0, HF_N - 1e-6), i = u | 0, j = v | 0, f = u - i, g = v - j, H = p.hf, k = j * n + i, a = H[k], c = H[k + 1], d = H[k + n], e = H[k + n + 1]; return f + g < 1 ? a + (c - a) * f + (d - a) * g : e + (d - e) * (1 - f) + (c - e) * (1 - g); }
     return null;
   }
+  /** Bare ground of a loaded cell. */
+  rel(p, x, z) { return p.rel ? gridAt(p.rel, p.box, x, z) : 0; }
+  /** Ground level of the pond at a point (0: the sea), or null when there is none. */
+  pond(p, x, z) { for (let i = 0; i < p.wat.length; i++) if (inPoly(p.wat[i], x, z)) return p.wl?.[i] || 0; return null; }
   isWater(x, z, y) {
-    const p = this.cell(x, z); if (y !== undefined && y > WATER_Y + .9) return false; if (!p) return false;
+    const p = this.cell(x, z); if (!p) return false; if (y !== undefined && y > WATER_Y + .9) { if (!p.rel) return false; const w = this.pond(p, x, z); if (!w || y > w + WATER_Y + .9) return false; }
     for (const r of p.piers) if (inPoly(r, x, z)) return false;
     if (p.hf) return this.land(p, x, z) < WATER_Y - .45;
     let e = false; for (const r of p.land) if (inPoly(r, x, z)) { e = true; break; } if (!e) return true;
@@ -343,19 +372,19 @@ export class PhysIndex {
   /** Height of the surface on a road level (0 = ground). With y given, the highest surface not more than 1.3 m above y wins (use this for free movement). */
   height(x, z, level = 0, y) {
     const p = this.cell(x, z); if (!p) return 0;
-    let base = this.land(p, x, z); if (base === null) base = this.isWater(x, z) ? WATER_Y - 2.5 : 0;
+    const R = this.rel(p, x, z); let base = this.land(p, x, z); if (base === null) base = this.isWater(x, z) ? WATER_Y - 2.5 + (p.rel ? this.pond(p, x, z) || 0 : 0) : R; else base += R;
     const b = p.box, k = Math.min(BN - 1, (z - b[1]) / (b[3] - b[1]) * BN | 0) * BN + Math.min(BN - 1, (x - b[0]) / (b[2] - b[0]) * BN | 0), s = p.segs;
     let g = base, gd = 1e9, br = null, bd = 1e9, bl = -99, best = base, any = null;
     for (let q = p.so[k]; q < p.so[k + 1]; q++) {
       const i = p.sl[q] * SEG, ax = s[i], az = s[i + 2], dx = s[i + 3] - ax, dz = s[i + 5] - az, l2 = dx * dx + dz * dz, w = s[i + 6], ty = s[i + 8];
       let t = l2 ? ((x - ax) * dx + (z - az) * dz) / l2 : 0; if (ty === 2) { if (t < 0 || t > 1) continue; } else t = t < 0 ? 0 : t > 1 ? 1 : t;
       const ex = x - ax - dx * t, ez = z - az - dz * t, d = Math.sqrt(ex * ex + ez * ez); if (d > w) continue;
-      const h = s[i + 1] + (s[i + 4] - s[i + 1]) * t;
-      if (y !== undefined) { if (h <= y + 1.3 && h > best) best = h; if (h < 0 && y < h + 1.3 && y < -1) best = h; continue; }
+      const h = s[i + 1] + (s[i + 4] - s[i + 1]) * t + (ty === 1 ? 0 : R);
+      if (y !== undefined) { if (h <= y + 1.3 && h > best) best = h; if (h < R && y < h + 1.3 && y < R - 1) best = h; continue; }
       if (ty === 1) { const v = s[i + 7]; any = any === null ? h : Math.max(any, h); if (v === level ? bl !== level || d < bd : bl !== level && v < level && v > bl) { br = h; bl = v; bd = d; } }
       else if (ty === 2) { if (h > g) g = h; } else if (d < gd) { gd = d; if (h > g || g === base) g = Math.max(h, base < WATER_Y ? h : base); }
     }
-    if (p.piers.length && best < .6) for (const r of p.piers) if (inPoly(r, x, z)) { if (y !== undefined) best = Math.max(best, .25); g = Math.max(g, .25); }
+    if (p.piers.length && best < .6 + R) for (const r of p.piers) if (inPoly(r, x, z)) { if (y !== undefined) best = Math.max(best, .25 + R); g = Math.max(g, .25 + R); }
     if (y !== undefined) return best;
     if (level !== 0 && br !== null) return br;
     if (g < WATER_Y && any !== null) return any; // asked for the ground, but only a bridge spans the water here
@@ -363,8 +392,8 @@ export class PhysIndex {
   }
   /** What is underfoot, for sound and grip: 'road'|'walk'|'bridge'|'sand'|'water'|'pier'|'land' */
   surface(x, z, y = 0) {
-    const p = this.cell(x, z); if (!p) return 'land'; const b = p.box, k = Math.min(BN - 1, (z - b[1]) / (b[3] - b[1]) * BN | 0) * BN + Math.min(BN - 1, (x - b[0]) / (b[2] - b[0]) * BN | 0), s = p.segs; let r = null;
-    for (let q = p.so[k]; q < p.so[k + 1]; q++) { const i = p.sl[q] * SEG; if (segDist(x, z, s[i], s[i + 2], s[i + 3], s[i + 5]) <= s[i + 6] && Math.abs((s[i + 1] + s[i + 4]) / 2 - y) < 2) { if (s[i + 8] === 2) return 'walk'; r = s[i + 8] === 1 ? 'bridge' : 'road'; } }
+    const p = this.cell(x, z); if (!p) return 'land'; const b = p.box, k = Math.min(BN - 1, (z - b[1]) / (b[3] - b[1]) * BN | 0) * BN + Math.min(BN - 1, (x - b[0]) / (b[2] - b[0]) * BN | 0), s = p.segs; let r = null; const R = this.rel(p, x, z);
+    for (let q = p.so[k]; q < p.so[k + 1]; q++) { const i = p.sl[q] * SEG; if (segDist(x, z, s[i], s[i + 2], s[i + 3], s[i + 5]) <= s[i + 6] && Math.abs((s[i + 1] + s[i + 4]) / 2 + (s[i + 8] === 1 ? 0 : R) - y) < 2) { if (s[i + 8] === 2) return 'walk'; r = s[i + 8] === 1 ? 'bridge' : 'road'; } }
     if (r) return r; for (const q of p.piers) if (inPoly(q, x, z)) return 'pier'; if (this.isWater(x, z)) return 'water'; return p.hf && this.land(p, x, z) !== 0 ? 'sand' : 'land';
   }
   /** Buildings and bridge parapets near a point: [{poly:Float32Array, h, mh, kind:'building'|'parapet'}], h and mh are absolute heights. */
@@ -401,7 +430,7 @@ export class WorldData {
   async tile(tx, ty) {
     const k = tx + '/' + ty; let p = this.done.get(k); if (p) { this.done.delete(k); this.done.set(k, p); return p; }
     p = (async () => {
-      const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around };
+      const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around }; if (hooks.terrain) { const a = around[0].box, b = around[8].box; await hooks.terrain.load([a[0], a[1], b[2], b[3]]); }
       T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); if (T.tile.live) T.signals = guessSignals(T.solved); T.parapets = await this.run(buildParapetsG(T.solved)); return T;
     })();
     p.catch(() => this.done.delete(k)); this.done.set(k, p); if (this.done.size > 6) this.done.delete(this.done.keys().next().value); return p;

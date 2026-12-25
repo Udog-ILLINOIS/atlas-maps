@@ -122,7 +122,9 @@ function toTitle() { if (AT) return toMap(); save(); G.mode = 'title'; overlay(n
 
 // ------------------------------------------------------------------ free roam: anywhere on earth, on live tiles
 const drop = new Drop(ui), mapLink = document.getElementById('map-link');
-function credit() { return LIVE_CREDIT.flatMap(([t, u], i) => [i ? ', ' : '', h('a', { href: u, target: '_blank', rel: 'noopener' }, t)]); }
+/** Credit lines for everything the picture is made of right now: map, aerial photos, terrain, laser scans. Their licences ask for it. */
+function credit() { return [...LIVE_CREDIT.flatMap(([t, u], i) => [i ? ', ' : '', h('a', { href: u, target: '_blank', rel: 'noopener' }, t)]), ...creditLines().map(t => ', ' + t)]; }
+function creditLines() { const w = G.world; if (!w || !G.credits) return []; const l = here(); return G.credits({ photos: w.measured?.stats.source, scans: w.shapes?.stats.source, lon: l.lon, lat: l.lat }); }
 const here = () => { const p = S()?.player, l = p ? fromLocal(p.x, -p.z) : [AT.lon, AT.lat]; return { lon: l[0], lat: l[1], heading: p ? p.heading : AT.heading }; };
 const backHref = () => { const l = here(); return mapHref(mapLink?.getAttribute('href') || '../maps/index.html', l.lon, l.lat, l.heading); };
 function toMap() { save(); location.assign(backHref()); }
@@ -141,7 +143,7 @@ async function enter(at, own, heat = false) {
     const m = initMap(cfg), [net, w] = await Promise.all([
       growGraph({ lon: at.lon, lat: at.lat, radius: 1500, live: cfg.live, worker: () => spawn(new URL('./live/graph-worker.js', import.meta.url)) }).then(g => { if (!(g.graph.edgeCount > 0)) throw Object.assign(new Error('no roads'), { code: 'NO_ROADS' }); mark('roads'); drop.progress(0.3, undefined, 'Laying out the roads'); return g; }, e => { throw e.code === 'NO_ROADS' ? e : Object.assign(e, { code: e.code || 'TILES' }); }),
       createWorld({ renderer, scene: new THREE.Scene(), camera, quality: qualityOf(), live: { origin, ...cfg.live } }).then(v => { mark('world'); return v; }), m]);
-    G.net = net; G.world = w; G.routes = nav.R = liveRoutes(cfg); resize();
+    G.net = net; G.world = w; if (!G.credits) import('./live/credits.js').then(m => { G.credits = m.sourceCredits; }, e => console.warn('credits', e)); G.routes = nav.R = liveRoutes(cfg); resize();
     G.sim = createSim({ graph: net.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol', story: false, live: true, at: { x, z, heading: at.heading } });
     const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
     G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });

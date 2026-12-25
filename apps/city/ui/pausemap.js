@@ -15,7 +15,7 @@ export class PauseMap {
     this.legend = h('div', { class: 'legend' }); this.info = h('p', { class: 'mapinfo', role: 'status' });
     this.el = h('section', { class: 'mapscreen', hidden: true, 'aria-label': 'Map' }, this.cv,
       h('div', { class: 'mapside' }, h('h2', {}, 'Map'), api.finder?.el, this.info, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.home() }, 'Find me'), this.clr = h('button', { class: 'btn', onclick: () => { api.nav.setWaypoint(null); this.dirty = true; } }, 'Clear waypoint'), api.travel && (this.trv = h('button', { class: 'btn main', disabled: true, onclick: () => api.travel() }, 'Go there now')), api.toMap && h('button', { class: 'btn', onclick: () => api.toMap() }, 'Back to Atlas Maps')), api.finder?.list, this.legend),
-      api.credit && h('p', { class: 'mapcredit' }, api.credit()),
+      api.credit && (this.cr = h('p', { class: 'mapcredit' }, api.credit())),
       h('div', { class: 'mapzoom' }, h('button', { class: 'btn sq', 'aria-label': 'Zoom in', onclick: () => this.zoom(1.6) }, '+'), h('button', { class: 'btn sq', 'aria-label': 'Zoom out', onclick: () => this.zoom(1 / 1.6) }, '−')),
       h('button', { class: 'btn sq mapclose', 'aria-label': 'Close map', onclick: () => api.close() }, icon('close')));
     root.append(this.el); const c = this.cv;
@@ -37,7 +37,7 @@ export class PauseMap {
   home() { const s = this.api.state(); this.x = s.x; this.z = s.z; this.k = Math.max(this.k, 0.22); this.dirty = true; }
   at(sx, sy) { return { x: this.x + (sx - this.w / 2) / this.k, z: this.z + (sy - this.hh / 2) / this.k }; }
   setAt(sx, sy) { const p = this.at(sx, sy), near = (b, r) => Math.hypot((b.x - p.x) * this.k, (b.z - p.z) * this.k) < r, hit = this.api.blips().find(b => !b.dot && !this.off.has(b.group) && near(b, 16)), n = this.api.nav; if (n.way && near(n.way, 14)) n.setWaypoint(null); else n.setWaypoint(hit ? { x: hit.x, z: hit.z } : p); this.api.sound?.('ok'); this.dirty = true; }
-  show(on) { this.open = on; this.el.hidden = !on; if (on) { this.k = 0.16; this.home(); this.buildLegend(); this.cv.focus({ preventScroll: true }); this.dirty = true; } }
+  show(on) { this.open = on; this.el.hidden = !on; if (on) { if (this.cr) this.cr.replaceChildren(...this.api.credit()); this.k = 0.16; this.home(); this.buildLegend(); this.cv.focus({ preventScroll: true }); this.dirty = true; } }
   /** Look at a spot, zoomed so that streets show. */
   lookAt(p, k = 0.35) { this.x = p.x; this.z = p.z; this.k = Math.max(this.k, k); this.vel = null; this.clamp(); this.dirty = true; }
   buildLegend() {

@@ -1,8 +1,9 @@
 // Turns one cell of world data into geometry. Pure JS (no three.js, no DOM): runs in a Worker, on the main thread or in Node.
 import { earcut } from './earcut.js';
-import { drain, look, WATER_Y, KERB, HF_N, D, district, clamp, hash1, inPoly, ringArea, ringBox, clipPoly, hit, offsetLine, outside, segDist, walkWidth, clipLine } from './worlddata.js';
+import { drain, look, WATER_Y, KERB, HF_N, D, district, clamp, hash1, inPoly, ringArea, ringBox, clipPoly, hit, offsetLine, outside, segDist, walkWidth, clipLine, footOf, pondOf } from './worlddata.js';
 import { Geo, M, P, TREE } from './geo.js';
 import { building, lite } from './buildings.js';
+import { liftCell, liftFar } from './relief.js';
 
 // landuse kind -> [material, layer, occupancy]
 const LU = { field: [M.FAIR, 2, 5], park: [M.PARK, 1, 8], grass: [M.PARK, 1, 8], garden: [M.PARK, 2, 8], golf: [M.FAIR, 1, 8], golf_course: [M.FAIR, 1, 8], fairway: [M.FAIR, 2, 8], rough: [M.PARK, 1, 8], tee: [M.GREEN, 2, 8], green: [M.GREEN, 2, 8], bunker: [M.SAND, 2, 5], pitch: [M.COURT, 2, 5], playground: [M.COURT, 2, 5], track: [M.TRACK, 2, 5], beach: [M.SAND, 1, 6], sand: [M.SAND, 1, 6], wood: [M.WOOD, 1, 9], forest: [M.WOOD, 1, 9], scrub: [M.WOOD, 1, 9], cemetery: [M.PARK, 1, 8], parking: [M.LOT, 2, 5], pool: [M.POOL, 4, 5], swimming_pool: [M.POOL, 4, 5], pier: [M.DECK, 3, 5], plaza: [M.PAVE, 2, 5], pedestrian: [M.PAVE, 2, 5], industrial: [M.LOT, 1, 0], airport: [M.PARK, 1, 5], construction: [M.DIRT, 1, 5], brownfield: [M.DIRT, 1, 0], greenfield: [M.PARK, 1, 0], recreation_ground: [M.PARK, 1, 8], dog_park: [M.PARK, 2, 8], flowerbed: [M.PARK, 2, 8], wetland: [M.WOOD, 1, 9], meadow: [M.PARK, 1, 8], apron: [M.LOT, 2, 5], helipad: [M.LOT, 2, 5], runway: [M.ASPHALT, 3, 5], taxiway: [M.ASPHALT, 3, 5] };
@@ -13,7 +14,7 @@ const minor = r => r.kind === 'service' || r.kind === 'track' || r.kind === 'unk
 export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   const box = cell.box, [x0, z0, x1, z1] = box, W = x1 - x0, H = z1 - z0, cxm = (x0 + x1) / 2, czm = (z0 + z1) / 2;
   let rs = (cell.cx * 73856093 ^ cell.cy * 19349663) | 0; const rnd = () => { rs = rs + 0x6d2b79f5 | 0; let t = Math.imul(rs ^ rs >>> 15, rs | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-  const signs = [], texts = [], g = new Geo(6000), b = new Geo(6000), d = new Geo(4000), trees = [], props = [], lamps = [], sigs = [];
+  const signs = [], texts = [], g = new Geo(6000), b = new Geo(6000), d = new Geo(4000), trees = [], props = [], lamps = [], sigs = [], spans = [], decks = [];
   const own = (x, z) => x >= x0 && x < x1 && z >= z0 && z < z1, dist = district(cxm, czm), around = T.around.filter(t => hit(t.box, box, 30)), near = T.solved.near;
 
   // ---- occupancy raster (2 m) keeps trees and props off roads, buildings and water: 1 building 2 road 3 walk 4 water 5 lot/pool/court 6 sand 7 path 8 grass 9 wood
@@ -76,7 +77,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     flat(c, mat, lay, pier ? .25 : 0, hash1(ringBox(p.rings[0])[0] * 7 | 0) * 255);
     if (pier) for (const r of c) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); if (l > .1) wall(r[i], r[i + 1], r[j], r[j + 1], .25, .25, -.35, -.35, (r[j + 1] - r[i + 1]) / l, -(r[j] - r[i]) / l, M.DECK, 60); }
   }
-  yield; for (const p of cell.wat.slice(0, cell.nw)) { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3, T.tile?.live ? WATER_Y - .03 : 0); }
+  yield; cell.wat.slice(0, cell.nw).forEach((p, i) => { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3, (cell.wl?.[i] || 0) + (T.tile?.live ? WATER_Y - .03 : 0)); });
   const zeb = [];
   // paths and rail (the elevated people mover gets its own concrete guideway)
   yield; for (const r of paths) { yield;
@@ -105,7 +106,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
 
   // ---- roads
   yield; for (const r of roads) { yield;
-    const p = r.pts, y = r.y, w = r.w / 2, svc = minor(r), lay = svc ? 5 : 6, n = p.length / 2; if (r.lev < 0) { tunnel(r); continue; }
+    const p = r.pts, y = r.y, w = r.w / 2, svc = minor(r), lay = svc ? 5 : 6, n = p.length / 2; if (decks.length & 1) decks.push(g.n); if (r.lev) decks.push(g.n); if (r.lev < 0) { tunnel(r); decks.push(g.n); continue; }
     const L = offsetLine(p, -w), R = offsetLine(p, w), acc = [0]; for (let i = 1; i < n; i++) acc.push(acc[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]));
     const lanes = clamp(r.lanes, 1, 10), mk = MARK[r.kind] ?? 0, big = r.kind === 'motorway' || r.kind === 'trunk' || r.link; let stripes = null, cont;
     for (let i = 0; i < n - 1; i++) {
@@ -137,7 +138,9 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     }
   }
   function tunnel(r) { const p = r.pts, w = r.w / 2 + .5, L = offsetLine(p, -w), R = offsetLine(p, w); for (let i = 0; i + 3 < p.length; i += 2) { const e = i + 2; if (!own((p[i] + p[e]) / 2, (p[i + 1] + p[e + 1]) / 2)) continue; const ya = r.y[i / 2], yb = r.y[i / 2 + 1], dx = p[e] - p[i], dz = p[e + 1] - p[i + 1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, q = [L[i], L[i + 1], R[i], R[i + 1], R[e], R[e + 1], L[e], L[e + 1]], ha = Math.min(-.1, ya + 5), hb = Math.min(-.1, yb + 5); quad(q, [ya, ya, yb, yb], M.ASPHALT, 6, 2, 0, [0, -w, 0, w, l, w, l, -w]); if (Math.max(ya, yb) < -.3) { wall(q[0], q[1], q[6], q[7], ha, hb, ya, yb, nx, nz, M.CONC, 2); wall(q[2], q[3], q[4], q[5], ha, hb, ya, yb, -nx, -nz, M.CONC, 2); under(q, ha, hb); } } }
+  if (decks.length & 1) decks.push(g.n); decks.push(g.n);
   yield; for (const q of T.parapets) if (own((q[0] + q[3]) / 2, (q[2] + q[5]) / 2)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .14, nz = dx / l * .14, h = .92; for (const o of [1, -1]) wall(q[0] + nx * o, q[2] + nz * o, q[3] + nx * o, q[5] + nz * o, q[1] + h, q[4] + h, q[1] - .05, q[4] - .05, nx / .14 * o, nz / .14 * o, M.CONC, 3); quad([q[0] - nx, q[2] - nz, q[0] + nx, q[2] + nz, q[3] + nx, q[5] + nz, q[3] - nx, q[5] - nz], [q[1] + h, q[1] + h, q[4] + h, q[4] + h], M.CONC, 0, 3, 0, [0, 0, 0, .3, l, .3, l, 0]); }
+  decks.push(g.n);
   // sidewalks: a slab with kerb faces
   yield; for (let i = 0, A = T.walks; i < A.length; i += 8) { yield;
     let ax = A[i], az = A[i + 1], ya = A[i + 2], bx = A[i + 3], bz = A[i + 4], yb = A[i + 5]; const w = A[i + 6], sd = A[i + 7]; if (!own((ax + bx) / 2, (az + bz) / 2)) continue; const l = Math.hypot(bx - ax, bz - az), ux = (bx - ax) / l, uz = (bz - az) / l, nx = -uz, nz = ux; ax -= ux * .12; az -= uz * .12; bx += ux * .12; bz += uz * .12; if (cell.hf) { const o = Math.max(0, hfAt((ax + bx) / 2, (az + bz) / 2)); ya += o; yb += o; }
@@ -159,7 +162,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     }
   }
 
-  yield; for (const q of blds) { yield; building(q, b, detail ? d : null, { dist: district(q.cx, q.cz), T, lamps, signs, texts, props, trees, at }); }
+  yield; for (const q of blds) { yield; const s = [b.n, 0, d.n, 0, signs.length, 0, lamps.length, 0, footOf(q)]; building(q, b, detail ? d : null, { dist: district(q.cx, q.cz), T, lamps, signs, texts, props, trees, at }); s[1] = b.n; s[3] = d.n; s[5] = signs.length; s[7] = lamps.length; spans.push(s); }
   yield; for (const t of around) for (const p of t.rest || []) if (p.t === 'gas') forecourt(p.x, p.z, p.name); for (const q of blds) if (q.use?.type === 'gas') forecourt(...(q.use.gas || [q.cx, q.cz]), q.use.name);
 
   /** Petrol station: canopy with pumps on the nearest free ground beside the road, and a name board at the kerb. */
@@ -206,6 +209,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     const zt = Math.ceil(z0 / 330) * 330; if (zt < z1) for (let i = 1; i < 120; i++) { const x = x1 - W * i / 120; if (at(x, zt) === 6 && hfAt(x, zt) > -.35) { props.push(x, hfAt(x, zt), zt, Math.PI / 2, 1, P.TOWER, hash1(zt | 0) * 255 | 0); break; } }
   }
   if (dist === D.PORT) for (let j = 0; j < 80; j++) for (let i = 0; i < 16; i++) { const gz = Math.floor(z0 / 3.1) + j, gx = Math.floor(x0 / 13.4) + i, x = (gx + .5) * 13.4, z = (gz + .5) * 3.1; if (x < x0 || x >= x1 || z < z0 || z >= z1 || gz % 9 === 0 || gz % 9 === 1 || gx % 6 === 0 || hash1((gz / 9 | 0) * 31 + (gx / 6 | 0) * 7) < .38) continue; let ok = hash1(gx * 97 + gz) < .93; for (const [a, e] of [[-6.5, 0], [6.5, 0], [0, -1.5], [0, 1.5], [0, 0]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, hash1(gx * 13 + gz * 57) * 255 | 0); }
+  yield* liftCell(T, box, cell.cx, cell.cy, { g, b, d, trees, props, lamps, signs, spans, decks });
   return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), texts, lamps: Float32Array.from(lamps), sigs: Float32Array.from(sigs) };
 }
 export const buildCellMesh = (...a) => drain(buildCellMeshG(...a));
@@ -215,7 +219,7 @@ export function* buildFarG(tiles, box, { low = true, tallFrom = 0, drop = 0 } = 
   const g = new Geo(8000), b = new Geo(16000), own = [], FL = { field: M.FAIR, park: M.PARK, grass: M.PARK, golf: M.FAIR, beach: M.SAND, sand: M.SAND, wood: M.WOOD, forest: M.WOOD, scrub: M.WOOD, cemetery: M.PARK, airport: M.PARK };
   const put = (rings, mat, lay, y) => { const f = [], hs = []; for (const r of rings) { if (f.length) hs.push(f.length / 2); for (const v of r) f.push(v); } const t = earcut(f, hs.length ? hs : null), s = g.n; for (let i = 0; i < f.length; i += 2) g.v(f[i], y, f[i + 1], 0, 1, 0, f[i], f[i + 1], mat, lay, 110, 0); for (let i = 0; i < t.length; i += 3) { const a = t[i], e = t[i + 1], k = t[i + 2]; if ((f[2 * e] - f[2 * a]) * (f[2 * k + 1] - f[2 * a + 1]) - (f[2 * e + 1] - f[2 * a + 1]) * (f[2 * k] - f[2 * a]) > 0) g.t[lay].push(s + a, s + k, s + e); else g.t[lay].push(s + a, s + e, s + k); } };
   let tall = 0; yield; for (const t of tiles) { yield;
-    for (const p of t.earth) put(p.rings, M.LAND, 0, -.06 - drop); for (const p of t.water) if (p.kind !== 'ocean' && Math.abs(ringArea(p.rings[0])) > 3000) put(p.rings, M.CANAL, 3, t.live ? WATER_Y - .12 : -.05);
+    for (const p of t.earth) put(p.rings, M.LAND, 0, -.06 - drop); for (const p of t.water) if (p.kind !== 'ocean' && Math.abs(ringArea(p.rings[0])) > 3000) put(p.rings, M.CANAL, 3, (tallFrom ? pondOf(p) : 0) + (t.live ? WATER_Y - .12 : -.05));
     for (const p of t.landuse) if (FL[p.kind] !== undefined && Math.abs(ringArea(p.rings[0])) > 9000) put(p.rings, FL[p.kind], 1, -.05 - drop);
     for (const r of t.roads) { if (!/motorway|trunk|primary|secondary|tertiary/.test(r.kind) || r.tunnel) continue; const w = Math.max(r.w / 2, 4), L = offsetLine(r.pts, -w), R = offsetLine(r.pts, w), y = r.bridge ? 5 * r.bridge : 0; for (let i = 0; i + 3 < r.pts.length; i += 2) { const s = g.n, q = [L[i], L[i + 1], R[i], R[i + 1], R[i + 2], R[i + 3], L[i + 2], L[i + 3]]; for (let k = 0; k < 4; k++) g.v(q[2 * k], y, q[2 * k + 1], 0, 1, 0, q[2 * k], q[2 * k + 1], M.ASPHALT, 5, 2, 1); g.t[5].push(s, s + 2, s + 1, s, s + 3, s + 2); } }
     if (!tallFrom) for (const q of t.buildings) { const s = b.n; building(q, b, null, { dist: district(q.cx, q.cz) }); own.push(s, b.n, q.cx, q.cz); }
@@ -223,6 +227,7 @@ export function* buildFarG(tiles, box, { low = true, tallFrom = 0, drop = 0 } = 
       const L = t.buildings.filter(q => q.A > 75 && (low || q.h > 12)).sort((a, c) => c.h - a.h), top = Math.max(tallFrom, L[L.length * .2 | 0]?.h || 0), full = Math.max(34, top * 1.3); let k = 0;
       for (const q of L) { yield; const s = b.n; if (!tall && q.h < top) tall = b.t[0].length; if (q.h > full && k++ < 260) building(q, b, null, { dist: district(q.cx, q.cz) }); else lite(q, b, district(q.cx, q.cz)); own.push(s, b.n, q.cx, q.cz); } tall ||= b.t[0].length; }
   }
+  if (tallFrom) yield* liftFar(g, b, own, box);
   const B = b.done(true), cen = new Float32Array(B.n * 2); for (let i = 0; i < own.length; i += 4) for (let k = own[i]; k < own[i + 1]; k++) { cen[2 * k] = own[i + 2]; cen[2 * k + 1] = own[i + 3]; } B.cen = cen; return { box, tall, ground: g.done(false), build: B };
 }
 export const buildFar = (...a) => drain(buildFarG(...a));

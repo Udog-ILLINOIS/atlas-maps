@@ -32,7 +32,7 @@ export class Player {
   jolt(dv) { if (dv > this.hit) this.hit = dv; }
   crashed(p) {
     const sim = this.sim, v = sim.playerVehicle, dv = this.hit; this.hit = 0; if (!v || !sim.live || dv < 8 || sim.t - this.hitT < 0.6) return; this.hitT = sim.t; const two = v._t.two, vx = p.vx, vz = p.vz, sp = Math.hypot(vx, vz), out = !sim.god && sp > 8 && (two || dv > 18);
-    if (out) { this.exit(p); p.vx = vx * 0.55; p.vz = vz * 0.55; p.vy = 3.2; p._air = true; p.y = v.y + 0.6; this.stun = 1.8; sim.emit('ejected', { x: p.x, y: p.y, z: p.z, vehicle: v.id }); } else this.stun = Math.min(0.9, 0.25 + (dv - 8) * 0.05);
+    if (out) { this.exit(p, true); p.vx = vx * 0.55; p.vz = vz * 0.55; p.vy = 3.2; p._air = true; p.y = v.y + 0.6; this.stun = 1.8; sim.emit('ejected', { x: p.x, y: p.y, z: p.z, vehicle: v.id }); } else this.stun = Math.min(0.9, 0.25 + (dv - 8) * 0.05);
     if (p.mode === 'dead') return; sim.emit('playerHurt', { why: 'crash', dv }); this.hurt((dv - 8) * 2.6 + (out ? 8 : 0), null);
   }
   /** Locked, alarmed, watched: decided by the car itself, so the same car always behaves the same way. */
@@ -108,9 +108,9 @@ export class Player {
   board(p, v) {
     const sim = this.sim; if (v._npc) sim.traffic.detach(v); v._mode = LOOSE; v._sleep = 0; v._stay = false; v._abandon = undefined; v.driver = 'player'; v.occupants = 1; v.lights = true; v._thr = v._brk = v._str = 0; v._surfT = 0; v._cx = 1e9; v._gy = v.y; p.vehicle = v.id; p.seat = 0; p.mode = 'car'; p.anim = 'drive'; if (p === this.p) sim.playerVehicle = sim.lastCar = v; sim.emit('enterCar', { vehicle: v.id, name: v._t.name, vtype: v.type }); sim.stat('cars'); sim.police.look();
   }
-  exit(p) {
+  exit(p, thrown = false) {
     const sim = this.sim, v = sim.playerVehicle; if (!v) return; const sp = Math.abs(v.speed), sh = Math.sin(v.heading), ch = Math.cos(v.heading), L = v._t.width / 2 + 0.55; let x = v.x - ch * L, z = v.z - sh * L; if (sim.env.inside(x, z)) { x = v.x + ch * L; z = v.z + sh * L; if (sim.env.inside(x, z)) { x = v.x - sh * (v._t.length / 2 + 0.6); z = v.z + ch * (v._t.length / 2 + 0.6); } }
-    p.x = x; p.z = z; p.y = v.y; p.vx = v.vx * 0.6; p.vz = v.vz * 0.6; p.vehicle = null; p.mode = 'foot'; p._air = !!v._t.boat; p.vy = 0; p._cx = 1e9; if (v.driver === 'player') v.driver = null; v.occupants = 0; v._thr = v._str = 0; v._hb = false; v._brk = sp < 4 ? 1 : 0; v._stay = true; v._left = sim.t; sim.playerVehicle = null; sim.emit('exitCar', { vehicle: v.id }); if (sp > 8) { p._air = true; p.vy = 1.5; this.hurt((sp - 8) * 4, null); } sim.police.look();
+    p.x = x; p.z = z; p.y = v.y; p.vx = v.vx * 0.6; p.vz = v.vz * 0.6; p.vehicle = null; p.mode = 'foot'; p._air = !!v._t.boat; p.vy = 0; p._cx = 1e9; if (v.driver === 'player') v.driver = null; v.occupants = 0; v._thr = v._str = 0; v._hb = false; v._brk = sp < 4 ? 1 : 0; v._stay = true; v._left = sim.t; sim.playerVehicle = null; sim.emit('exitCar', { vehicle: v.id }); if (sp > 8 && !thrown) { p._air = true; p.vy = 1.5; this.hurt((sp - 8) * 4, null); } sim.police.look();
   }
   drive(p, inp, dt) {
     const sim = this.sim, v = sim.playerVehicle, st = sim.state.stats; if (!v || v._gone) { p.vehicle = null; p.mode = 'foot'; return; }

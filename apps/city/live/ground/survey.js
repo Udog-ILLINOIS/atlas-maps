@@ -1,7 +1,7 @@
 // Colours of one map cell: puts photo and map on the same pixel grid (z16 photo pixels, 128 x 128 to a cell) and asks colour.js.
 import { tileBox, inPoly } from '../../world/worlddata.js';
 import { fromLocal, lonLatToWorld } from '../../../../core/geo.js';
-import { LIN, leaf, ROOF, ROAD, WATER, calibrate, correct, groundTint, roofColour, crowns } from './colour.js';
+import { LIN, srgb8, leaf, ROOF, ROAD, WATER, calibrate, correct, groundTint, roofColour, crowns } from './colour.js';
 export const N = 128, M = 28;
 const Z = 65536 * 256, zPix = z => lonLatToWorld(0, fromLocal(0, -z)[1])[1] * Z, xPix = x => lonLatToWorld(fromLocal(x, 0)[0], 0)[0] * Z;
 /** Local metres <-> pixels of a window that starts at global z16 pixel (gx, gy). Linear within a z16 tile's worth of ground. */
@@ -29,10 +29,10 @@ export function surveyCell(cx, cy, px, tiles, K) {
   const w = windowOf(cx * N - M, cy * N - M, N + 2 * M, N + 2 * M, px, tiles); if (w.share < .3) return null; correct(w.rgb, K); if (w.trust < .8) soften(w.rgb);
   const trees = w.trust > .8 ? photoTrees(w, cx, cy) : null, tint = { n: N, data: groundTint({ ...w, m: M, n: N }, w.trust, K.under) }, roofs = {}, b = tileBox(17, cx, cy);
   for (const t of tiles) for (const q of t.buildings) if (q.cx >= b[0] && q.cx < b[2] && q.cz >= b[1] && q.cz < b[3] && w.trust > .8) { const c = roof(q, px, K); if (c >= 0) roofs[q.id] = c; }
-  return trees ? { tint, roofs, trees } : { tint, roofs };
+  const o = { tint, roofs, cover: coverOf(tint.data) }; if (trees) o.trees = trees; return o;
 }
 /** Trees as seen from above: position and crown width from the photo, height from the crown as is usual for its width. */
-function photoTrees(w, cx, cy) { const f = frame(cx * N - M, cy * N - M), m = f.lx(1) - f.lx(0), L = crowns(w, m), out = []; for (const [i, j, r] of L) { if (i < M || j < M || i >= N + M || j >= N + M) continue; const e = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453, h = 2.6 + r * (2 + .7 * (e - Math.floor(e))); out.push(f.lx(i), f.lz(j), Math.min(h, 22), r, 0); } return Float32Array.from(out); }
+function photoTrees(w, cx, cy) { const f = frame(cx * N - M, cy * N - M), m = f.lx(1) - f.lx(0), L = crowns(w, m), out = []; for (const [i, j, r] of L) { if (i < M || j < M || i >= N + M || j >= N + M) continue; const e = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453, h = 2.6 + r * (2 + .7 * (e - Math.floor(e))); out.push(f.lx(i), f.lz(j), Math.min(h, 22), r, 0); } return Float32Array.from(out.slice(0, 1100)); }
 /** 10 m pixels mix roofs, shade and trees: only a leaning towards green, sand or grey is taken from them. */
 function soften(a) { for (let i = 0; i < a.length; i += 3) { const y = .2126 * a[i] + .7152 * a[i + 1] + .0722 * a[i + 2] + .004, k = .16 * (y / .16) ** .35 / y, m = .16 * (y / .16) ** .35 * .25; for (let c = 0; c < 3; c++) a[i + c] = a[i + c] * k * .75 + m; } }
 function roof(q, px, K) {
@@ -47,4 +47,15 @@ export function greenOnly(trees, px, K) {
   const out = [], one = new Float32Array(3), green = (x, z) => { const i = Math.floor(xPix(x)), j = Math.floor(zPix(z)), t = px(i >> 8, j >> 8); if (!t || t.trust < .8) return 1; const s = ((j & 255) * 256 + (i & 255)) * 4; for (let c = 0; c < 3; c++) one[c] = LIN[t.data[s + c]]; correct(one, K); return leaf(one[0], one[1], one[2]); };
   for (let i = 0; i < trees.length; i += 5) { const x = trees[i], z = trees[i + 1], r = Math.max(1.2, trees[i + 3] * .6); let best = 0; for (const [a, b] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]]) { let s = 0; for (const [u, v] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) s += green(x + a + u, z + b + v); best = Math.max(best, s / 5); } if (best >= .36) for (let k = 0; k < 5; k++) out.push(trees[i + k]); }
   return Float32Array.from(out);
+}
+/** The land out to the horizon from coarse tiles: colours only. w: Photos.wide() result -> Uint8Array RGBA, A = 0 where there is no photo */
+export function wideTint(w, K) {
+  const n = w.size * w.size, rgb = new Float32Array(n * 3), o = new Uint8Array(n * 4); for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) rgb[3 * i + c] = LIN[w.data[4 * i + c]]; correct(rgb, w.trust < .8 ? calibrate(rgb, new Uint8Array(n)) : { ...K, g: 1.15 }); if (w.trust < .8) soften(rgb);
+  for (let i = 0; i < n; i++) { for (let c = 0; c < 3; c++) o[4 * i + c] = srgb8(rgb[3 * i + c]); o[4 * i + 3] = w.data[4 * i + 3] ? 255 * (w.trust < .8 ? .8 : 1) : 0; } return o;
+}
+/** What the open ground is, 64 x 64 spots a cell (3-4 m), row 0 = north: 0 unknown, 1 grass or plants, 2 paving, 3 soil or sand. Read off the cleaned tint. */
+export function coverOf(tint) {
+  const n = N / 2, k = new Uint8Array(n * n), o = new Uint8Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { let r = 0, g = 0, b = 0, A = 0; for (const e of [0, 1, N, N + 1]) { const q = 4 * (2 * j * N + 2 * i + e), a = tint[q + 3]; r += LIN[tint[q]] * a; g += LIN[tint[q + 1]] * a; b += LIN[tint[q + 2]] * a; A += a; } if (A < 160) continue; r /= A; g /= A; b /= A; k[j * n + i] = leaf(r, g, b) > .3 ? 1 : r > b * 1.42 && r > g * 1.08 ? 3 : 2; }
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = [0, 0, 0, 0]; for (let y = Math.max(0, j - 1); y <= Math.min(n - 1, j + 1); y++) for (let x = Math.max(0, i - 1); x <= Math.min(n - 1, i + 1); x++) c[k[y * n + x]] += x === i && y === j ? 2.5 : 1; const m = k[j * n + i]; o[j * n + i] = m && c[m] >= 4 ? m : c.indexOf(Math.max(...c)); } return { n, data: o };
 }

@@ -5,9 +5,9 @@ const v3 = (x = 0, y = 0, z = 0) => ({ value: new THREE.Vector3(x, y, z) }), f =
 export const U = {
   uSunDir: v3(0, 1, 0), uSunCol: v3(1, 1, 1), uTrueSun: v3(0, 1, 0), uMoonDir: v3(0, -1, 0), uAmbSky: v3(), uAmbGnd: v3(), uAmbHor: v3(), uGlow: v3(),
   uTime: f(0), uNight: f(0), uWet: f(0), uRain: f(0), uFog: f(1), uCover: f(.35), uOvercast: f(0), uFlash: f(0), uWind: { value: new THREE.Vector2(1, .3) },
-  uSkyLUT: f(null), uNoise: f(null), uLight: f(null), uLightX: { value: new THREE.Vector4(0, 0, 1 / 320, 0) }, uSigns: f(null), uTint: f(null), uTintX: { value: new THREE.Vector4() },
+  uSkyLUT: f(null), uNoise: f(null), uLight: f(null), uLightX: { value: new THREE.Vector4(0, 0, 1 / 320, 0) }, uSigns: f(null), uTint: f(null), uTintX: { value: new THREE.Vector4() }, uWide: f(null), uWideX: { value: new THREE.Vector4() },
   uShadow0: f(null), uShadow1: f(null), uShM0: { value: new THREE.Matrix4() }, uShM1: { value: new THREE.Matrix4() }, uShadowOn: f(1), uShPar: { value: new THREE.Vector4(1 / 2048, 1 / 2048, 1, 1) },
-  uMask: f(null), uMaskX: { value: new THREE.Vector4() }, uMaskOn: f(1), uSea: f(null), uSeaX: { value: new THREE.Vector4() }, uSeaClamp: f(0),
+  uMask: f(null), uMaskX: { value: new THREE.Vector4() }, uMaskOn: f(1), uGndY: f(0), uSea: f(null), uSeaX: { value: new THREE.Vector4() }, uSeaClamp: f(0),
   uPlanar: f(null), uPlanarOn: f(0), uPlM: { value: new THREE.Matrix4() }, uRes: { value: new THREE.Vector2(1, 1) }, uExposure: f(1), uTone: f(1), uEye: v3(), uClipY: f(-1e5), uDetail: f(1),
 };
 
@@ -24,7 +24,7 @@ precision highp float; precision highp int; precision highp sampler2DShadow;
 uniform vec3 uSunDir,uSunCol,uTrueSun,uMoonDir,uAmbSky,uAmbGnd,uAmbHor,uGlow,uEye;
 uniform float uTime,uNight,uWet,uRain,uFog,uCover,uOvercast,uFlash,uMaskOn,uPlanarOn,uExposure,uTone,uShadowOn,uClipY,uDetail;
 uniform float uSeaClamp; uniform vec2 uWind,uRes; uniform vec4 uLightX,uMaskX,uSeaX,uShPar;
-uniform sampler2D uSkyLUT,uNoise,uLight,uMask,uSea,uPlanar,uSigns,uTint; uniform vec4 uTintX;
+uniform sampler2D uSkyLUT,uNoise,uLight,uMask,uSea,uPlanar,uSigns,uTint,uWide; uniform vec4 uTintX,uWideX; uniform float uGndY;
 float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 vec3 h23(vec2 p){vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));q+=dot(q,q.yxz+33.33);return fract((q.xxy+q.yzz)*q.zyx);}
@@ -53,7 +53,7 @@ float shadow(vec3 P,vec3 N){
   return mix(shTap(uShadow1,q,uShPar.y*2.1,rot),1.,smoothstep(.42,.5,m));
 }
 float cloudShade(vec3 P){ vec2 c=(P.xz+uSunDir.xz/max(uSunDir.y,.15)*900.)*.00016+uWind*uTime*.00022; float d=nz(c).r*.65+nz(c*2.7+.3).a*.35; return mix(1.,.55,smoothstep(.62-uCover*.32,.80-uCover*.25,d)*(1.-uOvercast)); }
-vec3 localLight(vec3 P){ vec2 q=(P.xz-uLightX.xy)*uLightX.z+.5; vec2 e=smoothstep(vec2(0.),vec2(.06),q)*smoothstep(vec2(1.),vec2(.94),q); return textureLod(uLight,q,0.).rgb*uLightX.w*e.x*e.y*exp(-max(P.y-4.5,0.)*.22); }
+vec3 localLight(vec3 P){ vec2 q=(P.xz-uLightX.xy)*uLightX.z+.5; vec2 e=smoothstep(vec2(0.),vec2(.06),q)*smoothstep(vec2(1.),vec2(.94),q); return textureLod(uLight,q,0.).rgb*uLightX.w*e.x*e.y*exp(-max(P.y-uGndY-4.5,0.)*.22); }
 vec3 envR(vec3 R,float rough){ // sky, plus a dark town line below the horizon so mirrors have something to mirror
   vec3 s=skyL(vec3(R.x,max(R.y,.015),R.z)); float az=atan(R.z,R.x)*9.; float sil=.05+.13*h11(floor(az))*step(.35,h11(floor(az)+7.)); 
   vec3 town=uAmbHor*.30+uAmbGnd*.25+uNight*vec3(.05,.035,.03)*(.15+.5*step(.80,h21(floor(vec2(az*34.,R.y*210.)))))*(1.-rough);

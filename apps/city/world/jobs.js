@@ -1,24 +1,27 @@
 // The jobs a mesh worker runs. Imported by worker.js and, when Workers are unavailable or ablated, by the main thread.
-import { drain, setLook, WorldData, buildCellPhysG, parseTile, tileBox, ringBox } from './worlddata.js';
+import { drain, setLook, WorldData, buildCellPhysG, parseTile, tileBox, ringBox, resetRelief } from './worlddata.js';
 import { buildCellMeshG, buildFarG } from './mesher.js';
 import { LiveSource } from '../live/tiles.js';
 import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
+import { terrainReady } from '../live/ground/terrain.js'; // sets hooks.terrain
+import { hooks } from '../live/hooks.js';
 import { setBase, loadBin, loadJSON } from '../../../core/load.js';
 
 let W, base, live = null, run = drain;
 /** Give the main thread a sliced runner: setRunner(g => promise). Workers run straight through. */
 export const setRunner = f => { run = f; if (W) W.run = f; };
 export async function init(url, lv) {
-  if (lv) { live = await new LiveSource(lv).init(); W = new WorldData({ tile: (x, y) => live.tile(14, x, y), run }); return; }
-  live = null; setLook(null); base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
+  if (lv) { live = await new LiveSource(lv).init(); W = new WorldData({ tile: (x, y) => live.tile(14, x, y), run }); resetRelief(); if (lv.terrain === false) hooks.terrain = null; else await hooks.terrain?.init(lv.origin, live.big); return; }
+  live = null; hooks.terrain = null; setLook(null); base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
 /** known: { shapes, roofs, types: { [building id]: ... }, trees } measured for this cell (API.md, Real data), or nothing */
 export async function cell(cx, cy, known) {
   const T = await W.tile(cx >> 3, cy >> 3); { const b = tileBox(17, cx, cy); for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = known?.shapes?.[q.id] || undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known; }
+  if (hooks.terrain) { const b = tileBox(17, cx, cy); await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]); }
   const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };
 /** live only: one distant street-level tile (tall buildings first, then low ones as boxes), or the coarse ground out to the horizon */
-export async function farLive(x, y, low) { const t = await W.rawTile(x, y); return run(buildFarG([t], t.box, { low, tallFrom: 17 })); }
+export async function farLive(x, y, low) { const t = await W.rawTile(x, y); if (hooks.terrain) await hooks.terrain.load(t.box); return run(buildFarG([t], t.box, { low, tallFrom: 17 })); }
 export async function wide() { const t = live.wide, b = [1e9, 1e9, -1e9, -1e9]; for (const q of t) { b[0] = Math.min(b[0], q.box[0]); b[1] = Math.min(b[1], q.box[1]); b[2] = Math.max(b[2], q.box[2]); b[3] = Math.max(b[3], q.box[3]); } return run(buildFarG(t, b, { drop: .35 })); }
 export async function far(x, y) { const js = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) js.push(read(13, 2 * x + i, 2 * y + j)); return run(buildFarG(await Promise.all(js), tileBox(12, x, y))); }
 export const farList = async () => [...W.index].filter(k => k.startsWith('12/')).map(k => k.split('/').slice(1).map(Number));

@@ -5,7 +5,7 @@ const bell = (x, w) => Math.exp(-((x / w) ** 2));
 /** Share of spells for a latitude (degrees) and month (0-11). */
 export function climate(lat, month) {
   const sun = Math.cos(((month - 6.5) / 12) * 2 * Math.PI), warm = lat >= 0 ? sun : -sun, belt = 9 * sun, a = Math.abs(lat); // sun: +1 in July, -1 in January
-  const wet = 0.05 + 0.42 * bell(lat - belt, 13) + 0.27 * bell(a - 54, 17) * (1 - 0.15 * warm), hot = Math.max(0, Math.min(1, (34 - a) / 20 + 0.55 * warm));
+  const wet = 0.05 + 0.42 * bell(lat - belt, 13) + 0.27 * bell(a - 54, 17) * (1 - 0.15 * warm), hot = Math.max(0, Math.min(1, (44 - a) / 20 + 0.7 * warm));
   const storm = wet * (0.08 + 0.32 * hot), fog = 0.02 + 0.07 * bell(a - 48, 14) * (0.6 - 0.4 * warm), cloudy = 0.12 + 0.75 * wet; return { clear: Math.max(0.05, 1 - wet - fog - cloudy), cloudy, fog, rain: wet - storm, storm };
 }
 export class Weather {

@@ -1,10 +1,10 @@
 // Works out ground and roof colours around the player in its own worker: fetches photos within a budget, posts one map cell at a time, nearest first.
 import '../shapes/worker.js'; // the same footprints as the mesh workers, so that building ids agree
-import { setOrigin, fromLocal } from '../../../../core/geo.js';
+import { setOrigin, fromLocal, lonLatToWorld } from '../../../../core/geo.js';
 import { LiveSource } from '../tiles.js';
 import { cellAt, tileBox } from '../../world/worlddata.js';
 import { Photos } from './photos.js';
-import { N, M, windowOf, calibrateWindow, surveyCell, greenOnly } from './survey.js';
+import { N, M, windowOf, calibrateWindow, surveyCell, greenOnly, wideTint } from './survey.js';
 
 const R = 720, FIRST = 1.6e6, PER_M = 900, RECAL = 2500;
 let S = null, P = null, K = null, Kat = null, focus = null, moved = 0, busy = false; const tiles = new Map(), done = new Map(), scan = new Map(), photo = new Map(), stats = { cells: 0, roofs: 0, bytes: 0, ms: 0, source: '', why: '' };
@@ -18,6 +18,11 @@ async function load(gx, gy, W, H) {
 }
 /** Trees measured by laser wait for the photo of their cell, which tells plants from awnings and wires; without a photo here they pass as they are. */
 async function sift(i, j) { const k = key(i, j), t = scan.get(k); if (!t || t === 1) return; scan.set(k, 1); let r = t; if (K) try { const l = await load(i * N - 16, j * N - 16, N + 32, N + 32); r = greenOnly(t, l.px, K); } catch { /* as they are */ } postMessage({ cell: [i, j], patch: { trees: r } }, [r.buffer]); }
+/** The distance: 768 x 768 pixels over some 20 km, once, and again after 6 km of driving. */
+let wideAt = null; async function wide() {
+  if (!K || wideAt && Math.hypot(focus.x - wideAt.x, focus.z - wideAt.z) < 6000) return; wideAt = { x: focus.x, z: focus.z }; const z = 12, [lon, lat] = fromLocal(focus.x, -focus.z), w = lonLatToWorld(lon, lat), n = 3, x0 = Math.floor(w[0] * 2 ** z - 1), y0 = Math.floor(w[1] * 2 ** z - 1), t = await P.wide(z, x0, y0, n); if (!t) return;
+  const a = tileBox(z, x0, y0), b = tileBox(z, x0 + n - 1, y0 + n - 1), data = wideTint(t, K); postMessage({ wide: { n: t.size, data, box: [a[0], a[1], b[2], b[3]] } }, [data.buffer]);
+}
 function next() {
   const { x: fx, z: fz, vx, vz } = focus, v = Math.hypot(vx, vz), lead = Math.min(v * 4, 200), x = fx + (v > 3 ? vx / v * lead : 0), z = fz + (v > 3 ? vz / v * lead : 0), a = cellAt(x - R, z - R), b = cellAt(x + R, z + R); let best = null, bd = R;
   for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { if (done.has(key(i, j))) continue; const d = dist(tileBox(17, i, j), x, z); if (d < bd) { bd = d; best = [i, j]; } } return best;
@@ -25,7 +30,7 @@ function next() {
 async function run() {
   if (busy || !focus) return; busy = true;
   try { while (true) {
-    if (P.bytes > FIRST + moved * PER_M) { stats.why = 'budget'; break; } const c = next(); if (!c) { stats.why = 'done'; break; } const [i, j] = c;
+    if (P.bytes > FIRST + moved * PER_M) { stats.why = 'budget'; break; } if (stats.cells === 10 || wideAt && stats.cells % 8 === 0) await wide(); const c = next(); if (!c) await wide(); if (!c) { stats.why = 'done'; break; } const [i, j] = c;
     if (!K || Math.hypot(focus.x - Kat.x, focus.z - Kat.z) > RECAL) { const [lon, lat] = fromLocal(focus.x, -focus.z); if (Kat) { const q = new Photos(lon, lat); q.bytes = P.bytes; P = q; } Kat = { ...focus }; const p = cellAt(focus.x, focus.z), gx = p[0] * N - 192, gy = p[1] * N - 192, l = await load(gx, gy, 512, 512), w = windowOf(gx, gy, 512, 512, l.px, l.tiles); if (w.share > .3) { const n = calibrateWindow(w); K = n; } else if (!K) { stats.why = 'no photo here'; done.set(key(i, j), 1); Kat.x = 1e9; if (done.size > 60) break; continue; } }
     done.set(key(i, j), 1); const l = await load(i * N - M, j * N - M, N + 2 * M, N + 2 * M), t0 = performance.now(), o = surveyCell(i, j, l.px, l.tiles, K); stats.ms += performance.now() - t0; stats.bytes = P.bytes; keep(photo, 36);
     if (scan.has(key(i, j))) sift(i, j); if (o) { if (scan.has(key(i, j))) delete o.trees; stats.cells++; stats.roofs += Object.keys(o.roofs).length; postMessage({ cell: [i, j], patch: o, stats }, o.trees ? [o.tint.data.buffer, o.trees.buffer] : [o.tint.data.buffer]); }

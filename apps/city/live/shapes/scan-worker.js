@@ -9,7 +9,7 @@ import { measure } from './measure.js';
 import { Store } from './store.js';
 import { findTrees } from '../ground/trees.js';
 
-const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 3;
+const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 7;
 // two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
 const NEAR = [0, 330, 170], NEARBIG = [0, 800, 420], STEP = [0, 2.5, 1.25];
 let S = null, focus = null, moved = 0, started = 0, spent = 0, busy = false, store = null, src = null, srcAt = null, abort = null, target = null; const tiles = new Map(), done = new Map();
@@ -42,6 +42,8 @@ async function work({ i, j, p, kind, D, todo }) {
   const { e, N, depth } = res, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * BPP), 0); if (cost > budget()) { stats.why = 'budget'; return false; } const b0 = e.bytes;
   const L = await Promise.all(limit(N, 6, async n => { const p = await e.load(n.key, abort.signal, 60); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
   todo.sort((a, b) => b.A - a.A); for (const q of todo) {
+    if (q.o?.parent && q.peak === undefined) { q.peak = 0; for (const p of todo) if (p !== q && p.o?.parent === q.o.parent && p.A <= q.A && p.h > q.h && within(p, q)) q.peak = Math.max(q.peak, p.h); } // tiers stacked on this one belong to what the scan shows
+    if (tiers(q, todo)) { stats.mapped = (stats.mapped || 0) + 1; continue; }
     if (inner(q, todo, got)) { got[q.id] = { ...NONE, h: q.h }; continue; } const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
     if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++;
   }
@@ -50,7 +52,10 @@ async function work({ i, j, p, kind, D, todo }) {
 }
 /** The map draws many towers as a stack of overlapping parts. The scan sees the finished stack, so what lies on a measured outline is not drawn again. */
 const NONE = { v: new Float32Array(0), faces: [], edges: new Float32Array(0), colliders: [], open: 0, inner: true };
-const inner = (q, all, got) => all.some(p => p !== q && p.A >= q.A && got[p.id] && !got[p.id].inner && q.box[0] > p.box[0] - 1 && q.box[1] > p.box[1] - 1 && q.box[2] < p.box[2] + 1 && q.box[3] < p.box[3] + 1 && share(q, p) > .8);
+/** Somebody has drawn this one tier by tier in the map: finer than a scan from the air. */
+const tiers = (q, all) => { const id = q.o?.parent; if (!id) return false; const H = new Set(); for (const p of all) if (p.o?.parent === id && p.mapH) H.add(Math.round(p.h / 3)); return H.size >= 4; };
+const inner = (q, all, got) => all.some(p => p !== q && p.A >= q.A && got[p.id] && !got[p.id].inner && within(q, p));
+const within = (q, p) => q.box[0] > p.box[0] - 1 && q.box[1] > p.box[1] - 1 && q.box[2] < p.box[2] + 1 && q.box[3] < p.box[3] + 1 && share(q, p) > .8;
 const share = (q, p) => { const b = q.box; let n = 0, k = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const x = b[0] + (b[2] - b[0]) * (i + .5) / 8, z = b[1] + (b[3] - b[1]) * (j + .5) / 8; if (inPoly(q.rings, x, z)) { n++; if (inPoly(p.rings, x, z)) k++; } } return n ? k / n : 0; };
 const limit = (L, n, f) => { let k = 0; const out = L.map(() => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); p.catch(() => {}); return { p, ok, no }; }), go = async () => { while (k < L.length) { const i = k++; try { out[i].ok(await f(L[i])); } catch (e) { out[i].no(e); } } }; for (let i = 0; i < n; i++) go(); return out.map(o => o.p); };
 /** A cell gets its own shapes; neighbours only those with open ground that reach into them (they change where one can walk). */
