@@ -155,7 +155,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     }
     for (const f of fars) { const b = f.box; bx.min.set(b[0], -5, b[1]); bx.max.set(b[2], 330, b[3]); const v = f.live && frustum.intersectsBox(bx); if (f.g) f.g.visible = v; if (f.b) f.b.visible = v; }
     camera.getWorldDirection(fwd); if (propsDirty || pEye.distanceTo(eye) > 6 || pDir.dot(fwd) < .995) { propsDirty = false; pEye.copy(eye); pDir.copy(fwd); // widen the frustum a little so small turns need no rebuild
-      const near = [...cells.values()].filter(c => c.state === 'live'); stats.props = field.rebuild(near, eye, frustum, 1); } field.updateSignals(entities.signals, clock);
+      if (opt.noLod) { Q.treeNear = Q.treeMid = Q.treeFar = 1300; frustum.planes.forEach(p => { p.constant = 1e9; }); } const near = [...cells.values()].filter(c => c.state === 'live'); stats.props = field.rebuild(near, eye, frustum, 1); } field.updateSignals(entities.signals, clock);
     const step = eye.y > 60 ? 8 : 2; mats.water.uniforms.uOff.value.set(Math.round(eye.x / step) * step, Math.round(eye.z / step) * step); rain.visible = U.uRain.value > .02 && eye.y < 300;
   }
   function render(target = null) {

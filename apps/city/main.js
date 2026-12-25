@@ -63,7 +63,7 @@ async function boot() {
   const [{ createWorld }, { createSim }] = await Promise.all([import('./world/world.js'), import('./sim/index.js')]); mark('code', 0.1);
   G.createSim = createSim; const r = await roads;
   G.world = await createWorld({ renderer, scene, camera, quality: qualityOf() }); mark('world', 0.2, 'Filling the bay');
-  resize(); makeSim(null); mark('sim', 0.1, 'Opening the causeways');
+  resize(); makeSim(null); G.unused = true; mark('sim', 0.1, 'Opening the causeways');
   G.mode = 'title'; requestAnimationFrame(tick);
   await Promise.all([mapReady, Promise.race([G.world.whenReady(S().player.x, S().player.z, 250), new Promise(q => setTimeout(q, 15000))])]); mark('ground', 0.2);
   nav.R = r; getPlaces().then(a => { G.places = a.filter(q => !/city|town|state|county/.test(q.kind)); });
@@ -80,7 +80,7 @@ const makeSave = () => ({ v: 1, sim: G.sim.serialize(), way: nav.way, tips: [...
 function save() { if (G.mode !== 'play') return false; const m = S().player.mode; if (m === 'dead' || m === 'busted') return false; G.saveAt = performance.now(); return writeSave(makeSave()); }
 
 function start(fresh) {
-  audio.start(); const s = fresh ? null : readSave(); makeSim(s?.sim || null); G.tips = new Set(s?.tips || []); phone.msgs = s?.msgs || []; phone.unread = 0; phone.ledger = []; nav.setTarget(null); nav.setWaypoint(s?.way || null);
+  audio.start(); const s = fresh ? null : readSave(); if (!(G.unused && !s?.sim)) makeSim(s?.sim || null); else G.sim.setDifficulty(settings.difficulty); G.unused = false; G.tips = new Set(s?.tips || []); phone.msgs = s?.msgs || []; phone.unread = 0; phone.ledger = []; nav.setTarget(null); nav.setWaypoint(s?.way || null);
   title.show(false); panel.hide(); hud.el.hidden = false; hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); input.enabled = true; input.edges.clear(); touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true });
   if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; }
   // open with a flight from the title view down to the street

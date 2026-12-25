@@ -20,9 +20,13 @@ const about = { maps: 'Atlas Maps, an interactive street map of Miami built from
 if (about && !h.includes('claude:search')) h = h.replace('</title>', `</title>\n<meta name="claude:search" content="${about}">`);
 for (const d of new Set([...seen].map(r => posix.dirname(r)).filter(d => d.startsWith('apps/')))) for (const f of readdirSync(root + d)) if (/LICENSE/i.test(f)) seen.add(`${d}/${f}`);
 writeFileSync(out + 'index.html', h); for (const r of seen) put(root + r, r);
-const D = root + 'data/out/', skip = app === 'city' ? new Set((process.env.SKIP_DATA || '').split(',').filter(Boolean)) : new Set(); let raw = 0;
+const packs = {}; const D = root + 'data/out/', skip = app === 'city' ? new Set((process.env.SKIP_DATA || '').split(',').filter(Boolean)) : new Set(); let raw = 0;
 for (const f of walk(D)) { const rel = 'data/out/' + f.slice(D.length); if ([...skip].some(s => rel.includes(s)) || f.endsWith('manifest.json')) continue;
+  const tm = rel.match(/tiles\/(\d+)\/(\d+)\/(\d+)\.bin$/);
+  if (tm) { const [z, x, y] = tm.slice(1).map(Number), b = readFileSync(f), n = z < 13 ? 'tiles/p/low.json' : `tiles/p/${z}-${x >> 1}-${y >> 1}.json`; raw += b.length; (packs[n] ??= {})[f.slice(D.length)] = b.toString('base64'); continue; }
   if (f.endsWith('.json')) put(f, rel); else { const b = readFileSync(f); raw += b.length; mkdirSync(dirname(out + rel), { recursive: true }); const s = b.toString('base64'), parts = []; for (let i = 0; i < s.length; i += 1 << 20) parts.push(s.slice(i, i + (1 << 20))); writeFileSync(out + rel + '.json', JSON.stringify(parts)); } }
-writeFileSync(out + 'data/out/manifest.json', '{"format":"b64"}'); for (const l of ['vendor/three.LICENSE']) if (app === 'city') put(root + l, l + '.txt');
+mkdirSync(out + 'data/out/tiles/p', { recursive: true }); const pmap = {};
+for (const [n, o] of Object.entries(packs)) { writeFileSync(out + 'data/out/' + n, JSON.stringify(o)); for (const k in o) pmap[k] = n; }
+writeFileSync(out + 'data/out/manifest.json', JSON.stringify({ format: 'b64', packs: pmap })); for (const l of ['vendor/three.LICENSE']) if (app === 'city') put(root + l, l + '.txt');
 const files = walk(out), size = files.reduce((a, f) => a + statSync(f).size, 0); writeFileSync(`${root}dist/${app}.files.json`, JSON.stringify(files.map(f => ({ as: f.slice(out.length), path: f }))));
 console.log({ app, files: files.length, MB: +(size / 1e6).toFixed(1), rawDataMB: +(raw / 1e6).toFixed(1), missing });

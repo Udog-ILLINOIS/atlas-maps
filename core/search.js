@@ -336,7 +336,7 @@ export class Search {
 
   /** opts: near [lon,lat] biases; restrict [w,s,e,n] excludes everything outside; limit (default 5); kinds filter. */
   search(q, { near = null, restrict = null, limit = 5, kinds = null } = {}) {
-    if (typeof q !== 'string') return []; q = q.slice(0, 120);
+    if (typeof q !== 'string' || !/[\p{L}\p{N}]/u.test(q)) return []; q = q.slice(0, 120);
     const cc = parseCoord(q);
     if (cc) return inside(cc, restrict) ? [{ kind: 'place', title: `${cc[1].toFixed(5)}, ${cc[0].toFixed(5)}`, subtitle: 'Coordinates', cat: 'coordinate', icon: 'place', lonlat: cc, score: 9, id: 'c' + cc, precision: 'ROOFTOP', details: {}, highlights: [] }] : [];
     const full = norm(q), nq = full.replace(NEARME, ' ').replace(/\s+/g, ' ').trim().replace(/^(\d{2,5})(?!(?:st|nd|rd|th)\b)([a-z]{4,})/, '$1 $2'); if (!nq) return [];   // "publix near me", "1200brickell ave"

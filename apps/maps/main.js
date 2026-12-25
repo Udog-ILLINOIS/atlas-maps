@@ -43,7 +43,8 @@ class App {
   pads() { const c = this.map.cam; c.pad = this.mobile ? { l: 0, r: 0, t: 0, b: 128 } : innerWidth > 900 ? { l: 400, r: 0, t: 0, b: 0 } : { l: 0, r: 0, t: 0, b: 0 }; this.map.resize(); }
   fit(pts, o = {}) {
     let x0 = 1, y0 = 1, x1 = 0, y1 = 0; for (const p of pts) { const w = this.w(p); x0 = Math.min(x0, w.x); x1 = Math.max(x1, w.x); y0 = Math.min(y0, w.y); y1 = Math.max(y1, w.y); } const c = this.map.cam, nav = this.nav.on; const extra = this.mobile && !nav ? Math.max(0, Math.min(innerHeight * .5, this.sheetPx || 0) - c.pad.b) : 0;
-    const w = c.w - c.pad.l - c.pad.r - 110, hh = c.h - c.pad.t - c.pad.b - extra - 130, z = Math.log2(Math.min(w / Math.max(1e-9, x1 - x0), Math.max(120, hh) / Math.max(1e-9, y1 - y0)) / 512), zoom = clamp(z, this.map.minZoom, o.max || 16.5); return this.input.fly({ x: (x0 + x1) / 2, y: (y0 + y1) / 2 + extra / 2 / (512 * 2 ** zoom), zoom, pitch: 0, bearing: 0, ...o });
+    const side = 34; // the map buttons on the right cover up to 60 px: keep pins clear of them
+    const w = c.w - c.pad.l - c.pad.r - 110 - side, hh = c.h - c.pad.t - c.pad.b - extra - 130, z = Math.log2(Math.min(w / Math.max(1e-9, x1 - x0), Math.max(120, hh) / Math.max(1e-9, y1 - y0)) / 512), zoom = clamp(z, this.map.minZoom, o.max || 16.5); return this.input.fly({ x: (x0 + x1) / 2 + side / 2 / (512 * 2 ** zoom), y: (y0 + y1) / 2 + extra / 2 / (512 * 2 ** zoom), zoom, pitch: 0, bearing: 0, ...o });
   }
   setTheme(t) { this.theme = t; document.body.dataset.theme = t; this.map.setTheme(t); store.set('look', t); document.querySelector('meta[name=theme-color]').content = { light: '#93d8dc', dark: '#141627', relief: '#2f98a8' }[t]; }
   // ---------- panel

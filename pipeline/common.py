@@ -107,6 +107,8 @@ def refine(p,osm=False):
     if cat=="attraction" and sub=="historic_site" and (HOMEY.search(n) or not SIGHT.search(n)): cat="realestate"
     if cat=="attraction" and HOMEY.search(n) and re.search(r"\b(condo|condos|condominiums?|apartments?|association|hoa)\b",n): cat="realestate"
     if sub=="zoo" and not osm and not re.search(r"zoo|jungle|aquarium|wildlife|animal|safari|parrot|monkey|bird",n): cat="office"; p["sub"]="corporate_or_business_office"
+    if cat=="airport" and "seaplane" in n: cat="travel"                                          # "airport" means the one with the terminals
+    if cat=="university" and re.match(r"(building|bldg|parking) ?\w{0,5}$",n): cat="education"      # "Building 5000" on a campus
     if cat=="airport" and not osm:
         other=re.search(r"lauderdale|laguardia|heathrow|\bjfk\b|toronto|cancun|punta cana|sangster|montego|orlando|flight",n)
         if other: return None

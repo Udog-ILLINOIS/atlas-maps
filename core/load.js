@@ -28,9 +28,20 @@ export function b64ToBuffer(s) {
   for (let i = 0; i < u.length; i++) u[i] = bin.charCodeAt(i);
   return u.buffer;
 }
+// Published builds group neighbouring tiles into packs ({path: base64}); keep the few most recent ones.
+const packs = new Map();
+function loadPack(name) {
+  let p = packs.get(name);
+  if (p) packs.delete(name); else { p = get(name).then(r => r.json()); p.catch(() => packs.delete(name)); }
+  packs.set(name, p);
+  if (packs.size > 8) packs.delete(packs.keys().next().value);
+  return p;
+}
 export async function loadBin(path) {
   if (isNode) return nodeRead(path);
   const m = await getManifest();
+  const pk = m.packs?.[path];
+  if (pk) return b64ToBuffer((await loadPack(pk))[path]);
   if (m.format !== 'b64') return (await get(path)).arrayBuffer();
   const parts = await (await get(path + '.json')).json();
   return b64ToBuffer(parts.join(''));
