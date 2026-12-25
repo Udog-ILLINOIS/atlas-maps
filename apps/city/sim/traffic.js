@@ -218,9 +218,9 @@ export class Traffic {
   }
   bail(n, how) { const v = n.v, p = this.sim.peds.driverOut(v, how); this.detach(v); v._mode = LOOSE; v.driver = null; v.occupants = 0; v._abandon = this.sim.t; v._stay = true; v._thr = 0; v._str = 0; v._brk = 1; return p; }
   rage(n) { this.stats.rage++; n.mood = 'rage'; this.sim.emit('roadRage', { x: n.v.x, y: n.v.y, z: n.v.z, vehicle: n.id }); if (n.state === 'rail') this.knock(n.v); return this.bail(n, 'rage'); }
-  /** The player hit an NPC car with velocity change dv. */
-  bumped(v, by, dv) {
-    const n = v._npc, sim = this.sim; if (!n || n.reacted > sim.t - 6) return; n.reacted = sim.t; const r = sim.rng.next(); if (dv > 5) sim.police.crime('hitrun', v.x, v.z, dv);
+  /** The player and an NPC car hit with velocity change dv; fault: the player drove into it, not it into the player. */
+  bumped(v, by, dv, fault = true) {
+    const n = v._npc, sim = this.sim; if (!n || n.reacted > sim.t - 6) return; n.reacted = sim.t; const r = sim.rng.next(); if (dv > 5 && fault) sim.police.crime('hitrun', v.x, v.z, dv);
     if (dv > 7) this.bail(n, 'flee'); else if (sim.live && dv > 1.2 && n.temper > 0.35 && r < 0.55) this.rage(n); else if (n.temper > 0.6 && r < 0.75) this.rage(n); else if (r < 0.5) { n.stun = 0.4; this.panic(n); }
   }
   panic(n) { n.mood = 'panic'; n.moodT = 14; }

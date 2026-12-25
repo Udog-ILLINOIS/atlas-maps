@@ -6,6 +6,7 @@ export class Bot {
   tap(k) { if (this.sim.tick % 12 === 0) this.inp[k] = true; }
   /** One step of input. goal {x,z,r} overrides the mission target. */
   act(goal = null) {
+    this.backOff = false;
     const sim = this.sim, S = sim.state, p = S.player, M = S.mission, i = (this.inp = { aimYaw: p.aimYaw, aimPitch: 0 }); if (p.mode === 'dead' || p.mode === 'busted' || S.cam) return i; const car = sim.playerVehicle;
     if (car && (car.fire > 0 || car.health < car.maxHealth * 0.09)) { i.brake = Math.abs(car.speed) > 1.5 ? 1 : 0; if (Math.abs(car.speed) < 6) this.tap('enter'); this.skip = car; return i; } if (!car && this.skip && !this.skip._gone && this.skip.fire > 0 && dist(p.x, p.z, this.skip.x, this.skip.z) < 14) { this.walk(p.x * 2 - this.skip.x, p.z * 2 - this.skip.z, true); return i; } // out, and away from it
     let t = goal ?? M?.target ?? null; const step = M && !goal ? sim.loops.m?.st?.kind ?? M.kind : null; const shake = car && step === 'goto' && S.wanted.stars && !sim.loops.m.st.hot && (M.timer === null || M.timer > 100); if (shake || step === 'lose' || (!goal && S.wanted.stars && /the police/.test(M?.objective ?? ''))) { if (!t || S.wanted.outside) t = this.runAway(); if (!car) { this.toCar(null); return i; } }
@@ -16,16 +17,16 @@ export class Bot {
     if (d > 60 && !(M && step === 'grab' && d < 90)) this.toCar(null); else { this.walk(t.x, t.z, d > 6); if (S.prompt?.key === 'interact' && d < 3) this.tap('interact'); } return i;
   }
   through(M) { return M?.kind === 'race'; }
-  tail(v) { const p = this.sim.state.player, d = dist(p.x, p.z, v.x, v.z); return clamp(Math.abs(v.speed) + (d - 32) * 0.35, 0, 18); }
+  tail(v) { const p = this.sim.state.player, d = dist(p.x, p.z, v.x, v.z); this.backOff = d < (this.sim.loops.m?.st?.min ?? 0) + 5; /* he is too near: reverse */ return clamp(Math.abs(v.speed) + (d - 32) * 0.35, 0, 18); }
   runAway() { const sim = this.sim, p = sim.state.player, w = this.wp; if (!w || dist(p.x, p.z, w.x, w.z) < 30 || sim.t > w.until) { const a = sim.state.wanted.searchArea ?? p, h = headingOf(p.x - a.x, p.z - a.z); let b = null; for (let k = 0; k < 14 && !b; k++) { const q = h + (sim.rng.next() - 0.5) * (0.6 + k * 0.4), x = p.x + Math.sin(q) * 420, z = p.z - Math.cos(q) * 420, o = {}; if (sim.net.nearest(x, z, 60, o, null, 5)) b = { x: o.x, z: o.z, r: 20, until: sim.t + 45 }; } this.wp = b ?? { x: p.x, z: p.z, r: 5, until: sim.t + 1 }; } return this.wp; }
   /** line: drive along these points instead of asking for a route (tailing: go where the other car went). */
   drive(t, v, line = null) {
     const sim = this.sim, i = this.inp, car = sim.playerVehicle, d = this.drv; if (line && !this.onTrail) { this.onTrail = true; d.pts = line; d.i = 0; } if (line) { this.rt = 5; this.gx = t.x; this.gz = t.z; } this.rt -= 1 / 60; if (this.rt <= 0 && this.rt > -0.1 && d.off < 4 && d.pts.length > 4 && d.left > 30 && dist(t.x, t.z, this.gx, this.gz) <= 12) this.rt = 5; // still on the line: keep it, parallel carriageways confuse a fresh fix
     if (this.rt <= 0 || dist(t.x, t.z, this.gx, this.gz) > 12 || d.off > 25) { this.rt = 5; this.gx = t.x; this.gz = t.z; const P = sim.routeTo(t.x, t.z); if (P && P.length > 2) { d.pts = Array.from(P); d.i = 0; if (!this.through(sim.state.mission)) d.pts.push(t.x, t.z); } else d.pts = [car.x, car.z, t.x, t.z]; }
-    if (v <= 0.5) { i.brake = 1; i.throttle = 0; i.steer = 0; return; }
+    if (v <= 0.5) { i.brake = car.speed > 0.5 || this.backOff ? 1 : 0; i.handbrake = !i.brake; i.throttle = 0; i.steer = 0; return; }
     if (this.back > 0) { this.back -= 1 / 60; i.throttle = 0; i.brake = 1; i.steer = this.side * (this.back > 1 ? 0.9 : 0); i.aimYaw = car.heading; if (this.back <= 0) this.rt = -1; return; } // wedged: a long reverse, then a new route
     if ((this.wedge = (this.wedge ?? 0) + 1 / 60) > 9) { this.wedge = 0; if (dist(car.x, car.z, this.wx ?? 1e9, this.wz) < 7) { this.back = 2.6; this.side = -this.side; } this.wx = car.x; this.wz = car.z; } this.opt.grip = sim.state.wanted.stars ? 0.72 : 0.6; this.opt.through = this.through(sim.state.mission); this.opt.ram = sim.state.wanted.stars >= 2; // boxed in: push out
-    if (this.careful) v = Math.min(v, this.look(car)); if (v <= 0.5) { i.brake = 1; i.throttle = 0; this.wedge = 0; return; }
+    if (this.careful || (sim.live && sim.state.mission?.kind === 'taxi' && !sim.state.wanted.stars)) v = Math.min(v, this.look(car)); /* a fare aboard: mind the people */ if (v <= 0.5) { i.brake = car.speed > 0.5 || this.backOff ? 1 : 0; i.handbrake = !i.brake; /* holding the brake would back up */ i.throttle = 0; this.wedge = 0; return; }
     drivePath(sim, car, d, v, 1 / 60, this.opt); i.throttle = car._thr; i.brake = car._brk; i.steer = car._str; if (d.off > 6) i.steer = clamp(i.steer, -1, 1); i.aimYaw = car.heading;
   }
   /** A considerate driver: the speed that still allows stopping for a red light, or for whoever is about to be in the way. */

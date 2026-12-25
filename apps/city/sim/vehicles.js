@@ -182,12 +182,13 @@ export class VehicleSys {
     const rax = px - a.x, raz = pz - a.z, rbx = px - b.x, rbz = pz - b.z, rvx = b.vx - b.w * rbz - a.vx + a.w * raz, rvz = b.vz + b.w * rbx - a.vz - a.w * rax, vn = rvx * nx + rvz * nz;
     if (a.driver === 'player' && !b.driver && !b._force && Math.abs(a.speed) < 4 && (a._thr > 0 || a._rev)) b._leanT = this.sim.t + 0.1; else if (b.driver === 'player' && !a.driver && !a._force && Math.abs(b.speed) < 4 && (b._thr > 0 || b._rev)) a._leanT = this.sim.t + 0.1; /* a steady push slides an empty car; police boxing you in hold */
     if (vn >= 0) return true;
+    const va = a.vx * nx + a.vz * nz, vb = -(b.vx * nx + b.vz * nz); // how fast each drove into the other
     const ra = rax * nz - raz * nx, rb = rbx * nz - rbz * nx, K = 1 / ma + 1 / mb + (ra * ra) / a._t.izz + (rb * rb) / b._t.izz, J = (-1.2 * vn) / K; this.impulse(a, -nx * J, -nz * J, rax, raz); this.impulse(b, nx * J, nz * J, rbx, rbz);
     const tx = -nz, tz = nx, vt = rvx * tx + rvz * tz, Jt = clamp(-vt / K, -0.3 * J, 0.3 * J); this.impulse(a, -tx * Jt, -tz * Jt, rax, raz); this.impulse(b, tx * Jt, tz * Jt, rbx, rbz);
     const da = J / ma, db = J / mb, now = this.sim.t;
     if (da > 0.8 || db > 0.8) {
       if (da > 1.5) this.damage(a, (da - 1.5) ** 1.35 * 7.2, b.driver === 'player' ? 'player' : null, rax, raz, true); if (db > 1.5) this.damage(b, (db - 1.5) ** 1.35 * 7.2, a.driver === 'player' ? 'player' : null, rbx, rbz, true);
-      if (a.driver === 'player') this.sim.player.jolt(da); else if (b.driver === 'player') this.sim.player.jolt(db); this.crash(a, Math.max(da, db), 'vehicle'); if (a.driver === 'player' && b.driver === 'npc') this.sim.traffic.bumped(b, a, db); else if (b.driver === 'player' && a.driver === 'npc') this.sim.traffic.bumped(a, b, da);
+      if (a.driver === 'player') this.sim.player.jolt(da); else if (b.driver === 'player') this.sim.player.jolt(db); this.crash(a, Math.max(da, db), 'vehicle'); if (a.driver === 'player' && b.driver === 'npc') this.sim.traffic.bumped(b, a, db, va >= vb); else if (b.driver === 'player' && a.driver === 'npc') this.sim.traffic.bumped(a, b, da, vb >= va);
       if ((a.driver === 'player' && b._cop) || (b.driver === 'player' && a._cop)) this.sim.police.rammed(a.driver === 'player' ? b : a, a.driver === 'player' ? db : da, a.driver === 'player' ? a : b);
     }
     a._hitT = b._hitT = now; return true;
