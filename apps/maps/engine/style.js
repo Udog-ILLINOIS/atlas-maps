@@ -47,7 +47,12 @@ const OVER = { // overlay lines: [light, dark, relief]
   measure: ['#1b2f86', '#ffffff', '#1b2f86'], neat: ['#2b2440', '#c3c8ec', '#33251f'], neatB: ['#ffffff', '#1f2239', '#fffaf2'], bridgeS: ['#00000022', '#00000055', '#3b2f5544']
 };
 const cache = {};
-export function palette(theme) {
+/** past zoom 8.6 built-up areas from the overview melt into the ground, so they never show as a block beside street detail */
+export function palette(theme, z = 0) {
+  const base = colours(theme), m = Math.round(lin(z, 8.6, 9.8) * 8); if (!m) return base; const key = theme + m; if (cache[key]) return cache[key];
+  const fill = base.fill.slice(), u = FILLS.indexOf('urban') * 4; for (let i = 0; i < 4; i++) fill[u + i] += (fill[i] - fill[u + i]) * m / 8; return cache[key] = { ...base, fill };
+}
+function colours(theme) {
   if (cache[theme]) return cache[theme];
   const t = THEMES[theme], k = theme === 'light' ? 0 : theme === 'dark' ? 1 : 2, fill = new Float32Array(32 * 4), line = new Float32Array(64 * 4);
   FILLS.forEach((n, i) => fill.set(hex(t.fill[n]), i * 4));
@@ -61,7 +66,7 @@ export { lin };
 const W = {
   motorway: z => st(z, [4, .5], [6, .9], [9, 1.5], [11, 2], [13, 3.6], [15, 8], [17, 20]), trunk: z => st(z, [5, .35], [7, .7], [9, 1.1], [11, 1.9], [13, 3.8], [15, 8.5], [17, 20]), primary: z => st(z, [7, .3], [9, .7], [11, 1.5], [13, 3.4], [15, 8], [17, 20]),
   secondary: z => st(z, [10, .4], [11, 1], [13, 2.8], [15, 7], [17, 18]), tertiary: z => st(z, [10.5, 0], [12, 1], [13, 1.8], [15, 6], [17, 16]), residential: z => st(z, [11.6, 0], [12.6, .7], [14, 2.2], [15, 4.6], [17, 13]),
-  service: z => st(z, [13.4, 0], [14.2, .9], [15, 2.2], [17, 7.5]), footway: z => st(z, [14.2, 0], [15, 1], [17, 2.2]), cycleway: z => st(z, [13, 0], [14.5, 1], [17, 2.4]), steps: z => st(z, [14.6, 0], [15.5, 2], [17, 4]), rail: z => st(z, [10, .3], [13, .8], [15, 2.2], [17, 4])
+  service: z => st(z, [13.4, 0], [14.2, .9], [15, 2.2], [17, 7.5]), footway: z => st(z, [14.2, 0], [15, 1], [17, 2.2]), cycleway: z => st(z, [13, 0], [14.5, 1], [17, 2.4]), steps: z => st(z, [14.6, 0], [15.5, 2], [17, 4]), rail: z => st(z, [9, .12], [13, .7], [15, 2.2], [17, 4])
 };
 /** out: Float32Array 64*4: [width px, extra casing px, blend towards real metres 0..1, flags] flags 1 dash, 2 blur, 4 arrow */
 export function lineParams(z, out, o = {}) {
@@ -73,7 +78,7 @@ export function lineParams(z, out, o = {}) {
   for (const c of ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'residential', 'service']) { const w = W[c](z), big = c === 'motorway' || c === 'trunk' || c === 'primary'; put(c, w, 0, real); put(c + 'C', w, w > .3 ? (big ? 1.4 : 1.1) * lin(z, big ? 10 : 12.3, 14) * (z > 15 ? 1.25 : 1) : 0, real); if (w <= .01) put(c + 'C', 0, 0, 0); }
   put('footwayC', W.footway(z), z > 15 ? 1.6 : 0); put('footway', W.footway(z), 0, 0, 1); put('cycleway', W.cycleway(z), 0, 0, 1); put('steps', W.steps(z), 0, 0, 1); put('railC', W.rail(z), .4); put('rail', Math.max(0, W.rail(z) - 1), 0, 0, 1);
   const tw = W.secondary(z) * .85; put('tunnelC', tw, 1.2, 0, 1); put('tunnel', tw, 0); put('tunnelBig', tw, 0); put('arrow', z > 15.4 ? 9 : 0, 0, 0, 4);
-  put('bridgeS', 0); const bo = st(z, [0, .6], [4, 1.1], [8, 1.8], [12, 2.6]); put('borderC', bo, z < 3 ? 1 : 2.2); put('border', bo); put('disputed', bo, 0, 0, 1); put('state', st(z, [2.5, 0], [4, .7], [8, 1.2], [12, 1.8]), 0, 0, z > 5 ? 1 : 0); put('runwayL', st(z, [9, 1], [11, 3], [14, 18], [17, 130])); put('taxiL', st(z, [11, .5], [14, 6], [17, 46]));
+  put('bridgeS', 0); const bo = st(z, [0, .5], [3, .7], [5, 1], [8, 1.6], [12, 2.4]); put('borderC', bo, st(z, [0, .4], [4, .9], [7, 2])); put('border', bo); put('disputed', bo, 0, 0, 1); put('state', st(z, [3, 0], [5, .8], [8, 1.2], [12, 1.8]), 0, 0, z > 5 ? 1 : 0); put('runwayL', st(z, [9, 1], [11, 3], [14, 18], [17, 130])); put('taxiL', st(z, [11, .5], [14, 6], [17, 46]));
   const r = st(z, [10, 4], [13, 5.5], [15, 8], [18, 16]);
   put('route', r); put('route1', r); put('route2', r); put('route3', r); put('done', r); put('routeC', r, 3.4); put('alt', r * .85); put('altC', r * .85, 2.4); put('walk', r * .8, 0, 0, 8);
   const tr = st(z, [10, 1.1], [12, 1.7], [14, 2.6], [16, 4], [18, 7]); for (const i of [0, 1, 2, 3]) put('tr' + i, tr * (i > 1 ? 1.25 : i ? 1 : .7)), put('reach' + i, st(z, [10, 1.2], [13, 2.4], [15, 5], [17, 9]));

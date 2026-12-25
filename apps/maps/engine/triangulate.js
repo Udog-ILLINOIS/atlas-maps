@@ -167,3 +167,19 @@ export function triangulate(rings, out, base = 0) {
   }
   return out;
 }
+
+/** Fallback for rings that cross or touch each other (heavily simplified coasts): cut the area into trapezoids between the
+ *  y values of all vertices, inside = odd number of edges to the left. Any input works. Returns flat x,y triples of triangles. */
+export function trapezoids(rings) {
+  const E = [], ys = new Set();
+  for (const r of rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const x0 = r[j], y0 = r[j + 1], x1 = r[i], y1 = r[i + 1]; ys.add(y1); if (y0 !== y1) E.push(y0 < y1 ? [x0, y0, x1, y1] : [x1, y1, x0, y0]); }
+  E.sort((a, b) => a[1] - b[1]); const Y = [...ys].sort((a, b) => a - b), at = (e, y) => e[0] + (e[2] - e[0]) * (y - e[1]) / (e[3] - e[1]), out = []; let act = [], k = 0, open = [];
+  const close = (o, y) => { const [l, r, y0] = o, a = at(l, y0), b = at(r, y0), c = at(l, y), d = at(r, y); out.push(a, y0, b, y0, d, y, a, y0, d, y, c, y); };
+  for (let i = 0; i + 1 < Y.length; i++) {
+    const y = Y[i], m = (y + Y[i + 1]) / 2; act = act.filter(e => e[3] > y); while (k < E.length && E[k][1] <= y) { if (E[k][3] > y) act.push(E[k]); k++; }
+    act.sort((a, b) => at(a, m) - at(b, m)); const next = [];
+    for (let j = 0; j + 1 < act.length; j += 2) { const o = open.find(q => q[0] === act[j] && q[1] === act[j + 1]); next.push(o || [act[j], act[j + 1], y]); }
+    for (const o of open) if (!next.includes(o)) close(o, y); open = next;
+  }
+  for (const o of open) close(o, Y[Y.length - 1]); return out;
+}

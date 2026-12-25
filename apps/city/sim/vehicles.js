@@ -119,7 +119,7 @@ export class VehicleSys {
   walls(v) {
     const t = v._t, polys = this.sim.env.polysNear(v, t.rad + 1.5); if (!polys.length) return;
     const r = t.width / 2 + 0.02, ext = t.length / 2 - r, sh = Math.sin(v.heading), ch = Math.cos(v.heading), n = t.length > 6 ? 5 : 3;
-    for (let i = 0; i < n; i++) { const o = ext * (1 - (2 * i) / (n - 1)), cx = v.x + sh * o, cz = v.z - ch * o; if (this.sim.env.pushCircle(polys, cx, cz, r, v.y, v.y + t.height, _c)) this.hitStatic(v, _c); }
+    for (let i = 0; i < n; i++) { const o = ext * (1 - (2 * i) / (n - 1)), cx = v.x + sh * o, cz = v.z - ch * o; if (this.sim.env.pushCircle(polys, cx, cz, r, v.y, v.y + Math.min(t.height, 2.4) /* mapped clearances are rough: no invisible height limit for trucks */, _c)) this.hitStatic(v, _c); }
   }
   hitStatic(v, c, give = 1) {
     v.x += c.nx * c.pen; v.z += c.nz * c.pen; const t = v._t, rx = c.x - v.x, rz = c.z - v.z;

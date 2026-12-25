@@ -19,12 +19,28 @@ const now = () => (globalThis.performance ? performance.now() : 0);
 const NOINPUT = {};
 
 export class Sim {
-  constructor({ graph, colliders, water, ground, seed = 1, difficulty = 'normal', start = 'marisol', at = null, story = true, time = 9.5 * 3600 }) {
+  constructor({ graph, colliders, water, ground, seed = 1, difficulty = 'normal', start = 'marisol', at = null, story = true, live = graph.live === true, time = 9.5 * 3600 }) {
+    this.live = live; if (live) story = false;
     this.rng = new RNG(seed); this.seed = seed; this.t = 0; this.tick = 0; this.nextId = 1; this.god = false; this.quiet = false; this.warp = 0; this.playerVehicle = null; this.lastCar = null; this.night = false; this.profile = false; this.prof = {}; this.noPatrol = false; this.roadUsers = []; this._waitGround = 0;
     this.state = { t: 0, time, day: 1, weather: 'clear', wet: 0, difficulty, player: null, protagonists: [], vehicles: [], peds: [], projectiles: [], pickups: [], heli: null, blocks: [], signals: [], wanted: { stars: 0, state: 'clear', style: 'none', heat: 0, searchArea: null, timer: 0, timerMax: 0, hidden: true, outside: false, arrest: 0, known: { face: false, outfit: false, vehicle: false, weapon: false, partner: false, cctv: false }, knownVehicle: null, knownOutfit: null, zones: [] }, prompt: null, mission: null, jobs: [], blips: [], stores: [], shop: null, feed: [], stats: { crimes: 0, cash: 0, distance: 0, cars: 0, shots: 0, hits: 0, kills: 0, busted: 0, wasted: 0, missions: 0, robberies: 0, collectibles: 0, collectiblesTotal: 0, topSpeed: 0, nearMisses: 0, escapes: 0, maxStars: 0 }, fade: 0, flash: 0, cam: null, events: [] };
     this.stats = this.state.stats; this.setDifficulty(difficulty);
     this.env = new Env(this, { colliders, water, ground }); this.net = new RoadNet(graph, this.env.ground); this.vehicles = new VehicleSys(this); this.vehicles.types = TYPES; this.traffic = new Traffic(this); this.peds = new Peds(this); this.phone = new Phone(this); this.player = new Player(this); this.police = new Police(this); this.places = new Places(this); this.loops = new Loops(this, story);
-    if (start === 'dex') this.state.player = this.state.protagonists[1]; const h = at ?? this.places.start(); for (const p of this.state.protagonists) { p.x = h.x; p.z = h.z; p.heading = h.heading; } this.teleport(h.x, h.z, h.heading); this.loops.begin();
+    if (start === 'dex') this.state.player = this.state.protagonists[1]; const h = live ? this.kerbside(at ?? { x: 0, z: 0 }) : at ?? this.places.start(); for (const p of this.state.protagonists) { p.x = h.x; p.z = h.z; p.heading = h.heading; } this.teleport(h.x, h.z, h.heading); if (live) { this.player.board(this.state.player, this.vehicles.create('sedan', h.x, h.z, h.heading, this.state.player.y)); this.playerVehicle._stolen = true; this.setPlaces(null); } this.loops.begin();
+  }
+  /** Nearest drivable lane to a point (any street before a yard or a motorway), heading kept if it can be. */
+  kerbside(at) {
+    const n = {}, N = this.net; let ok = false; for (let r = 60; r < 6000 && !ok; r *= 2.5) { let bd = 1e9, be = -1; for (const e of N.edgesNear(at.x, at.z, r)) { const c = N.cls[e]; if (c < 2 || c > 5 || N.g.edgeLevel[e] || N.g.edgeLen[e] < 30) continue; const p = N.geom(e), m = (p.length >> 2) << 1, d = Math.hypot(p[m] - at.x, p[m + 1] - at.z); if (d < bd) { bd = d; be = e; } } if (N.nearest(at.x, at.z, r, n, at.heading ?? null, 5, 0) && N.cls[n.edge] >= 2 && N.g.edgeLen[n.edge] > 24) ok = true; else if (be >= 0) { n.edge = be; n.x = N.geom(be)[0]; n.z = N.geom(be)[1]; ok = true; } }
+    if (!ok) return { x: at.x, z: at.z, heading: at.heading ?? 0 }; const L = N.lane(n.edge, N.lanes(n.edge) - 1), m = { seg: 0 }; let bs = L.len / 2, bd = 1e18; for (let s = Math.min(4, L.len / 2); s < L.len - 3; s += 2) { L.at(s, m); const d = (m.px - at.x) ** 2 + (m.pz - at.z) ** 2; if (d < bd) { bd = d; bs = s; } } m.seg = 0; L.at(bs, m); return { x: m.px, z: m.pz, heading: m.ph };
+  }
+  /** Free roam: the places of this neighbourhood. A list [{kind,name,x,z}] replaces the made-up ones. */
+  setPlaces(list) { const p = this.state.player, ch = list ? this.places.set(list) : this.places.renew(p.x, p.z); if (ch) this.loops.sync(); return this.places.all.length; }
+  /** Call right after LiveGraph.adopt(snapshot), in the same turn, with what it returned. Whatever stands on a changed road is let go of first. */
+  growRoads(patch) {
+    const D = patch.dirty, T = this.traffic, P = this.peds, pl = this.state.player, hit = (p) => p && (D.has(p.edge) || (p.to && D.has(p.to.edge)) || (p.from && D.has(p.from.edge)));
+    let moved = 0; for (const n of T.cars.slice()) { if (n.plan.some((e) => D.has(e))) { n.drv = null; n.plan.length = 0; } if (n.state !== 'rail') continue; if (!(hit(n.path) || hit(n.old) || n.q.some(hit) || n.held.some(hit))) continue; moved++; const d = dist(n.v.x, n.v.z, pl.x, pl.z); if (n.v._mission || this.visible(n.v.x, n.v.z, d, 330)) T.knock(n.v); else T.despawn(n); }
+    for (let i = P.list.length - 1; i >= 0; i--) { const p = P.list[i]; if (!(p._w && D.has(p._w.e)) && !(p._next && D.has(p._next.w.e)) && !(p._crossE >= 0 && D.has(p._crossE))) continue; p._next = null; p._crossE = -1; p._w = null; if (p.kind === 'civ' && !p._keep && !this.visible(p.x, p.z, dist(p.x, p.z, pl.x, pl.z), 230)) P.removeIdx(i); else p._re = true; }
+    this.net.grow(D); T.cx = P.cx = 1e9; this.places._flat?.clear(); for (const p of P.list) if (p._re) { p._re = false; if (p._st === 'walk' || p._st === 'wait' || p._st === 'link' || p._st === 'cross' || p._st === 'join') P.toWalk(p); }
+    for (const q of this.places.all) if (D.has(q.edge)) { const s = this.places.kerb(q.x, q.z, 5, 140); if (s) q.edge = s.edge; } this.state.signals.length = 0; T.refreshEdges(pl.x, pl.z); this.setPlaces(null); this.grown = (this.grown ?? 0) + 1; return moved;
   }
   setDifficulty(d) { this.diff = DIFF[d] ?? DIFF.normal; this.state.difficulty = d in DIFF ? d : 'normal'; }
   emit(type, data) { const E = this.state.events; if (E.length >= 256) E.splice(0, 64); const e = data ?? {}; e.type = type; e.t = this.t; E.push(e); }
@@ -56,7 +72,7 @@ export class Sim {
   buy(id) { return this.loops.buy(id); }
   startJob(id) { return this.loops.startJob(id); }
   abortMission() { return this.loops.abort('Dropped'); }
-  switchTo(i) { return this.player.switchTo(i); }
+  switchTo(i) { if (this.live) return false; return this.player.switchTo(i); }
   callCar() { return this.loops.callCar(); }
 
   step(dt, input = NOINPUT) {

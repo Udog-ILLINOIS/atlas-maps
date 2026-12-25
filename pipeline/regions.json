@@ -1,5 +1,6 @@
 {
  "miami":  {"name":"Miami","country":"US","bbox":[-80.290,25.700,-80.110,25.870],"lon0":-80.2,"lat0":25.785,"center":[-80.17,25.7815],"zoom":12.85,"drive":"right","units":"mi","tz":"America/New_York"},
+ "chicago":{"name":"Chicago","country":"US","bbox":[-87.750,41.780,-87.560,42.055],"core":[-87.72,41.86,-87.60,41.99],"lon0":-87.65,"lat0":41.9,"center":[-87.652,41.942],"zoom":13,"drive":"right","units":"mi","tz":"America/Chicago","city":"Chicago","region":"IL"},
  "newyork":{"name":"New York","country":"US","bbox":[-74.025,40.690,-73.925,40.815],"lon0":-73.975,"lat0":40.75,"center":[-73.982,40.752],"zoom":12.7,"drive":"right","units":"mi","tz":"America/New_York"},
  "london": {"name":"London","country":"GB","bbox":[-0.200,51.475,-0.010,51.548],"lon0":-0.105,"lat0":51.51,"center":[-0.115,51.509],"zoom":12.9,"drive":"left","units":"mi-yd","tz":"Europe/London"},
  "tokyo":  {"name":"Tokyo","country":"JP","bbox":[139.688,35.625,139.815,35.730],"lon0":139.75,"lat0":35.68,"center":[139.752,35.680],"zoom":12.6,"drive":"left","units":"km","tz":"Asia/Tokyo"}

@@ -77,9 +77,11 @@ function polys(geom, f) {
 }
 
 // ---------- districts: what a neighbourhood looks like (our reading of public geography) ----------
-export const D = { HOUSES: 0, DECO: 1, DOWNTOWN: 2, EDGE: 3, ARTS: 4, HAVANA: 5, LITTLEHAITI: 6, INDUSTRY: 7, BEACHN: 8, PORT: 9, ISLAND: 10, GROVE: 11 };
+export const D = { HOUSES: 0, DECO: 1, DOWNTOWN: 2, EDGE: 3, ARTS: 4, HAVANA: 5, LITTLEHAITI: 6, INDUSTRY: 7, BEACHN: 8, PORT: 9, ISLAND: 10, GROVE: 11, FLATS: 12 };
+/** Outside Miami the look comes from the map data (live/tiles.js): { climate, wall, district(lon, lat) }. null = our Miami table. */
+let LOOK = null; export const setLook = v => { LOOK = v; }; export const look = () => LOOK;
 export function district(x, z) {
-  const [lon, lat] = fromLocal(x, -z);
+  const [lon, lat] = fromLocal(x, -z); if (LOOK) return LOOK.district(lon, lat);
   if (lon > -80.1465) { if (lat < 25.7985 && lat > 25.757 && lon > -80.1435) return D.DECO; if (lat < 25.757) return D.ISLAND; return D.BEACHN; }
   if (lon > -80.1835 && lat > 25.763 && lat < 25.7815 && lon < -80.15) return D.PORT;
   if (lon > -80.1835 && lat > 25.7815) return D.ISLAND;
@@ -382,24 +384,27 @@ export class PhysIndex {
   }
 }
 
+const MAIN = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
+/** Where the tiles hold no traffic lights: junctions of two differently named main streets. */
+export function guessSignals(solved) { const out = []; for (const J of solved.joints) { const n = new Set(); let dx = 0, dz = 0; for (const [r, k, d] of J.arms) if (MAIN.has(r.kind) && !r.link) { n.add(r.name || r.kind); const x = r.pts[2 * (k + d)] - J.x, z = r.pts[2 * (k + d) + 1] - J.z, l = Math.hypot(x, z) || 1; dx = Math.max(dx, Math.abs(x / l)); dz = Math.max(dz, Math.abs(z / l)); } if (n.size > 1 && dx > .4 && dz > .4) out.push({ x: J.x, z: J.z }); } return out; }
 /** Loads tiles and derives cells. `read(path)` returns an ArrayBuffer (core/load.js loadBin by default). */
 export class WorldData {
-  constructor({ read, keep = 24, run } = {}) { this.run = run || drain; this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
+  constructor({ read, keep = 24, run, tile } = {}) { this.src = tile; this.run = run || drain; this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
   get colliders() { return this.phys.colliders; } get water() { return this.phys.water; } get ground() { return this.phys.ground; }
-  async init() { if (!this.read) { const m = await import('../../../core/load.js'); this.read = m.loadBin; } if (!this.index) { const m = await import('../../../core/load.js'); try { this.index = new Set((await m.loadJSON('tiles/index.json')).tiles); } catch { this.index = null; } } return this; }
+  async init() { if (this.src) return this; if (!this.read) { const m = await import('../../../core/load.js'); this.read = m.loadBin; } if (!this.index) { const m = await import('../../../core/load.js'); try { this.index = new Set((await m.loadJSON('tiles/index.json')).tiles); } catch { this.index = null; } } return this; }
   async rawTile(tx, ty) {
     const k = tx + '/' + ty; let p = this.raw.get(k); if (p) { this.raw.delete(k); this.raw.set(k, p); return p; }
-    p = (async () => { let buf = null; const path = `tiles/${TZ}/${k}`; if (!this.index || this.index.has(`${TZ}/${k}`)) try { buf = await this.read(path + '.bin'); } catch { /* outside the data area: open sea */ } return parseTile(buf, tx, ty); })();
-    this.raw.set(k, p); if (this.raw.size > this.keep) this.raw.delete(this.raw.keys().next().value); return p;
+    p = this.src ? this.src(tx, ty) : (async () => { let buf = null; const path = `tiles/${TZ}/${k}`; if (!this.index || this.index.has(`${TZ}/${k}`)) try { buf = await this.read(path + '.bin'); } catch { /* outside the data area: open sea */ } return parseTile(buf, tx, ty); })();
+    p.catch?.(() => this.raw.delete(k)); this.raw.set(k, p); if (this.raw.size > this.keep) this.raw.delete(this.raw.keys().next().value); return p;
   }
   /** Tile with its neighbours, elevation solved. */
   async tile(tx, ty) {
     const k = tx + '/' + ty; let p = this.done.get(k); if (p) { this.done.delete(k); this.done.set(k, p); return p; }
     p = (async () => {
       const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around };
-      T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); T.parapets = await this.run(buildParapetsG(T.solved)); return T;
+      T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); if (T.tile.live) T.signals = guessSignals(T.solved); T.parapets = await this.run(buildParapetsG(T.solved)); return T;
     })();
-    this.done.set(k, p); if (this.done.size > 6) this.done.delete(this.done.keys().next().value); return p;
+    p.catch(() => this.done.delete(k)); this.done.set(k, p); if (this.done.size > 6) this.done.delete(this.done.keys().next().value); return p;
   }
   async cell(cx, cy) { const T = await this.tile(cx >> 3, cy >> 3); return buildCellPhys(cx, cy, T); }
   /** Make physics available within r metres of a point. */

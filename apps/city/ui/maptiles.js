@@ -1,7 +1,8 @@
 // Draws vector tiles into 512 px bitmaps. Runs in map-worker.js, or on the page when workers are not allowed.
 import { decodeTile } from '../../../core/mvt.js';
 import { loadBin, loadJSON, setBase } from '../../../core/load.js';
-import { tileToLocal } from '../../../core/geo.js';
+import { tileToLocal, setOrigin, lonLatToTile, worldToLonLat } from '../../../core/geo.js';
+import { translate } from '../../maps/engine/omt.js';
 export { setBase };
 export const PX = 512;
 export const C = {
@@ -13,15 +14,22 @@ const LU = { park: 'green', grass: 'green', garden: 'green', golf: 'pitch', ceme
 const RK = ['service', 'residential', 'tertiary', 'secondary', 'primary', 'trunk', 'motorway'];
 const MINPX = { service: 0, residential: 0.7, tertiary: 1.1, secondary: 1.5, primary: 1.9, trunk: 2.2, motorway: 2.6 };
 const DEFW = { service: 4, residential: 7, tertiary: 9, secondary: 11, primary: 13, trunk: 13, motorway: 14 };
-let index; const cache = new Map();
+let index, live = null; const cache = new Map();
+/** Draw the live planet instead of our own Miami tiles; also moves the metric frame. */
+export function setLive(o) { live = o.live; setOrigin(...o.origin); cache.clear(); }
+export async function liveTile(tpl, z, x, y) { const r = await fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { credentials: 'omit' }); if (r.status === 404 || r.status === 204) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return new Uint8Array(await r.arrayBuffer()); }
 
 async function tile(z, x, y) {
   const k = `${z}/${x}/${y}`; let t = cache.get(k);
   if (t) { cache.delete(k); cache.set(k, t); return t; }
   t = (async () => {
-    index ??= loadJSON('tiles/index.json').then(j => new Set(j.tiles)).catch(() => null);
-    const has = await index; if (has && !has.has(k)) return null;
-    let d; try { d = decodeTile(new Uint8Array(await loadBin(`tiles/${k}.bin`))); } catch { return null; }
+    let d;
+    if (live) { const b = await liveTile(live.tpl, z, x, y); if (!b) return null; d = translate(decodeTile(b), z); delete d.live; }
+    else {
+      index ??= loadJSON('tiles/index.json').then(j => new Set(j.tiles)).catch(() => null);
+      const has = await index; if (has && !has.has(k)) return null;
+      try { d = decodeTile(new Uint8Array(await loadBin(`tiles/${k}.bin`))); } catch { return null; }
+    }
     for (const n in d) for (const f of d[n].features) {
       let a = 1e9, b = 1e9, c = -1e9, e = -1e9;
       for (const r of f.geom) for (let i = 0; i < r.length; i += 2) { const X = r[i], Y = r[i + 1]; if (X < a) a = X; if (X > c) c = X; if (Y < b) b = Y; if (Y > e) e = Y; }
@@ -29,7 +37,7 @@ async function tile(z, x, y) {
     }
     return d;
   })();
-  cache.set(k, t); if (cache.size > 40) cache.delete(cache.keys().next().value);
+  cache.set(k, t); t.catch(() => cache.delete(k)); if (cache.size > 40) cache.delete(cache.keys().next().value);
   return t;
 }
 
@@ -54,7 +62,8 @@ export async function renderTile(z, x, y, makeCanvas) {
   });
   const path = (f, s, ox, oy, close) => { for (const r of f.geom) { g.moveTo(r[0] * s + ox, r[1] * s + oy); for (let i = 2; i < r.length; i += 2) g.lineTo(r[i] * s + ox, r[i + 1] * s + oy); if (close) g.closePath(); } };
   const fill = (layer, col, only0) => { each(layer, (f, s, ox, oy) => { const c = col(f.props); if (!c) return; g.fillStyle = c; g.beginPath(); path(f, s, ox, oy, true); g.fill('evenodd'); }, only0); };
-  fill('earth', () => C.land); fill('landuse', p => C[LU[p.kind]]); fill('water', () => C.water);
+  if (live) { if (tiles[0]) { g.fillStyle = C.land; g.fillRect(0, 0, PX, PX); } } else fill('earth', () => C.land); // the live schema maps water, not land
+  fill('landuse', p => C[LU[p.kind]]); fill('water', () => C.water);
   each('waterway', (f, s, ox, oy) => { g.strokeStyle = C.water; g.lineWidth = Math.max(1, 8 / mPerPx); g.beginPath(); path(f, s, ox, oy); g.stroke(); });
   if (z >= 15) { // taller buildings get a lighter top, so towers are readable as landmarks
     each('buildings', (f, s, ox, oy) => { if (z === 15 && (f.bb[2] - f.bb[0]) * s < 4) return; const h = f.props.h || 4; g.fillStyle = h > 45 ? '#5d8a84' : h > 18 ? C.buildingTop : C.building; g.beginPath(); path(f, s, ox, oy, true); g.fill('evenodd'); if (z >= 17) { g.strokeStyle = '#1d3f42'; g.lineWidth = 1.2; g.stroke(); } }, false);
@@ -75,6 +84,8 @@ export async function renderTile(z, x, y, makeCanvas) {
     for (const [w, a] of byW) { g.strokeStyle = pass ? C[RK[r]] : C.casing; g.lineWidth = pass ? w : w + (z >= 16 ? 3 : 1.5); g.beginPath(); for (const e of a) path(...e); g.stroke(); }
   });
   const loc = tileToLocal(z, x, y, PX);
+  if (live) for (const l of groups) l.length = 0; // there the names travel in a layer of their own
+  if (live) each('roadnames', (f, s, ox, oy) => { const r = RK.indexOf(f.props.kind); if (r >= 0) groups[r].push([f, s, ox, oy]); });
   if (z >= 12) for (let r = z >= 15 ? 1 : z >= 14 ? 3 : 4; r < RK.length; r++) for (const [f, s, ox, oy] of groups[r]) {
     if (!f.props.name) continue;
     let best = 0, b = null; for (const q of f.geom) for (let i = 2; i < q.length; i += 2) { const dx = (q[i] - q[i - 2]) * s, dy = (q[i + 1] - q[i - 1]) * s, l = Math.hypot(dx, dy), mx = (q[i] + q[i - 2]) / 2 * s + ox, my = (q[i + 1] + q[i - 1]) / 2 * s + oy; if (l > best && mx >= 0 && my >= 0 && mx < PX && my < PX) { best = l; b = [mx, my, Math.atan2(dy, dx)]; } }
@@ -82,6 +93,16 @@ export async function renderTile(z, x, y, makeCanvas) {
   }
   each('places', (f, s, ox, oy) => { const X = f.geom[0][0] * s + ox, Y = f.geom[0][1] * s + oy; if (X < 0 || Y < 0 || X >= PX || Y >= PX) return; const [e, no] = loc(X, Y); labels.push({ t: 'place', name: f.props.name, kind: f.props.kind, rank: f.props.rank ?? 500, e, n: no }); });
   return { canvas: cv, labels };
+}
+/** Live only: neighbourhood names and places within one z14 tile of a point. */
+export async function around(lon, lat) {
+  const [cx, cy] = lonLatToTile(lon, lat, 14), hoods = new Map(), pois = [];
+  await Promise.all([-1, 0, 1].flatMap(j => [-1, 0, 1].map(async i => {
+    const x = cx + i, y = cy + j, t = await tile(14, x, y); if (!t) return; const loc = tileToLocal(14, x, y, 1);
+    for (const f of t.places?.features || []) { const E = t.places.extent, k = f.props.kind, u = f.geom[0][0] / E, v = f.geom[0][1] / E; if (!/suburb|neighbourhood|village|town|hamlet|city/.test(k) || u < 0 || v < 0 || u >= 1 || v >= 1) continue; const [e, n] = loc(u, v); hoods.set(f.props.name, { name: f.props.name, kind: k, e, n }); }
+    for (const f of t.pois?.features || []) { const E = t.pois.extent, u = f.geom[0][0] / E, v = f.geom[0][1] / E; if (u < 0 || v < 0 || u >= 1 || v >= 1) continue; const [lo, la] = worldToLonLat((x + u) / 16384, (y + v) / 16384); pois.push({ cat: String(f.props.cat), lon: lo, lat: la }); }
+  })));
+  pois.sort((a, b) => a.lon - b.lon || a.lat - b.lat); return { hoods: [...hoods.values()], pois };
 }
 export async function allPlaces() {
   const out = new Map();

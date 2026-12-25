@@ -1,8 +1,9 @@
 // Signed distance field glyphs made at run time: draw with canvas 2D, exact Euclidean distance transform
 // (Felzenszwalb and Huttenlocher), pack in shelves.
 import { ICON, GROUP, CAT } from './icons.js';
-const PX = 40, PAD = 12, INF = 1e20, W = 2048, H = 1024;
-const f = new Float64Array(256), d = new Float64Array(256), v = new Int32Array(256), zz = new Float64Array(257);
+import { COMPLEX } from './omt.js';
+const PX = 40, PAD = 12, INF = 1e20, W = 2048, H = 2048;
+const f = new Float64Array(1024), d = new Float64Array(1024), v = new Int32Array(1024), zz = new Float64Array(1025);
 function edt1(g, o, s, n) {
   for (let q = 0; q < n; q++) f[q] = g[o + q * s];
   let k = 0; v[0] = 0; zz[0] = -INF; zz[1] = INF;
@@ -14,16 +15,16 @@ export class Glyphs {
   constructor() {
     this.px = PX; this.pad = PAD; this.W = W; this.H = H; this.data = new Uint8Array(W * H); this.map = [new Map(), new Map()]; this.dirty = null; this.x = 0; this.y = 0; this.row = 0; this.ms = 0;
     this.fonts = [`600 ${PX}px Overpass, "Helvetica Neue", Arial, sans-serif`, `800 ${PX}px Overpass, "Helvetica Neue", Arial, sans-serif`];
-    this.c = document.createElement('canvas'); this.c.width = 128; this.c.height = 96; this.g = this.c.getContext('2d', { willReadFrequently: true }); this.asc = 34; this.h = 46 + 2 * PAD;
+    this.c = document.createElement('canvas'); this.c.width = 1000; this.c.height = 96; this.g = this.c.getContext('2d', { willReadFrequently: true }); this.asc = 34; this.h = 46 + 2 * PAD;
   }
   get(font, ch) {
     let e = this.map[font].get(ch); if (e) return e; const t0 = performance.now(), g = this.g; g.font = this.fonts[font]; g.textBaseline = 'alphabetic';
-    const adv = g.measureText(ch).width, w = Math.min(120, Math.ceil(adv) + 2 * PAD + 4), h = this.h;
+    const adv = g.measureText(ch).width, w = Math.min(980, Math.ceil(adv) + 2 * PAD + 4), h = this.h;
     e = { adv, x: 0, y: 0, w, h };
     if (ch !== ' ') {
       if (this.x + w > W) { this.x = 0; this.y += h; } if (this.y + h > H) { this.map = [new Map(), new Map()]; this.x = this.y = 0; this.data.fill(0); this.reset = true; }
       e.x = this.x; e.y = this.y; this.x += w;
-      g.clearRect(0, 0, 128, 96); g.fillStyle = '#000'; g.fillText(ch, PAD + 2, PAD + this.asc);
+      g.clearRect(0, 0, 1000, 96); g.fillStyle = '#000'; g.fillText(ch, PAD + 2, PAD + this.asc);
       const im = g.getImageData(0, 0, w, h).data, n = w * h, out = new Float64Array(n), inn = new Float64Array(n);
       for (let i = 0; i < n; i++) { const a = im[i * 4 + 3] / 255; out[i] = a === 1 ? 0 : a === 0 ? INF : Math.max(0, .5 - a) ** 2; inn[i] = a === 1 ? INF : a === 0 ? 0 : Math.max(0, a - .5) ** 2; }
       edt(out, w, h); edt(inn, w, h);
@@ -32,7 +33,9 @@ export class Glyphs {
     }
     this.map[font].set(ch, e); this.ms += performance.now() - t0; return e;
   }
-  width(font, s) { let w = 0; for (const c of s) w += this.get(font, c).adv; return w; }
+  /** units that can be drawn on their own: letters, or the whole text where letters join, stack or run right to left */
+  parts(s) { return COMPLEX.test(s) ? [s] : s; }
+  width(font, s) { let w = 0; for (const c of this.parts(s)) w += this.get(font, c).adv; return w; }
 }
 // Icon and road shield sprites
 export class Sprites {
@@ -43,6 +46,10 @@ export class Sprites {
     g.save(); g.translate(s.x, s.y); g.scale(this.dpr, this.dpr); g.lineCap = g.lineJoin = 'round';
     g.beginPath(); g.roundRect(1.6, 1.6, 18.8, 18.8, 6.2); g.fillStyle = dk ? '#12152a' : '#ffffff'; g.fill(); g.beginPath(); g.roundRect(2.9, 2.9, 16.2, 16.2, 5); g.fillStyle = q[dk ? 1 : 0]; g.fill();
     g.translate(4.9, 4.9); g.scale(12.2 / 24, 12.2 / 24); g.strokeStyle = '#fff'; g.lineWidth = 2.5; g.stroke(new Path2D(ICON[icon] || ICON.dot)); g.restore(); this.map.set(k, s); return s;
+  }
+  dot(theme, cap) {
+    const k = 'dot' + theme + (cap ? 1 : 0); let s = this.map.get(k); if (s) return s; const S = 12, g = this.g, dk = theme === 'dark'; s = this.slot(S, S); g.save(); g.translate(s.x, s.y); g.scale(this.dpr, this.dpr);
+    g.beginPath(); if (cap) g.roundRect(1.6, 1.6, 8.8, 8.8, 2); else g.arc(6, 6, 3.7, 0, 7); g.fillStyle = dk ? '#141729' : '#2b2440'; g.fill(); g.beginPath(); if (cap) g.roundRect(3.4, 3.4, 5.2, 5.2, 1); else g.arc(6, 6, 2.1, 0, 7); g.fillStyle = '#fff'; g.fill(); g.restore(); this.map.set(k, s); return s;
   }
   shield(key) {
     let s = this.map.get(key); if (s) return s; const [t, n] = key.split('|'), g = this.g; const w = Math.max(20, 9 + n.length * 7.2), h = 20; s = this.slot(w, h);

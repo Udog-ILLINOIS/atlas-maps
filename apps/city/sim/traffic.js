@@ -135,7 +135,7 @@ export class Traffic {
   }
   tryDodge(n, o) { // go round a stationary obstruction when the other side is free
     const p = n.path; if (p.kind !== 0) return; const rev = this.net.g.edgeReverse[p.edge], need = (o._t.width + n.v._t.width) / 2 + 0.6, ch = Math.cos(n.ph), sh = Math.sin(n.ph), lat = (o.x - n.px) * ch + (o.z - n.pz) * sh, l = lat - need, r = lat + need; let t = Math.abs(l) < Math.abs(r) ? l : r; if (Math.abs(t) > 3.8) t = t === l ? r : l; if (Math.abs(t) > 3.8) return;
-    if (t < -1 && rev >= 0 && p.lane === 0) { const L = this.net.lane(rev, 0).cars; for (const m of L) if (dist(m.px, m.pz, n.px, n.pz) < 45) return; }
+    if (t * this.net.sd < -1 && rev >= 0 && p.lane === 0) { const L = this.net.lane(rev, 0).cars; for (const m of L) if (dist(m.px, m.pz, n.px, n.pz) < 45) return; }
     for (const m of this.sim.vehicles.loose) if (m !== o && m !== n.v && dist(m.x, m.z, o.x + ch * (t - lat), o.z + sh * (t - lat)) < 3.5) return;
     n.latT = t; n.dodge = 5; n.block = 0;
   }
@@ -149,7 +149,7 @@ export class Traffic {
       else if (s < 40 && this.feeding(q)) continue;
       if (mine < -2.5) continue; const gain = mine - cur + 0.15 * Math.min(0, theirs); if (gain > best) { best = gain; bl = q; bf = theirs; }
     }
-    if (!bl) return; this.stats.laneChanges++; this.stats.maxFollowerBrake = Math.max(this.stats.maxFollowerBrake, -bf); const d = bl.lane - p.lane, s = (n.s / p.len) * bl.len; this.leave(n); n.old = p; n.path = bl; n.s = s; n.seg = 0; n.lat = this.net.laneOffset(p.edge, p.lane) - this.net.laneOffset(p.edge, bl.lane); n.latT = 0; n.q.length = 0; this.insert(n); this.extend(n); n.v.indicator = d; n.laneT = 2.5;
+    if (!bl) return; this.stats.laneChanges++; this.stats.maxFollowerBrake = Math.max(this.stats.maxFollowerBrake, -bf); const d = bl.lane - p.lane, s = (n.s / p.len) * bl.len; this.leave(n); n.old = p; n.path = bl; n.s = s; n.seg = 0; n.lat = this.net.laneOffset(p.edge, p.lane) - this.net.laneOffset(p.edge, bl.lane); n.latT = 0; n.q.length = 0; this.insert(n); this.extend(n); n.v.indicator = d * this.net.sd; n.laneT = 2.5;
   }
   feeding(q) { // is a car on a connector that ends in lane q?
     const net = this.net, u = net.g.edgeFrom[q.edge]; for (let i = net.firstIn[u]; i < net.firstIn[u + 1]; i++) { const ls = net._lanes[net.inEdges[i]]; if (ls) for (let l = 0; l < ls.length; l++) { const nx = ls[l]?.next; if (nx) for (let k = 0; k < nx.length; k++) if (nx[k].to === q && nx[k].resv > 0) return true; } } return false;
@@ -175,7 +175,7 @@ export class Traffic {
     if (n.red && n.spd < 0.3) n.stopRed = true;
     for (let i = 0; i < n.held.length; i++) if (n.heldAt[i] <= n.odo) { n.held[i].resv--; for (let k = i; k < n.held.length - 1; k++) { n.held[k] = n.held[k + 1]; n.heldAt[k] = n.heldAt[k + 1]; } n.held.length--; n.heldAt.length--; i--; }
     if (n.dodge > 0 && (n.dodge -= dt) <= 0) n.latT = 0; if (n.lat !== n.latT) n.lat = approach(n.lat, n.latT, (n.dodge > 0 || n.hit ? 0.5 + n.spd * 0.5 : Math.min(1.7, 0.1 + n.spd * 0.22)) * dt);
-    if (n.laneT > 0) { n.laneT -= dt; if (n.laneT <= 0) v.indicator = 0; } else { const c = n.path.kind === 1 ? n.path : n.path.len - n.s < 35 ? n.q[0] : null; v.indicator = c && (c.turn === 1 || c.turn === -1) ? c.turn : 0; }
+    if (n.laneT > 0) { n.laneT -= dt; if (n.laneT <= 0) v.indicator = 0; } else { const c = n.path.kind === 1 ? n.path : n.path.len - n.s < 35 ? n.q[0] : null; v.indicator = c && (c.turn === 1 || c.turn === -1) ? c.turn * net.sd : 0; }
     this.place(n, dt);
   }
 
@@ -234,7 +234,7 @@ export class Traffic {
       const e = E[(k + this.tick) % E.length], c = net.cls[e]; if (c < 4 || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const w = net.walk(e); if (!w || w.path.stale) continue; const p = w.path, n = Math.floor(p.len / 8);
       for (let j = 1; j < n && L.length < 34; j++) {
         const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > 13 || this.spots.has(key)) continue; _p.seg = 0; p.at(j * 8, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
-        const X = _p.px - Math.cos(_p.ph) * 0.75, Z = _p.pz - Math.sin(_p.ph) * 0.75; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
+        const X = _p.px - Math.cos(_p.ph) * 0.75 * net.sd, Z = _p.pz - Math.sin(_p.ph) * 0.75 * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
         const v = V.create(PARK_TYPES[(h >>> 8) % 10], X, Z, _p.ph, _p.py); v._mode = PARKED; v._sleep = 99; v._spot = key; v._stay = true; this.spots.add(key); L.push(v); if (++made > (warp ? 99 : 3)) return;
       }
     }

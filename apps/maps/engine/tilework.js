@@ -2,7 +2,7 @@
 // thread (fallback, and the "no worker" ablation).
 import { loadBin, loader } from '../../../core/load.js';
 import { decodeTile } from '../../../core/mvt.js';
-import { triangulate, ringArea } from './triangulate.js';
+import { triangulate, trapezoids, ringArea } from './triangulate.js';
 import { translate } from './omt.js';
 import { F, FILL_ALIAS, L, CLASS, CLASSN } from './style.js';
 
@@ -30,11 +30,17 @@ const closeTrim = r => { const n = r.length; return n > 6 && r[0] === r[n - 2] &
 
 /** buf: tile bytes. src.kind 'live' = OpenMapTiles schema; src.hole = [x0,y0,x1,y1] world box where another source draws the buildings */
 export function buildTile(buf, z, x, y, src) {
-  const t0 = performance.now(), live = src?.kind === 'live', T = live ? translate(decodeTile(buf), z) : decodeTile(buf), t1 = performance.now(), low = z < 10; delete T.live;
+  const t0 = performance.now(), live = src?.kind === 'live' || !!src?.omt, T = live ? translate(decodeTile(buf), z) : decodeTile(buf), t1 = performance.now(), low = z < 10; delete T.live;
   const fv = new Buf(Int16Array, 8192), fi = [], unknown = {};
   const each = (l, f) => { const la = T[l]; if (la) for (const q of la.features) f(q, la.extent); };
-  const fill = (geom, s) => { for (let p of polys(geom)) { p = p.map(closeTrim); const base = fv.n >> 2; for (const r of p) { fv.need(r.length * 2); const a = fv.a; let n = fv.n; for (let i = 0; i < r.length; i += 2) { a[n++] = r[i]; a[n++] = r[i + 1]; a[n++] = s; a[n++] = 0; } fv.n = n; } triangulate(p, fi, base); } };
   let E = 4096; for (const k in T) { E = T[k].extent; break; }
+  const put = (r, s) => { fv.need(r.length * 2); const a = fv.a; let n = fv.n; for (let i = 0; i < r.length; i += 2) { a[n++] = r[i]; a[n++] = r[i + 1]; a[n++] = s; a[n++] = 0; } fv.n = n; };
+  const fill = (geom, s) => { for (let p of polys(geom)) {
+    p = p.map(closeTrim); const base = fv.n >> 2, i0 = fi.length; for (const r of p) put(r, s); triangulate(p, fi, base); if (p.length < 2 && p[0].length < 200) continue;
+    // simplified rings can cross each other; if the triangles do not add up to the area, take the slower method that always works
+    let A = 0, want = 0; const a = fv.a; for (const r of p) want += ringArea(r); for (let i = i0; i < fi.length; i += 3) { const u = fi[i] * 4, v = fi[i + 1] * 4, w = fi[i + 2] * 4; A += Math.abs((a[v] - a[u]) * (a[w + 1] - a[u + 1]) - (a[w] - a[u]) * (a[v + 1] - a[u + 1])) / 2; }
+    if (Math.abs(A - Math.abs(want)) > Math.max(E * E * .0004, Math.abs(want) * .004)) { fv.n = base * 4; fi.length = i0; const t = trapezoids(p); put(t, s); for (let i = 0; i < t.length / 2; i++) fi.push(base + i); }
+  } };
   // ---- line segments, bucketed by draw order then flattened
   const buckets = new Map();
   const seg = (ord, line, s, w, flags) => {
@@ -65,7 +71,7 @@ export function buildTile(buf, z, x, y, src) {
   // streamed tiles have water polygons and no land polygons: the glow is drawn over the water only (stencil), from the shore edges
   if (live) each('water', q => { if (!q.props.glow) return; for (const r of q.geom) { const m = r.length; if (m < 6) continue; if (q.props.kind !== 'sea' && Math.abs(ringArea(r)) < E * E * .0006) continue; let run = [];
     const flush = () => { if (run.length > 2) { seg(0, run, L.coast, 0, 0); seg(1, run, L.coast2, 0, 0); } run = []; };
-    for (let i = 0; i < m; i += 2) { const j = (i + 2) % m, x0 = r[i], y0 = r[i + 1], x1 = r[j], y1 = r[j + 1], cut = (x0 === x1 && (x0 <= B0 || x0 >= B1)) || (y0 === y1 && (y0 <= B0 || y0 >= B1)) || (x0 === x1 || y0 === y1) && Math.hypot(x1 - x0, y1 - y0) > E * .06; if (cut) flush(); else { if (!run.length) run.push(x0, y0); run.push(x1, y1); } } flush(); } });
+    for (let i = 0; i < m; i += 2) { const j = (i + 2) % m, x0 = r[i], y0 = r[i + 1], x1 = r[j], y1 = r[j + 1], cut = (x0 === x1 && (x0 <= B0 || x0 >= B1)) || (y0 === y1 && (y0 <= B0 || y0 >= B1)) || (x0 === x1 || y0 === y1) && Math.hypot(x1 - x0, y1 - y0) > E * .06 || x === 0 && x0 < 12 && x1 < 12 || x === 2 ** z - 1 && x0 > E - 12 && x1 > E - 12; if (cut) flush(); else { if (!run.length) run.push(x0, y0); run.push(x1, y1); } } flush(); } });
   each('landuse', q => { const k = FILL_ALIAS[q.props.kind] || q.props.kind; if (k === 'pool' || k === 'pier') fill(q.geom, F[k]); });
   each('waterway', q => { const fy = q.props.kind === 'ferry'; for (const l of q.geom) seg(fy ? 6 : 5, l, fy ? L.ferry : L.waterway, 0, 0); if (q.props.name && !fy) for (const l of join(q.geom)) { const len = plen(l); if (len > E * .1) lab.push({ k: 'road', t: q.props.name, c: 10, p: Int16Array.from(l), len }); } });
   each('waternames', q => { for (const l of join(q.geom)) { const len = plen(l); if (len > E * .06) lab.push({ k: 'road', t: q.props.name, c: 10, w10: 1, p: Int16Array.from(l), len }); } });
@@ -123,7 +129,7 @@ export function buildTile(buf, z, x, y, src) {
   const keys = [...buckets.keys()].sort((a, b) => a - b); let total = 0, coast = 0; for (const k of keys) total += buckets.get(k).n;
   const lines = new Int16Array(total); let o = 0; for (const k of keys) { const b = buckets.get(k); lines.set(b.a.subarray(0, b.n), o); o += b.n; if (k < 2) coast = o / 8; }
   const nv = fv.n >> 2, nr = rv.n >> 2;
-  const out = { z, x, y, E, fv: fv.done(), fi: nv < 65536 ? Uint16Array.from(fi) : Uint32Array.from(fi), lines, coast, walls: wl.done(), rv: rv.done(), ri: nr < 65536 ? Uint16Array.from(ri) : Uint32Array.from(ri), trees: Int16Array.from(tr), lab, base: live ? F.earth : F.water, water: live && coast ? [w0, w1 - w0] : null, nums: ns.length ? { xy: Int16Array.from(nxy), s: ns.join('\n') } : null, nb, og, unknown, decodeMs: t1 - t0, buildMs: performance.now() - t1 };
+  const out = { z, x, y, E, fv: fv.done(), fi: nv < 65536 ? Uint16Array.from(fi) : Uint32Array.from(fi), lines, coast, walls: wl.done(), rv: rv.done(), ri: nr < 65536 ? Uint16Array.from(ri) : Uint32Array.from(ri), trees: Int16Array.from(tr), lab, base: live && !src.sea ? F.earth : F.water, water: live && coast ? [w0, w1 - w0] : null, nums: ns.length ? { xy: Int16Array.from(nxy), s: ns.join('\n') } : null, nb, og, unknown, decodeMs: t1 - t0, buildMs: performance.now() - t1 };
   out.transfer = [out.fv.buffer, out.fi.buffer, out.lines.buffer, out.walls.buffer, out.rv.buffer, out.ri.buffer, out.trees.buffer, ...(og ? [og.buffer] : []), ...(out.nums ? [out.nums.xy.buffer] : []), ...lab.filter(l => l.p).map(l => l.p.buffer)];
   return out;
 }
@@ -162,6 +168,6 @@ export async function loadTile(z, x, y, src, signal) {
   if (src?.kind === 'live') {
     const r = await fetch(src.tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { signal, credentials: 'omit' });
     if (!r.ok && r.status !== 204) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status }); b = r.status === 204 ? new ArrayBuffer(0) : await r.arrayBuffer();
-  } else b = await (src?.base ? loader(src.base).loadBin : loadBin)(`tiles/${z}/${x}/${y}.bin`);
+  } else if (src?.sea) b = new ArrayBuffer(0); else b = await (src?.base ? loader(src.base).loadBin : loadBin)(`tiles/${z}/${x}/${y}.bin`);
   if (signal?.aborted) throw new Error('cancelled'); const t1 = performance.now(), o = buildTile(b, z, x, y, src); o.fetchMs = t1 - t; o.bytes = b.byteLength; return o;
 }

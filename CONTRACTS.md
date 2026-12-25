@@ -69,3 +69,12 @@ The dev server is `PORT=<n> node tools/serve.mjs` from the repo root; use your o
 - Extra landuse kinds: apron, runway, taxiway, helipad, scrub, wetland, rock, pedestrian, construction, religious, railway, stadium, playground, track, marina, military; golf has `sub` green|fairway|tee. `waterway` kind `ferry`; `places` kinds island, water.
 - Search: `S.session()` drops stale keystrokes; `restrict`, `kinds` options; results carry `precision`, `highlights`; `core/search.worker.js` exists.
 - Earth/ocean continue past the study area at z10-13: clamp pan.
+
+## Play anywhere (one product: the map you can play)
+Atlas Maps gains a **Play here** button: it drops the player into the 3D game at the map centre, anywhere on earth, and "Back to map" returns to the same spot. Entry: `apps/city/index.html?at=<lon>,<lat>,<heading>&from=map`; no `at` = Biscayne story in Miami.
+- Frame: `setOrigin(lon,lat)` in core/geo.js, rounded to 0.01 degree, set once before anything is built and in each worker. Error grows with distance: past 12 km from the origin the game reloads its frame during a fade.
+- Tiles: `core/source.js` live provider, OpenMapTiles schema, z14. Miami keeps its own richer tiles.
+- `apps/city/live/tiles.js` (world owner): OMT z14 tile -> the same structure `parseTile` returns today. Missing data (lanes, widths, heights) is estimated by class; estimates must be deterministic from the feature so every client sees the same city.
+- `apps/city/live/graph.js` (sim owner): `growGraph({lon,lat,radius}) -> R.graph` shape above, built from the same tiles by apps/maps/localroute.js functions; grows as the player moves without breaking running traffic (stable ids or a swap at a safe moment).
+- `apps/city/live/session.js` (UI owner): start, streaming loop, free-roam rules (money, heat, garage spots, activities generated from nearby POIs), map/minimap, return link.
+- Street photos are never used while driving. Fetch politely: only z14 tiles near the player, 6 at a time, cached.

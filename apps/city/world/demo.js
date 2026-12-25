@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createWorld } from './world.js';
-import { toLocal } from '../../../core/geo.js';
+import { openLive } from '../../../core/source.js';
+import { toLocal, setOrigin } from '../../../core/geo.js';
 import { TYPES } from '../sim/vehicles.js';
 const $ = i => document.getElementById(i), Qs = new URLSearchParams(location.search), canvas = $('c'); if (Qs.has('bare')) document.body.className = 'bare';
 // [lon, lat, height, heading deg, pitch deg]
@@ -8,8 +9,9 @@ export const PLACES = { 'Ocean Drive': [-80.131185, 25.77785, 1.8, 11, 3], 'Ocea
 for (const k in PLACES) $('v').append(new Option(k));
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }), scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, .3, 24000);
 const go = (name, p = PLACES[name]) => { const [e, n] = toLocal(p[0], p[1]); cam.x = e; cam.z = -n; cam.h = p[2]; cam.yaw = p[3] * Math.PI / 180; cam.pitch = p[4] * Math.PI / 180; };
-const cam = { x: 0, z: 0, h: 2, yaw: 0, pitch: 0, y: null }; go(Qs.get('place') || 'Ocean Drive');
-const q = Qs.get('q') || 'med'; $('q').value = q; const world = await createWorld({ renderer, scene, camera, quality: q, options: { dynamicRes: !Qs.has('bare'), ...JSON.parse(Qs.get('opt') || '{}') } });
+const at = Qs.get('at')?.split(',').map(Number), live = at && { origin: [Math.round(at[0] * 100) / 100, Math.round(at[1] * 100) / 100], tpl: Qs.get('tpl') || (await openLive()).tpl }; if (live) { setOrigin(...live.origin); PLACES.here = [at[0], at[1], at[3] || 1.8, at[2] || 0, 4]; }
+const cam = { x: 0, z: 0, h: 2, yaw: 0, pitch: 0, y: null }; go(live ? 'here' : Qs.get('place') || 'Ocean Drive');
+const q = Qs.get('q') || 'med'; $('q').value = q; const world = await createWorld({ renderer, scene, camera, quality: q, live, options: { dynamicRes: !Qs.has('bare'), ...JSON.parse(Qs.get('opt') || '{}') } });
 let state = null, keys = {}, last = performance.now(), auto = !Qs.has('manual'); const size = () => { world.setSize(innerWidth, innerHeight, +(Qs.get('dpr') || Math.min(devicePixelRatio, 2))); }; addEventListener('resize', size); size();
 world.setTimeOfDay(+(Qs.get('t') || 17.2) * 3600); $('t').value = world.sky.time; world.setWeather(Qs.get('w') || 'clear', true);
 $('t').oninput = () => world.setTimeOfDay(+$('t').value); $('w').onchange = () => world.setWeather($('w').value); $('q').onchange = () => world.setQuality($('q').value); $('v').onchange = () => go($('v').value); addEventListener('keydown', e => { keys[e.code] = 1; }); addEventListener('keyup', e => { keys[e.code] = 0; }); canvas.onpointermove = e => { if (e.buttons) { cam.yaw -= e.movementX * .004; cam.pitch = Math.max(-1.4, Math.min(1.4, cam.pitch + e.movementY * .004)); } }; canvas.onpointerdown = e => canvas.setPointerCapture(e.pointerId);

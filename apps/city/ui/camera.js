@@ -17,7 +17,7 @@ export function wallHit(colliders, ax, ay, az, bx, by, bz, pad = 0.35) {
       const den = dx * ez - dz * ex; if (Math.abs(den) < 1e-6) continue;
       const t = ((x1 - ax) * ez - (z1 - az) * ex) / den, u = ((x1 - ax) * dz - (z1 - az) * dx) / den, m = pad / el;
       if (t < -0.001 || t > 1 + pad / L || u < -m || u > 1 + m) continue;
-      const y = ay + (by - ay) * clamp(t, 0, 1); if (y > (o.h ?? 1e9) + (o.base || 0) + 0.4 || y < (o.mh || 0) - 0.3) continue;
+      const y = ay + (by - ay) * clamp(t, 0, 1); if (y > (o.h ?? 1e9) + (o.base || 0) + (o.kind === 'parapet' ? -0.4 : 0.4) || y < (o.mh || 0) - 0.3) continue;
       const sin = Math.abs(den) / (L * el); // back off along the ray so the near plane stays outside a grazing wall
       const tt = t - pad / Math.max(0.25, sin) / L; if (tt < best) best = tt;
     }
@@ -36,6 +36,9 @@ export class CameraRig {
     const d = Math.hypot(target.x - this.pos.x, target.z - this.pos.z), near = d < 45;
     this.move = { t: 0, T: near ? 0.28 : settings.reducedMotion ? 1.2 : clamp(1.9 + d / 3000, 2.1, 3.6), from: { ...this.pos }, fy: this.yaw, fp: this.pitchNow || 0.2, up: near ? 0 : clamp(70 + d * 0.09, 90, 420), near, target, done };
   }
+  /** Free roam starts high above: hang there while the city is drawn below (hold), then come down behind the car. */
+  dropFrom(p, up = 330, done) { this.first = true; this.yaw = p.heading; this.off = 0; this.cine = null; this.move = { drop: true, hold: true, t: 0, T: settings.reducedMotion ? 0.2 : 3.2, up, done, target: p }; }
+  release() { if (this.move?.drop) this.move.hold = false; }
   update(dt, s) { // s: {p:{x,y,z,heading,speed,vehicleType}, inCar, aim, look:{x,y}, lookBack, zoom, colliders, ground, dead}
     const p = s.p, cam = this.cam; this.t += dt; dt = Math.min(dt, 0.1);
     if (this.move) return this.fly(dt, s);
@@ -56,7 +59,7 @@ export class CameraRig {
       if (idle && !s.aim) { const k = clamp(sp / 12, 0, 1) * 2.4; this.off = damp(this.off, 0, k, dt); this.offP = damp(this.offP, 0, k, dt); }
       const back = (p.speed || 0) < -2.5 ? PI : 0, want = p.heading + back * 0; // reversing keeps the view; the look-back key turns it
       this.yaw = this.first ? want : wrap(this.yaw + wrap(want - this.yaw) * (1 - Math.exp(-(2.6 + sp * 0.11) * dt)));
-      yaw = this.yaw + this.off + (s.lookBack ? PI : 0); pitch = 0.2 + this.offP - clamp(sp / 60, 0, 1) * 0.05;
+      yaw = this.yaw + this.off + (s.lookBack ? PI : 0) + (this.dodge ||= { y: 0, p: 0 }).y; pitch = 0.2 + this.offP - clamp(sp / 60, 0, 1) * 0.05 + this.dodge.p;
       const far = CAR_VIEWS[this.view] === 'far' ? 1.55 : 1; dist = (len * 1.12 + 1.5 + clamp(sp / 45, 0, 1) * 1.3) * far * this.zoomK; h = (s.carHeight || 1.45) * 0.95; fov = 60 + clamp((sp - 6) / 42, 0, 1) ** 0.8 * (settings.reducedMotion ? 6 : 20) - this.aimK * 12;
     } else {
       this.yaw = wrap(this.yaw + s.look.x * (1 - 0.45 * this.aimK)); this.pitch = clamp(this.pitch + s.look.y * (1 - 0.45 * this.aimK), -0.75, 1.2);
@@ -66,11 +69,12 @@ export class CameraRig {
     }
     const fx = Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = Math.sin(yaw);
     this.y = this.first || Math.abs(this.y - p.y) > 4 ? p.y : damp(this.y, p.y, inCar ? 9 : 14, dt);
+    if (inCar) this.avoid(dt, s, { x: p.x, y: this.y + h, z: p.z }, yaw - this.dodge.y, pitch - this.dodge.p, dist);
     // shoulder pivot, itself kept out of walls
     let px = p.x + rx * side, pz = p.z + rz * side; const py = this.y + h;
     if (side) { const f = wallHit(s.colliders, p.x, py, p.z, px, py, pz, 0.3); px = p.x + rx * side * f; pz = p.z + rz * side * f; }
     const cp = Math.cos(pitch), spn = Math.sin(pitch), tx = px - fx * cp * dist, tz = pz - fz * cp * dist, ty = py + spn * dist;
-    const free = Math.min(wallHit(s.colliders, px, py, pz, tx, ty, tz, 0.35), 1);
+    const free = Math.min(wallHit(s.colliders, px, py, pz, tx, ty, tz, inCar ? 0.22 : 0.35), 1);
     this.free = this.first || free < this.free ? free : damp(this.free, free, 5, dt); // in at once, out gently
     const k = this.free; let x = px + (tx - px) * k, y = py + (ty - py) * k, z = pz + (tz - pz) * k;
     if (k < 0.45) y += (0.45 - k) * 1.1; // very tight: rise a little and look over the head
@@ -79,6 +83,14 @@ export class CameraRig {
     const ahead = 12, ly = py - spn * ahead * (inCar ? 0.75 : 1) + (inCar ? 0.35 : 0);
     this.yawNow = wrap(yaw); this.pitchNow = pitch;
     this.set(this.pos, { x: px + fx * cp * ahead, y: ly, z: pz + fz * cp * ahead }, fov, dt); this.first = false;
+  }
+  // A wall right behind the car would push the camera onto the roof. Look for the smallest swing or lift that keeps the
+  // car in view from behind, and ease into it; ease back when the straight view is free again.
+  avoid(dt, s, o, yaw, pitch, dist) {
+    const reach = (dy, dp) => { const c = Math.cos(pitch + dp) * dist; return wallHit(s.colliders, o.x, o.y, o.z, o.x - Math.sin(yaw + dy) * c, o.y + Math.sin(pitch + dp) * dist, o.z + Math.cos(yaw + dy) * c, 0.22); };
+    const d = this.dodge, keep = this.wantDodge || [0, 0]; let best = [0, 0], bs = reach(0, 0);
+    if (bs < 0.72) { bs = Math.min(bs, 0.8); for (const [a, b] of [[0.3, 0.06], [-0.3, 0.06], [0.6, 0.1], [-0.6, 0.1], [0.95, 0.14], [-0.95, 0.14], [1.35, 0.16], [-1.35, 0.16], [1.9, 0.2], [-1.9, 0.2], [2.6, 0.2], [-2.6, 0.2]]) { const v = Math.min(0.8, reach(a, b)) - Math.abs(a) * 0.12 + (Math.abs(a - keep[0]) < 0.4 ? 0.1 : 0); if (v > bs + 0.02) { bs = v; best = [a, b]; } } }
+    this.wantDodge = best; if (this.first) { d.y = best[0]; d.p = best[1]; } const k = best[0] || best[1] ? 5 : 1.6; d.y = damp(d.y, best[0], k, dt); d.p = damp(d.p, best[1], k, dt);
   }
   set(pos, look, fov, dt) {
     this.fov = damp(this.fov, fov, 6, dt); this.shake = Math.max(0, this.shake - dt * 2.4); const a = this.shake * this.shake * 0.35, t = this.t * 38;
@@ -89,9 +101,13 @@ export class CameraRig {
   // Aim ray from the camera through the screen centre
   aimRay() { const c = this.cam, e = c.matrixWorld.elements; return { x: c.position.x, y: c.position.y, z: c.position.z, dx: -e[8], dy: -e[9], dz: -e[10] }; }
   fly(dt, s) {
-    const m = this.move; m.t = Math.min(1, m.t + dt / m.T); const t = m.t, q = s.p; // the target may be moving
+    const m = this.move, now = performance.now(); dt = Math.min(0.6, (now - (m.last || now - dt * 1000)) / 1000); m.last = now; m.t = m.hold ? 0 : Math.min(1, m.t + dt / m.T); // real time, so a slow machine does not make the flight longer
+    const t = m.t, q = s.p; // the target may be moving
     const yaw1 = q.heading, bx = q.x - Math.sin(yaw1) * 4.5, bz = q.z + Math.cos(yaw1) * 4.5, by = q.y + 2.3;
-    if (m.near) { const k = smooth(t); const x = lerp(m.from.x, bx, k), y = lerp(m.from.y, by, k), z = lerp(m.from.z, bz, k); this.pos = { x, y, z }; this.set(this.pos, { x: q.x, y: q.y + 1.5, z: q.z }, 58, dt); }
+    if (m.drop) { // straight down first, the swing behind the car comes last, so the view never cuts through a house
+      const k = smooth(t), up = m.up * (1 - k) ** 1.6, back = 4.5 + up * 0.32; this.pos = { x: q.x - Math.sin(yaw1) * back, y: by + up, z: q.z + Math.cos(yaw1) * back };
+      if (m.hold || t === 0) this.fov = 52; this.set(this.pos, { x: q.x + Math.sin(yaw1) * 3 * k, y: q.y + 1.3 * k, z: q.z - Math.cos(yaw1) * 3 * k }, 58, dt); this.yawNow = yaw1;
+    } else if (m.near) { const k = smooth(t); const x = lerp(m.from.x, bx, k), y = lerp(m.from.y, by, k), z = lerp(m.from.z, bz, k); this.pos = { x, y, z }; this.set(this.pos, { x: q.x, y: q.y + 1.5, z: q.z }, 58, dt); }
     else {
       const k = smooth(clamp((t - 0.12) / 0.72, 0, 1)), up = Math.sin(PI * t) ** 0.55 * m.up, x = lerp(m.from.x, bx, k), z = lerp(m.from.z, bz, k), y = lerp(m.from.y, by, k) + up, dn = clamp(up / m.up, 0, 1);
       this.pos = { x, y, z }; const yaw = m.fy + wrap(yaw1 - m.fy) * k, gx = lerp(m.from.x + Math.sin(m.fy) * 9, q.x + Math.sin(yaw1) * 3, k), gz = lerp(m.from.z - Math.cos(m.fy) * 9, q.z - Math.cos(yaw1) * 3, k), gy = lerp(m.from.y - 1, q.y + 1.3, k) - dn * 30;

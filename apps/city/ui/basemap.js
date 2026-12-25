@@ -7,15 +7,20 @@ const PX = local.PX, MAX = 220;
 let worker, wReady = false, nextId = 1; const wait = new Map(), cache = new Map(); let busy = 0; const queue = [];
 export const mapStats = { rendered: 0, worker: false, mainMs: 0 };
 
-export function initMap() {
+let live = null;
+/** o: {live, origin} for the live planet, nothing for our Miami tiles. Call again to move the frame. */
+export function setLive(o) { live = o; queue.length = 0; for (const t of cache.values()) { t.gone = true; t.img?.close?.(); } cache.clear(); if (wReady) worker.postMessage({ live: o }); else local.setLive(o); }
+export const around = (lon, lat) => (wReady ? new Promise((r, no) => { const id = nextId++; wait.set(id, m => (m.error ? no(new Error(m.error)) : r(m))); worker.postMessage({ id, around: [lon, lat] }); }) : local.around(lon, lat));
+export function initMap(o) {
+  live = o || null; if (wReady) { if (o) setLive(o); return Promise.resolve(true); }
   return new Promise(async res => {
-    const fallback = () => { if (wReady) return; worker?.terminate?.(); worker = null; local.setBase(getBase()); res(false); };
+    const fallback = () => { if (wReady) return; worker?.terminate?.(); worker = null; local.setBase(getBase()); if (live) local.setLive(live); res(false); };
     try {
       worker = await spawn(new URL('./map-worker.js', import.meta.url));
       const to = setTimeout(fallback, 4000);
       worker.onerror = () => { clearTimeout(to); fallback(); };
       worker.onmessage = e => { if (e.data.ready) { clearTimeout(to); wReady = mapStats.worker = true; res(true); return; } const f = wait.get(e.data.id); wait.delete(e.data.id); f?.(e.data); };
-      worker.postMessage({ base: getBase() });
+      worker.postMessage({ base: getBase(), live });
     } catch { fallback(); }
   });
 }
@@ -24,7 +29,7 @@ export const getPlaces = () => wReady ? new Promise(r => { const id = nextId++; 
 function pump() {
   while (busy < (wReady ? 4 : 1) && queue.length) {
     const t = queue.pop(); if (t.state) continue; t.state = 1; busy++;
-    const done = m => { busy--; if (m.bmp) { t.img = m.bmp; t.labels = m.labels; t.state = 2; mapStats.rendered++; } else { t.state = 0; t.fail = (t.fail || 0) + 1; } pump(); };
+    const done = m => { busy--; if (t.gone) m.bmp?.close?.(); else if (m.bmp) { t.img = m.bmp; t.labels = m.labels; t.state = 2; mapStats.rendered++; } else { t.state = 0; t.fail = (t.fail || 0) + 1; t.again = performance.now() + (live ? 1500 << Math.min(5, t.fail) : 1e9 * (t.fail > 2)); } pump(); };
     if (wReady) { const id = nextId++; wait.set(id, done); worker.postMessage({ id, z: t.z, x: t.x, y: t.y }); }
     else { const t0 = performance.now(); local.renderTile(t.z, t.x, t.y, (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h })).then(r => { mapStats.mainMs = performance.now() - t0; setTimeout(() => done({ bmp: r.canvas, labels: r.labels }), 30); }, () => done({})); }
   }
@@ -37,7 +42,7 @@ function get(z, x, y, want) {
     t = { z, x, y, state: 0, e0: a[0], n0: a[1], e1: b[0], n1: b[1] }; cache.set(k, t);
     if (cache.size > MAX) { let n = 0; for (const [kk, o] of cache) { if (o.state === 1) continue; o.img?.close?.(); cache.delete(kk); if (++n > 30) break; } }
   } else { cache.delete(k); cache.set(k, t); }
-  if (want && !t.state && (t.fail || 0) < 3 && !queue.includes(t)) queue.push(t);
+  if (want && !t.state && (!t.again || performance.now() > t.again) && !queue.includes(t)) queue.push(t);
   return t;
 }
 export const zoomFor = pxPerM => Math.max(10, Math.min(18, Math.ceil(Math.log2(pxPerM * 36043000 / PX) - 0.35)));

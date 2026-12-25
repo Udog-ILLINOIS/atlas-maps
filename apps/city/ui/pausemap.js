@@ -5,13 +5,16 @@ import { blipCol, arrowPath } from './minimap.js';
 import { fmtDist } from './nav.js';
 import { settings } from './settings.js';
 const LIM = { x0: -9000, x1: 9000, z0: -9400, z1: 9400 };
+/** Free roam: the map has no edge, but one route reaches 45 km at most. */
+export function openLimits() { LIM.x0 = LIM.z0 = -45000; LIM.x1 = LIM.z1 = 45000; LIM.k = 0.012; }
 export class PauseMap {
   constructor(root, api) { // api: {state(), blips(), nav, close(), sound()}
     this.api = api; this.open = false; this.k = 0.12; this.x = 0; this.z = 0; this.off = new Set(); this.ptr = new Map(); this.ms = 0;
     this.cv = h('canvas', { class: 'fullmap', tabindex: 0, 'aria-label': 'City map. Drag to move, scroll to zoom, click to set a waypoint.' }); this.g = this.cv.getContext('2d');
     this.legend = h('div', { class: 'legend' }); this.info = h('p', { class: 'mapinfo', role: 'status' });
     this.el = h('section', { class: 'mapscreen', hidden: true, 'aria-label': 'Map' }, this.cv,
-      h('div', { class: 'mapside' }, h('h2', {}, 'Map'), this.info, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.home() }, 'Find me'), this.clr = h('button', { class: 'btn', onclick: () => { api.nav.setWaypoint(null); this.dirty = true; } }, 'Clear waypoint')), this.legend),
+      h('div', { class: 'mapside' }, h('h2', {}, 'Map'), this.info, h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => this.home() }, 'Find me'), this.clr = h('button', { class: 'btn', onclick: () => { api.nav.setWaypoint(null); this.dirty = true; } }, 'Clear waypoint'), api.toMap && h('button', { class: 'btn', onclick: () => api.toMap() }, 'Back to Atlas Maps')), this.legend),
+      api.credit && h('p', { class: 'mapcredit' }, api.credit()),
       h('div', { class: 'mapzoom' }, h('button', { class: 'btn sq', 'aria-label': 'Zoom in', onclick: () => this.zoom(1.6) }, '+'), h('button', { class: 'btn sq', 'aria-label': 'Zoom out', onclick: () => this.zoom(1 / 1.6) }, '−')),
       h('button', { class: 'btn sq mapclose', 'aria-label': 'Close map', onclick: () => api.close() }, icon('close')));
     root.append(this.el); const c = this.cv;
@@ -29,7 +32,7 @@ export class PauseMap {
     this.el.addEventListener('keydown', e => { const s = 90 / this.k, m = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] }[e.code]; if (m && e.target === c) { this.x += m[0]; this.z += m[1]; this.clamp(); this.dirty = true; e.preventDefault(); } if (e.key === '+' || e.key === '=') this.zoom(1.4); if (e.key === '-') this.zoom(1 / 1.4); if (e.code === 'Enter' && e.target === c) this.setAt(this.w / 2, this.hh / 2); });
   }
   clamp() { this.x = Math.max(LIM.x0, Math.min(LIM.x1, this.x)); this.z = Math.max(LIM.z0, Math.min(LIM.z1, this.z)); }
-  zoom(f, cx, cy) { const r = this.cv.getBoundingClientRect(), px = (cx ?? r.left + r.width / 2) - r.left - r.width / 2, py = (cy ?? r.top + r.height / 2) - r.top - r.height / 2, k0 = this.k; this.k = Math.max(0.028, Math.min(2.6, this.k * f)); this.x += px / k0 - px / this.k; this.z += py / k0 - py / this.k; this.clamp(); this.dirty = true; }
+  zoom(f, cx, cy) { const r = this.cv.getBoundingClientRect(), px = (cx ?? r.left + r.width / 2) - r.left - r.width / 2, py = (cy ?? r.top + r.height / 2) - r.top - r.height / 2, k0 = this.k; this.k = Math.max(LIM.k || 0.028, Math.min(2.6, this.k * f)); this.x += px / k0 - px / this.k; this.z += py / k0 - py / this.k; this.clamp(); this.dirty = true; }
   home() { const s = this.api.state(); this.x = s.x; this.z = s.z; this.k = Math.max(this.k, 0.22); this.dirty = true; }
   at(sx, sy) { return { x: this.x + (sx - this.w / 2) / this.k, z: this.z + (sy - this.hh / 2) / this.k }; }
   setAt(sx, sy) { const p = this.at(sx, sy), near = (b, r) => Math.hypot((b.x - p.x) * this.k, (b.z - p.z) * this.k) < r, hit = this.api.blips().find(b => !b.dot && !this.off.has(b.group) && near(b, 16)), n = this.api.nav; if (n.way && near(n.way, 14)) n.setWaypoint(null); else n.setWaypoint(hit ? { x: hit.x, z: hit.z } : p); this.api.sound?.('ok'); this.dirty = true; }

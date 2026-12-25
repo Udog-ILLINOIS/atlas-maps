@@ -32,7 +32,7 @@ export class Panel {
   get open() { return !this.el.hidden; }
   render() {
     const ig = this.api.inGame();
-    this.nav.replaceChildren(h('h2', {}, ig ? 'Paused' : 'Settings'), h('button', { class: 'btn main', onclick: () => this.api.close() }, ig ? 'Resume' : 'Back'), ...['Game', 'Display', 'Sound', 'Controls', 'Save'].map(t => h('button', { class: 'btn', 'aria-current': t === this.tab ? 'true' : null, onclick: () => { this.tab = t; this.render(); this.body.scrollTop = 0; } }, t)), ig ? h('button', { class: 'btn', onclick: () => this.api.toTitle() }, 'Save and quit') : '');
+    this.nav.replaceChildren(h('h2', {}, ig ? 'Paused' : 'Settings'), h('button', { class: 'btn main', onclick: () => this.api.close() }, ig ? 'Resume' : 'Back'), ...['Game', 'Display', 'Sound', 'Controls', ...(this.api.live ? [] : ['Save'])].map(t => h('button', { class: 'btn', 'aria-current': t === this.tab ? 'true' : null, onclick: () => { this.tab = t; this.render(); this.body.scrollTop = 0; } }, t)), ig ? h('button', { class: 'btn', onclick: () => this.api.toTitle() }, this.api.live ? 'Back to map' : 'Save and quit') : '');
     this.body.replaceChildren(...this['tab' + this.tab]().filter(Boolean));
   }
   row(label, note, ctl) { const id = 'f' + (this.n = (this.n || 0) + 1); ctl.id = id; return h('div', { class: 'set' }, h('label', { for: id }, label, note ? h('small', {}, note) : null), ctl); }

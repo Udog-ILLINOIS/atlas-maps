@@ -15,7 +15,7 @@ export class Peds {
     this.sim = sim; this.net = sim.net; this.list = sim.state.peds; this.hash = new Hash(9, 512, 9); this.target = 125; this.nid = 1; this.tick = 0; this.edges = []; this.wts = []; this.wsum = 0; this.cx = 1e9; this.cz = 1e9; this.noLOD = false; this.civs = 0; this.inRoad = [];
     this.stats = { visSpawn: 0, spawns: 0 };
     sim.net.fixWalk = (p) => { // pull sidewalk points out of buildings towards the kerb
-      const hw = this.net.halfR(p.edge), off = hw + 1.5; for (let i = 0; i < p.n; i++) { const j = Math.min(p.n - 2, i), h = headingOf(p.x[j + 1] - p.x[j], p.z[j + 1] - p.z[j]), nx = Math.cos(h), nz = Math.sin(h); for (let k = 0; k < 6; k++) { if (!sim.env.inside(p.x[i] + nx * 0.45, p.z[i] + nz * 0.45)) break; const d = (off - hw + 0.2) / 6; p.x[i] -= nx * d; p.z[i] -= nz * d; } }
+      const hw = this.net.halfR(p.edge), off = hw + 1.5; for (let i = 0; i < p.n; i++) { const j = Math.min(p.n - 2, i), h = headingOf(p.x[j + 1] - p.x[j], p.z[j + 1] - p.z[j]), nx = Math.cos(h) * this.net.sd, nz = Math.sin(h) * this.net.sd; for (let k = 0; k < 6; k++) { if (!sim.env.inside(p.x[i] + nx * 0.45, p.z[i] + nz * 0.45)) break; const d = (off - hw + 0.2) / 6; p.x[i] -= nx * d; p.z[i] -= nz * d; } }
     };
   }
   create(x, z, y = 0, kind = 'civ') {
@@ -37,10 +37,10 @@ export class Peds {
     const sim = this.sim, r = sim.rng, warp = sim.warp, q = r.next() * this.wsum; let a = 0, b = this.wts.length - 1; if (b < 0) return false; while (a < b) { const m = (a + b) >> 1; if (this.wts[m] < q) a = m + 1; else b = m; }
     const w = this.net.walk(this.edges[a]); if (!w || w.path.stale) return false; const s = r.range(0, w.path.len); _p.seg = 0; w.path.at(s, _p); const X = _p.px, Z = _p.pz, d = dist(X, Z, x, z); if (d > 190 || d < (warp ? 5 : 45) || (!warp && sim.visible(X, Z, d, 110)) || sim.env.isWater(X, Z, _p.py) || sim.env.inside(X, Z) || !sim.env.ready(X, Z)) return false;
     if (d < 80 && !warp && sim.visible(X, Z, d, 80)) this.stats.visSpawn++; this.stats.spawns++;
-    const k = r.next(), side = Math.cos(_p.ph), sidz = Math.sin(_p.ph);
+    const k = r.next(), side = Math.cos(_p.ph) * this.net.sd, sidz = Math.sin(_p.ph) * this.net.sd;
     if (k < 0.72) { const p = this.create(X, Z, _p.py); p._st = 'walk'; p._w = w; p._s = s; p._dir = r.chance(0.5) ? 1 : -1; p.heading = p._dir > 0 ? _p.ph : wrap(_p.ph + PI); if (r.chance(0.08)) p._spd = r.range(2.6, 3.4); return true; }
     const n = k < 0.86 ? 1 : 2 + r.int(3), bx = X + side * 0.5, bz = Z + sidz * 0.5, act = n > 1 ? 'talk' : r.chance(0.6) ? 'phone' : 'sit';
-    for (let i = 0; i < n; i++) { const an = (i / n) * 6.283 + r.next(), px = bx + (n > 1 ? Math.sin(an) * 0.75 : 0), pz = bz - (n > 1 ? Math.cos(an) * 0.75 : 0); if (sim.env.inside(px, pz)) continue; const p = this.create(px, pz, _p.py); p._st = 'idle'; p._w = w; p._s = s; p._base = act; p.anim = act === 'talk' ? 'idle' : act; p.heading = n > 1 ? wrap(an + PI) : wrap(_p.ph - PI / 2); p._tm = r.range(15, 70); } return true;
+    for (let i = 0; i < n; i++) { const an = (i / n) * 6.283 + r.next(), px = bx + (n > 1 ? Math.sin(an) * 0.75 : 0), pz = bz - (n > 1 ? Math.cos(an) * 0.75 : 0); if (sim.env.inside(px, pz)) continue; const p = this.create(px, pz, _p.py); p._st = 'idle'; p._w = w; p._s = s; p._base = act; p.anim = act === 'talk' ? 'idle' : act; p.heading = n > 1 ? wrap(an + PI) : wrap(_p.ph - (PI / 2) * this.net.sd); p._tm = r.range(15, 70); } return true;
   }
   populate(x, z) {
     this.refresh(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.wsum * 3.4) * this.factor());

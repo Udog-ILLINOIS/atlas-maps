@@ -1,6 +1,11 @@
 // Web Mercator, tile math and the local metric frame. Spherical earth (mean radius) everywhere, so haversine and toLocal agree.
-export const R = 6371008.8, LON0 = -80.2, LAT0 = 25.785, BBOX = [-80.290, 25.700, -80.110, 25.870];
-const D = Math.PI / 180, KY = R * D, KX = KY * Math.cos(LAT0 * D), MAXLAT = 85.0511287798066;
+export const R = 6371008.8, BBOX = [-80.290, 25.700, -80.110, 25.870];
+const D = Math.PI / 180, KY = R * D, MAXLAT = 85.0511287798066;
+// The local metric frame is centred on Miami unless a page moves it. Set it once, before any graph, tile or sim is built,
+// and set the same value inside every worker: numbers made in different frames must never meet.
+export let LON0 = -80.2, LAT0 = 25.785;
+let KX = KY * Math.cos(LAT0 * D);
+export function setOrigin(lon, lat) { LON0 = lon; LAT0 = lat; KX = KY * Math.cos(lat * D); }
 
 export function lonLatToWorld(lon, lat) {
   const s = Math.sin(Math.max(-MAXLAT, Math.min(MAXLAT, lat)) * D);

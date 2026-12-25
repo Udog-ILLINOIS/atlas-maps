@@ -5,26 +5,27 @@ import { Sky, WEATHER } from './sky.js';
 import { PhysIndex, cellAt, tileBox, CZ, WATER_Y } from './worlddata.js';
 import { groundMaterial, buildMaterial, staticDepth, waterMaterial, waterGeometry, splatMaterial, glowMaterial, rainMaterial } from './materials.js';
 import { PropField, signAtlas } from './props.js';
+import { setOrigin } from '../../../core/geo.js';
 import { getBase } from '../../../core/load.js';
 import { Post } from './post.js';
 import { Entities } from './entities.js';
 
 export const QUALITY = {
-  low: { scale: .75, msaa: 0, taps: 1, clouds: 3, base: 800, detail: 220, sh: 1024, sh1: 160, planar: 0, bloom: true, sharp: false, treeNear: 28, treeMid: 140, treeFar: 600, light: 256, workers: 2 },
-  med: { scale: 1, msaa: 0, taps: 3, clouds: 5, base: 1100, detail: 330, sh: 2048, sh1: 230, planar: .35, bloom: true, sharp: true, treeNear: 48, treeMid: 230, treeFar: 950, light: 512, workers: 3 },
-  high: { scale: 1, msaa: 4, taps: 4, clouds: 8, base: 1500, detail: 460, sh: 2048, sh1: 300, planar: .5, bloom: true, sharp: true, treeNear: 75, treeMid: 340, treeFar: 1300, light: 512, workers: 3 },
-  ultra: { scale: 1, msaa: 4, taps: 6, clouds: 12, base: 2100, detail: 650, sh: 4096, sh1: 380, planar: .7, bloom: true, sharp: true, treeNear: 110, treeMid: 500, treeFar: 1900, light: 1024, workers: 4 },
+  low: { far: 2200, scale: .75, msaa: 0, taps: 1, clouds: 3, base: 800, detail: 220, sh: 1024, sh1: 160, planar: 0, bloom: true, sharp: false, treeNear: 28, treeMid: 140, treeFar: 600, light: 256, workers: 2 },
+  med: { far: 3600, scale: 1, msaa: 0, taps: 3, clouds: 5, base: 1100, detail: 330, sh: 2048, sh1: 230, planar: .35, bloom: true, sharp: true, treeNear: 48, treeMid: 230, treeFar: 950, light: 512, workers: 3 },
+  high: { far: 5200, scale: 1, msaa: 4, taps: 4, clouds: 8, base: 1500, detail: 460, sh: 2048, sh1: 300, planar: .5, bloom: true, sharp: true, treeNear: 75, treeMid: 340, treeFar: 1300, light: 512, workers: 3 },
+  ultra: { far: 7000, scale: 1, msaa: 4, taps: 6, clouds: 12, base: 2100, detail: 650, sh: 4096, sh1: 380, planar: .7, bloom: true, sharp: true, treeNear: 110, treeMid: 500, treeFar: 1900, light: 1024, workers: 4 },
 };
 const key = (x, y) => x * 1048576 + y;
 
 class Pool { // worker pool with tile affinity; falls back to the main thread
-  constructor(n, base) { this.id = 0; this.wait = new Map(); this.w = []; this.busy = []; this.n = n; this.base = base; }
+  constructor(n, base, live) { this.live = live; this.id = 0; this.wait = new Map(); this.w = []; this.busy = []; this.n = n; this.base = base; }
   async start() {
     let blob; const ways = [() => new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }), () => new Worker(blob)]; // the second way works inside sandboxed frames whose origin is opaque
     if (this.n > 0 && typeof Worker !== 'undefined') for (const make of ways) try {
-      if (make === ways[1]) blob = await (await import('./inline-worker.js')).inlineWorkerURL(new URL('./worker.js', import.meta.url).href); this.w = []; this.busy = []; await new Promise((ok, no) => { for (let i = 0; i < this.n; i++) { const w = make(); this.w.push(w); this.busy.push(0); w.onmessage = e => this.got(i, e.data); w.onerror = e => { e.preventDefault?.(); no(new Error(e.message || 'worker error')); for (const [, p] of this.wait) p.no(new Error('worker error')); this.wait.clear(); }; } setTimeout(() => no(new Error('worker start timeout')), 12000); Promise.all(this.w.map((_, i) => this.send(i, 'init', [this.base]))).then(ok, no); }); this.mode = make === ways[0] ? 'worker' : 'blob worker'; return;
-    } catch (e) { this.why = e.message; this.w.forEach(w => w.terminate()); this.wait.clear(); }
-    this.mode = 'main thread'; this.w = []; this.busy = [0]; this.jobs = await import('./jobs.js'); this.jobs.setRunner(g => this.slice(g)); await this.jobs.init(this.base);
+      if (make === ways[1]) blob = await (await import('./inline-worker.js')).inlineWorkerURL(new URL('./worker.js', import.meta.url).href); this.w = []; this.busy = []; await new Promise((ok, no) => { for (let i = 0; i < this.n; i++) { const w = make(); this.w.push(w); this.busy.push(0); w.onmessage = e => this.got(i, e.data); w.onerror = e => { e.preventDefault?.(); no(new Error(e.message || 'worker error')); for (const [, p] of this.wait) p.no(new Error('worker error')); this.wait.clear(); }; } setTimeout(() => no(new Error('worker start timeout')), 12000); Promise.all(this.w.map((_, i) => this.send(i, 'init', [this.base, this.live]))).then(ok, no); }); this.mode = make === ways[0] ? 'worker' : 'blob worker'; return;
+    } catch (e) { if (/map tile/.test(e.message)) { this.w.forEach(w => w.terminate()); throw Object.assign(e, { code: 'TILES' }); } this.why = e.message; this.w.forEach(w => w.terminate()); this.wait.clear(); }
+    this.mode = 'main thread'; this.w = []; this.busy = [0]; this.jobs = await import('./jobs.js'); this.jobs.setRunner(g => this.slice(g)); await this.jobs.init(this.base, this.live);
   }
   // main-thread mode: generators advance only inside a per-frame allowance that update() refills
   slice(g) { return new Promise((ok, no) => { (this.gens ||= []).push({ g, ok, no }); if (!this.kick) this.kick = setTimeout(() => this.idle(), 120); }); }
@@ -33,17 +34,19 @@ class Pool { // worker pool with tile affinity; falls back to the main thread
   got(i, { id, r, e }) { this.busy[i]--; const p = this.wait.get(id); this.wait.delete(id); if (p) e ? p.no(new Error(e)) : p.ok(r); }
   send(i, fn, args) { this.busy[i]++; const id = ++this.id; return new Promise((ok, no) => { this.wait.set(id, { ok, no }); this.w[i].postMessage({ id, fn, args }); }); }
   slot(tile) { if (!this.w.length) return this.busy[0] < 1 ? 0 : -1; const a = tile % this.w.length; if (this.busy[a] < 2) return a; for (let i = 0; i < this.w.length; i++) if (this.busy[i] < 1) return i; return -1; }
-  run(i, fn, args) { if (this.w.length) return this.send(i, fn, args); this.busy[0]++; return new Promise(r => setTimeout(r)).then(() => this.jobs[fn](...args)).finally(() => { this.busy[0]--; }); }
+  run(i, fn, args) { if (this.dead) return new Promise(() => {}); if (this.w.length) return this.send(i, fn, args); this.busy[0]++; return new Promise(r => setTimeout(r)).then(() => this.jobs[fn](...args)).finally(() => { this.busy[0]--; }); }
 }
 
-export async function createWorld({ renderer, scene, camera, quality = 'med', dataBase, options = {} }) {
+export async function createWorld({ renderer, scene, camera, quality = 'med', dataBase, live, options = {} }) {
+  if (live) { setOrigin(...live.origin); live = { parallel: 2, ...live }; } // each of three workers fetches two tiles at a time
+  const outside = new Set(scene.children), texs = []; let dead = false; U.uSeaClamp.value = live ? 1 : 0;
   let Q = { ...QUALITY[quality] || QUALITY.med, ...options.q }; const gl = renderer.getContext(), phys = new PhysIndex(), opt = { timeSlice: true, budgetMs: 2.5, dynamicRes: true, ...options };
   U.uNoise.value = noiseTexture(256); U.uSigns.value = signAtlas(); renderer.info.autoReset = false; renderer.shadowMap.enabled = false;
   const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; for (const k of ['uLight', 'uPlanar', 'uSea', 'uMask']) U[k].value = black;
   const sky = new Sky(renderer, scene, Q), post = new Post(renderer, Q), stats = { drawCalls: 0, triangles: 0, chunks: 0, loadMs: 0, updateMs: 0, uploadMs: 0, queued: 0, bytes: 0, latency: [], scale: 1 };
   const mats = { g: groundMaterial(Q), b: buildMaterial(Q), gf: groundMaterial(Q, true), bf: buildMaterial(Q, true), depth: staticDepth(), water: waterMaterial(Q) }; for (const m of [mats.b, mats.bf]) m.side = THREE.DoubleSide;
   const shadowScene = new THREE.Scene(); shadowScene.matrixWorldAutoUpdate = false; const statics = new THREE.Group(); statics.matrixAutoUpdate = false; scene.add(statics);
-  const base = dataBase || getBase(), pool = new Pool(options.workers ?? Math.min(Q.workers, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)), base); await pool.start();
+  const base = dataBase || getBase(), pool = new Pool(options.workers ?? Math.min(Q.workers, Math.max(1, (navigator.hardwareConcurrency || 4) - 1)), base, live); await pool.start();
 
   // ---- GPU buffers are filled by hand so that uploads can be sliced to a time budget
   const uploads = []; let bytes = 0;
@@ -56,23 +59,23 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   }
   const CHUNK = 192 * 1024;
   function pump(ms) { // returns true when the queue is empty
-    if (!uploads.length) return true; const t0 = performance.now(), CW = gl.COPY_WRITE_BUFFER; // the copy target leaves three's vertex-array state alone and does not fix the buffer type
+    if (!uploads.length) return true; const t0 = performance.now(), vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING); gl.bindVertexArray(null); // three caches which vertex array is bound, so put it back
    
-    while (uploads.length) { const u = uploads[0]; if (u.g.userData.dead) { uploads.shift(); continue; } gl.bindBuffer(CW, u.b); if (u.off < 0) { if (u.arr.byteLength <= CHUNK || !opt.timeSlice) { gl.bufferData(CW, u.arr, gl.STATIC_DRAW); u.off = u.arr.byteLength; } else { gl.bufferData(CW, u.arr.byteLength, gl.STATIC_DRAW); u.off = 0; } } else { const n = Math.min(CHUNK, u.arr.byteLength - u.off); gl.bufferSubData(CW, u.off, new Uint8Array(u.arr.buffer, u.arr.byteOffset + u.off, n)); u.off += n; } if (u.off >= u.arr.byteLength) { uploads.shift(); u.done?.(); } if (opt.timeSlice && performance.now() - t0 > ms) break; }
-    gl.bindBuffer(CW, null); stats.uploadMs = Math.max(stats.uploadMs, performance.now() - t0); return !uploads.length;
+    while (uploads.length) { const u = uploads[0]; if (u.g.userData.dead) { uploads.shift(); continue; } gl.bindBuffer(u.target, u.b); if (u.off < 0) { if (u.arr.byteLength <= CHUNK || !opt.timeSlice) { gl.bufferData(u.target, u.arr, gl.STATIC_DRAW); u.off = u.arr.byteLength; } else { gl.bufferData(u.target, u.arr.byteLength, gl.STATIC_DRAW); u.off = 0; } } else { const n = Math.min(CHUNK, u.arr.byteLength - u.off); gl.bufferSubData(u.target, u.off, new Uint8Array(u.arr.buffer, u.arr.byteOffset + u.off, n)); u.off += n; } if (u.off >= u.arr.byteLength) { uploads.shift(); u.done?.(); } if (opt.timeSlice && performance.now() - t0 > ms) break; }
+    gl.bindBuffer(gl.ARRAY_BUFFER, null); gl.bindVertexArray(vao); stats.uploadMs = Math.max(stats.uploadMs, performance.now() - t0); return !uploads.length;
   }
   function freeGeometry(g) { if (!g) return; bytes -= g.userData.bytes; g.userData.dead = true; g.dispose(); for (const b of g.userData.bufs) gl.deleteBuffer(b); }
   const mesh = (g, m, order, cast) => { const o = new THREE.Mesh(g, m); o.frustumCulled = false; o.matrixAutoUpdate = false; o.matrixWorldAutoUpdate = false; o.renderOrder = order; o.visible = false; statics.add(o); if (cast) { const s = o.userData.shadow = new THREE.Mesh(g, mats.depth); s.frustumCulled = false; s.matrixAutoUpdate = false; s.visible = false; shadowScene.add(s); } return o; };
   const setFade = (o, a, out) => { const e = o.matrixWorld.elements; e[3] = a; e[7] = out ? 1 : 0; };
 
   // ---- cells
-  const cells = new Map(), arrived = [], M0 = cellAt(-9300, -9700), MN = 128, mask = new Uint8Array(MN * MN * 4), maskTex = new THREE.DataTexture(mask, MN, MN); maskTex.minFilter = maskTex.magFilter = THREE.NearestFilter; maskTex.needsUpdate = true; U.uMask.value = maskTex;
+  const cells = new Map(), arrived = [], M0 = live ? cellAt(0, 0).map(v => v - 64) : cellAt(-9300, -9700), MN = 128, mask = new Uint8Array(MN * MN * 4), maskTex = new THREE.DataTexture(mask, MN, MN); maskTex.minFilter = maskTex.magFilter = THREE.NearestFilter; maskTex.needsUpdate = true; U.uMask.value = maskTex;
   { const a = tileBox(CZ, M0[0], M0[1]), b = tileBox(CZ, M0[0] + MN - 1, M0[1] + MN - 1), m = tileBox(CZ, M0[0] + 34, M0[1] + 34), w = m[2] - m[0], h = m[3] - m[1]; void b; U.uMaskX.value.set(a[0], m[1] - 34 * h, 1 / (w * MN), 1 / (h * MN)); }
   const setMask = (c, r, g) => { const i = ((c.cy - M0[1]) * MN + c.cx - M0[0]) * 4; if (i < 0 || i >= mask.length) return; if (mask[i] !== r || mask[i + 1] !== g) { mask[i] = r; mask[i + 1] = g; maskTex.needsUpdate = true; } };
   let inflight = 0, listDirty = true, want = [], fcx = 0, fcy = 0, lastErr = null;
   const cellBox = (cx, cy) => tileBox(CZ, cx, cy), distBox = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
   function finish(c, r) {
-    c.t1 = performance.now(); stats.latency.push(c.t1 - c.t0); if (stats.latency.length > 400) stats.latency.shift(); stats.loadMs = stats.loadMs * .9 + (c.t1 - c.t0) * .1; c.data = r; phys.add(r.phys); c.state = 'phys'; arrived.push(c);
+    c.t1 = performance.now(); stats.latency.push(c.t1 - c.t0); if (stats.latency.length > 100) stats.latency.shift(); stats.loadMs = stats.loadMs * .9 + (c.t1 - c.t0) * .1; c.data = r; phys.add(r.phys); c.state = 'phys'; arrived.push(c); stats.tileError = null;
   }
   function materialise(c) {
     const m = c.data.mesh; c.trees = m.trees; c.props = m.props; c.lamps = m.lamps; c.sigs = m.sigs; c.data = null; let y = 6; const p = m.build.pos; for (let i = 1; i < p.length; i += 3) if (p[i] > y) y = p[i]; c.top = y;
@@ -85,13 +88,28 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     want.sort((p, q) => q[0] - p[0]); for (const c of [...cells.values()]) { const d = distBox(c.box, x, z); c.dist = d; if (d > R + 320 && c.state !== 'loading') c.dying ? 0 : c.state === 'live' ? c.dying = true : drop(c); else if (d < R + 200) c.dying = false; }
   }
   function dispatch() {
-    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: distBox(cellBox(i, j), fx0.x, fx0.z) }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
+    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: distBox(cellBox(i, j), fx0.x, fx0.z) }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (/map tile/.test(e.message)) stats.tileError = e.message; if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
   }
 
   // ---- far city, sea map, water
-  const fars = []; const farDone = (async () => {
-    const S = await pool.run(Math.max(0, pool.w.length - 1), 'sea', []), t = new THREE.DataTexture(S.data, S.n, S.n); t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; U.uSea.value = t; U.uSeaX.value.set(S.x0, S.z0, 1 / S.S, 1 / S.S); water.visible = true;
-    const list = await pool.run(0, 'farList', []); for (const [x, y] of list) { const r = await pool.run(Math.max(0, pool.w.length - 1), "far", [x, y]); const f = { box: r.box }; if (r.ground.n) f.g = mesh(makeGeometry(r.ground, ['position', 'aUV', 'aN', 'aM']), mats.gf, 25, false); if (r.build.n) f.b = mesh(makeGeometry(r.build, ['position', 'aUV', 'aN', 'aB', 'aC', 'aCen']), mats.bf, 12, false); for (const o of [f.g, f.b]) if (o) { setFade(o, 1, 0); o.layers.enable(1); } f.wait = uploads[uploads.length - 1]; if (f.wait) f.wait.done = () => { f.live = true; }; else f.live = true; fars.push(f); }
+  const fars = [], lastW = () => Math.max(0, pool.w.length - 1);
+  function addFar(r, more) {
+    const f = { box: r.box, ...more }; if (r.ground.n) f.g = mesh(makeGeometry(r.ground, ['position', 'aUV', 'aN', 'aM']), mats.gf, 25, false); if (r.build.n) { f.b = mesh(makeGeometry(r.build, ['position', 'aUV', 'aN', 'aB', 'aC', 'aCen']), mats.bf, 12, false); f.tall = r.tall; f.all = r.build.idx.length; }
+    for (const o of [f.g, f.b]) if (o) { setFade(o, 1, 0); o.layers.enable(1); } const w = (f.g || f.b) && uploads[uploads.length - 1], ok = () => { f.live = true; if (f.old) dropFar(f.old); f.old = null; }; if (w) w.done = ok; else ok(); fars.push(f); return f;
+  }
+  function dropFar(f) { for (const o of [f.g, f.b]) if (o) { statics.remove(o); freeGeometry(o.geometry); } const i = fars.indexOf(f); if (i >= 0) fars.splice(i, 1); }
+  // live worlds: distant street tiles come one at a time, nearest first, once everything near is built
+  let farBusy = false, farT = 0, seaReady = false; const farMiss = new Map(), tileAt = (x, z) => { const c = cellAt(x, z); return [c[0] >> 3, c[1] >> 3]; };
+  function farPlan(x, z) {
+    if (farBusy || clock < farT || waiters.length || want.length || !seaReady) return; farT = clock + .3;  const FR = opt.farRadius || Q.far, a = tileAt(x - FR, z - FR), b = tileAt(x + FR, z + FR); let best = null, bd = 1e9;
+    for (const f of [...fars]) if (f.k && f.live && distBox(f.box, x, z) > FR + 2200) dropFar(f);
+    for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { const d = distBox(tileBox(14, i, j), x, z), k = i + '/' + j, low = d < 1700; if (d > FR || d >= bd || (farMiss.get(k) || 0) > clock) continue; const f = fars.find(q => q.k === k && !q.old); if (f && (f.low || !low)) continue; best = [i, j, low, k, f]; bd = d; }
+    stats.farTodo = !!best; if (!best) return; farBusy = true; const [i, j, low, k, old] = best; pool.run(lastW(), 'farLive', [i, j, low]).then(r => { addFar(r, { k, low, old }); }).catch(() => { farMiss.set(k, clock + 20); }).finally(() => { farBusy = false; });
+  }
+  const farDone = (async () => {
+    const S = await pool.run(Math.max(0, pool.w.length - 1), 'sea', []), t = new THREE.DataTexture(S.data, S.n, S.n); t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; if (dead) return; texs.push(t); U.uSea.value = t; U.uSeaX.value.set(S.x0, S.z0, 1 / S.S, 1 / S.S); water.visible = true; seaReady = true;
+    if (live) addFar(await pool.run(lastW(), 'wide', []));
+    else for (const [x, y] of await pool.run(0, 'farList', [])) addFar(await pool.run(lastW(), 'far', [x, y]));
   })().catch(e => console.error('far city', e));
   const water = new THREE.Mesh(waterGeometry(), mats.water); water.frustumCulled = false; water.renderOrder = 60; water.visible = false; scene.add(water); sky.mesh.layers.enable(1);
 
@@ -145,7 +163,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     const x = focus.x, z = focus.z; if (fx0) { const k = Math.min(1, dt * 3); if (focus.vx !== undefined) speed = { x: focus.vx, z: focus.vz }; else if (dt > 0) { const vx = (x - fx0.x) / dt, vz = (z - fx0.z) / dt; if (Math.hypot(vx, vz) < 150) { speed.x += (vx - speed.x) * k; speed.z += (vz - speed.z) * k; } } } fx0 = { x, z }; last = fx0;
     // near/far for this altitude
     const eye = camera.position; const nr = .18 + Math.max(0, eye.y - 6) * .012; if (Math.abs(camera.near - nr) > nr * .15 || camera.far !== farOff) { camera.near = nr; camera.far = farOff; camera.updateProjectionMatrix(); }
-    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch(); pool.tick(waiters.length ? 24 : opt.sliceMs || 4);
+    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch(); if (live) farPlan(x, z); pool.tick(waiters.length ? 24 : opt.sliceMs || 4);
     // time-sliced upload; geometry objects are only created while there is budget left
     const b0 = performance.now(); let B = opt.timeSlice ? opt.budgetMs * (waiters.length ? Math.max(1, Math.min(8, dt / .016)) : 1) : 1e9; arrived.sort((p, q) => q.dist - p.dist); pump(B); while (arrived.length && (performance.now() - b0 < B * .6) && uploads.length < 40) { const a = arrived.pop(); if (a.state !== 'phys') continue; materialise(a); pump(Math.max(0, B - (performance.now() - b0))); }
     sky.update(dt); U.uEye.value.copy(eye); entities.sync(state, dt, clock);
@@ -159,7 +177,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
       if (c.g) { c.g.visible = v; setFade(c.g, c.fade, 0); } if (c.b) { c.b.visible = v; setFade(c.b, c.fade, 0); c.b.renderOrder = 5 + Math.min(6, d / 200 | 0); c.d && (c.d.renderOrder = c.b.renderOrder); } const dd = Math.max(0, Math.min(1, (Q.detail - Math.hypot(d, eye.y * .7)) / 30)) * c.fade; if (c.d) { c.d.visible = v && dd > 0; setFade(c.d, dd, 0); }
       const L = d < 170 && (wet || true); for (const o of [c.b, c.d]) if (o) L ? o.layers.enable(1) : o.layers.disable(1);
     }
-    for (const f of fars) { const b = f.box; bx.min.set(b[0], -5, b[1]); bx.max.set(b[2], 330, b[3]); const v = f.live && frustum.intersectsBox(bx); if (f.g) f.g.visible = v; if (f.b) f.b.visible = v; }
+    for (const f of fars) { const b = f.box; bx.min.set(b[0], -5, b[1]); bx.max.set(b[2], 330, b[3]); const v = !!f.live && frustum.intersectsBox(bx); /* a real boolean: three only skips objects whose visible is exactly false */ if (f.g) f.g.visible = v; if (f.b) { f.b.visible = v; if (f.tall !== undefined && f.k) { const n = eye.y > 24 ? f.all : f.tall; f.b.geometry.setDrawRange(0, n); if (!n) f.b.visible = false; } } }
     camera.getWorldDirection(fwd); if (propsDirty || pEye.distanceTo(eye) > 6 || pDir.dot(fwd) < .995) { propsDirty = false; pEye.copy(eye); pDir.copy(fwd); // widen the frustum a little so small turns need no rebuild
       if (opt.noLod) { Q.treeNear = Q.treeMid = Q.treeFar = 1300; frustum.planes.forEach(p => { p.constant = 1e9; }); } const near = [...cells.values()].filter(c => c.state === 'live'); stats.props = field.rebuild(near, eye, frustum, 1); } field.updateSignals(entities.signals, clock);
     const step = eye.y > 60 ? 8 : 2; mats.water.uniforms.uOff.value.set(Math.round(eye.x / step) * step, Math.round(eye.z / step) * step); rain.visible = U.uRain.value > .02 && eye.y < 300;
@@ -170,12 +188,22 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     renderer.setRenderTarget(post.main); renderer.setClearColor(0x000000, 1); renderer.clear(); renderer.render(scene, camera); post.finish(target, sky.sunY); renderer.setRenderTarget(null); U.uTone.value = 1; renderer.autoClear = ac;
     stats.drawCalls = info.render.calls; stats.triangles = info.render.triangles; stats.renderMs = performance.now() - t0; stats.cpuMs = curFrame + stats.renderMs; cpu.push(stats.cpuMs); if (cpu.length > 600) cpu.shift();
   }
-  const whenReady = (x, z, r = 250) => new Promise(ok => { planT = 0; waiters.push({ x, z, r, ok, test: () => { const a = cellAt(x - r, z - r), b = cellAt(x + r, z + r); for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) if (distBox(cellBox(i, j), x, z) < r) { const c = cells.get(key(i, j)); if (!c || c.state !== 'live') return false; } return true; } }); });
+  /** Resolves when every cell within r metres is drawn and solid; these cells are built before all others. onProgress(0..1). */
+  const whenReady = (x, z, r = 250, onProgress) => new Promise(ok => { planT = 0; let best = -1; waiters.push({ x, z, r, ok, test: () => { let n = 0, d = 0; const a = cellAt(x - r, z - r), b = cellAt(x + r, z + r); for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) if (distBox(cellBox(i, j), x, z) < r) { const c = cells.get(key(i, j)); n++; if (c) d += { loading: .1, phys: .6, upload: .8, live: 1 }[c.state] || 0; } const f = n ? d / n : 1; if (f > best) onProgress?.(best = f); return f > .9999; } }); });
+  const mine = scene.children.filter(o => !outside.has(o));
   let readyOk; const ready = new Promise(ok => { readyOk = ok; }); waiters.push({ ok: () => readyOk(), test: () => { const p = fx0; if (!p) return false; const c = cells.get(key(...cellAt(p.x, p.z))); if (!c || c.state !== 'live') return false; for (const q of cells.values()) if (q.dist < 200 && q.state !== 'live') return false; return want.every(w => distBox(cellBox(w[1], w[2]), p.x, p.z) > 200); } });
   return {
     update, render, ready, whenReady, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt, mats, field, pool,
     setTimeOfDay(s) { sky.time = ((s % 86400) + 86400) % 86400; }, setWeather(w, snap) { sky.setWeather(w); if (snap) sky.snap(); }, lockSky(v) { todLocked = v; }, setSize(w, h, dpr = 1) { W = Math.round(w * dpr); Hh = Math.round(h * dpr); renderer.setPixelRatio(1); renderer.setSize(W, Hh, false); }, lightning: () => sky.strike,
     setQuality(q) { const n = QUALITY[q]; if (!n) return; const keep = Q; Q = Object.assign(Q, n); void keep; post.q = Q; post.w = 0; for (const m of [mats.g, mats.b, mats.gf, mats.bf, field.mat]) { m.defines.SH_TAPS = Q.taps; m.needsUpdate = true; } for (const s of SH) { s.rt.setSize(Q.sh, Q.sh); s.c.set(1e9, 0, 0); } U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); lightRT.setSize(Q.light, Q.light); planT = 0; propsDirty = true; quality = q; }, get quality() { return quality; },
-    dispose() { for (const c of [...cells.values()]) drop(c); pool.w.forEach(w => w.terminate()); },
+    /** Frees everything this world made on the GPU and in the scene; createWorld may then be called again on the same renderer. */
+    dispose() {
+      if (dead) return; dead = pool.dead = true; pool.w.forEach(w => w.terminate()); for (const c of [...cells.values()]) drop(c); for (const f of [...fars]) dropFar(f); uploads.length = arrived.length = waiters.length = 0;
+      const free = o => { if (o.geometry) { if (o.geometry.userData?.bufs) freeGeometry(o.geometry); else o.geometry.dispose(); } for (const m of [o.material].flat()) m?.dispose?.(); };
+      for (const o of mine) { o.traverse(free); scene.remove(o); } for (const s of [shadowScene, lightScene, post.scene, sky.lutScene, sky.cloudScene]) s?.traverse(free); for (const m of [...Object.values(mats), post.down, post.up, post.final]) m.dispose?.();
+      for (const o of [entities, field]) for (const v of Object.values(o)) for (const t of [v].flat()) { if (t?.isTexture || t?.isMaterial || t?.isBufferGeometry) t.dispose(); }
+      for (const t of [post.main, ...post.pyr || [], sky.rt, ...sky.cl, lightRT, plRT, ...SH.map(s => s.rt), black, maskTex, U.uNoise.value, U.uSigns.value, ...texs]) { t?.depthTexture?.dispose(); t?.dispose(); }
+      for (const k in U) if (U[k].value?.isTexture) U[k].value = null; renderer.setRenderTarget(null); renderer.resetState();
+    },
   };
 }

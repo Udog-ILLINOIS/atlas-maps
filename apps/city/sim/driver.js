@@ -34,7 +34,7 @@ export function drivePath(sim, v, d, vmax, dt, opt = NOOPT) {
       const o = po[k]; if (o._st === 'dead' || o._inCar || o._mode === 'dead') continue; const dx = o.x - v.x, dz = o.z - v.z, f = dx * sh - dz * ch, g = f - t.length / 2; if (g < 0) continue; const T = Math.min(1.5, g / Math.max(3, asp)), r = dx * ch + dz * sh + (o.vx * ch + o.vz * sh) * T, w = t.width / 2 + 0.7, lat = r - f * Math.sin(clamp(e, -0.6, 0.6)); if (Math.abs(lat) > w) continue;
       const vs = Math.sqrt(Math.max(0, 2 * dec * (g - 1.5))); if (vs < lim) lim = Math.max(vs, opt.pushy ? 4 : 1.5); push += (lat > 0 ? -1 : 1) * clamp(1.3 - g / (8 + asp), 0, 1) * (w - Math.abs(lat)) * 0.7;
     }
-    { const ax = P[i * 2], az = P[i * 2 + 1], dx = P[i1 * 2] - ax, dz = P[i1 * 2 + 1] - az, L = Math.hypot(dx, dz); if (L > 0.5) { const so = (dx * (v.z - az) - dz * (v.x - ax)) / L; if (so * push > 0 && Math.abs(so) > (push > 0 ? 0.9 : 2.2) && w0 < 7) push = 0; } } // no overtaking along the pavement
+    { const ax = P[i * 2], az = P[i * 2 + 1], dx = P[i1 * 2] - ax, dz = P[i1 * 2 + 1] - az, L = Math.hypot(dx, dz); if (L > 0.5) { const so = (dx * (v.z - az) - dz * (v.x - ax)) / L; if (so * push > 0 && Math.abs(so) > (push * sim.net.sd > 0 ? 0.9 : 2.2) && w0 < 7) push = 0; } } // no overtaking along the pavement
     d.avoid += (clamp(push * 0.32, -0.5, 0.5) - d.avoid) * Math.min(1, dt * 6); e += d.avoid;
   }
   if (Math.abs(e) > 1.9 && asp < 6 && d.rev <= 0 && !t.two) { d.rev = 1.4; d.revDir = Math.sign(e); }

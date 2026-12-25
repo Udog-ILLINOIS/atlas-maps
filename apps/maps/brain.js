@@ -1,7 +1,8 @@
 // Search and routing behind one async call interface. Runs in a worker (brain-worker.js) so neither can block a frame;
 // falls back to the main thread if a module worker cannot start.
-import { setBase, getBase } from '../../core/load.js';
-let R, S, rP, sP;
+import { setBase, getBase, loader } from '../../core/load.js';
+import { openPack } from '../../core/source.js';
+let R, S, rP, sP, LR, LRK;
 const router = () => rP ??= import('../../core/router.js').then(m => m.Router.load()).then(r => R = r);
 const search = () => sP ??= import('../../core/search.js').then(m => m.Search.load()).then(s => S = s);
 const ll2ov = (lon, lat) => { const X = (lon + 180) / 360, s = Math.sin(lat * Math.PI / 180), Y = .5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); return [(X - OV[0]) * 2 ** 27, (Y - OV[1]) * 2 ** 27]; }; let OV = [0, 0];
@@ -16,7 +17,14 @@ export const api = {
   async search({ q, near, limit = 5, bounds }) { const s = await search(), t = performance.now(), r = s.search(q, { near, limit, bounds }); return { r, ms: performance.now() - t }; },
   async reverse({ at }) { return (await search()).reverse(at); },
   async nearby({ cat, at, limit = 30, bounds }) { return (await search()).nearby(cat, at, limit, { bounds }); },
-  async route({ from, to, opts = {} }) { try { const r = await router(); if (opts.depart) opts.depart = new Date(opts.depart); const o = r.route(from, to, opts); return { routes: o.routes.map(slim), ms: o.ms, simulated: o.simulated }; } catch (e) { return err(e); } },
+  async route({ from, to, opts = {} }) { try { const r = await router(); if (opts.depart) opts.depart = new Date(opts.depart); const o = r.route(from, to, opts); return { routes: o.routes.map(slim), ms: o.ms, simulated: o.simulated, warnings: o.warnings }; } catch (e) { return err(e); } },
+  /** directions outside our own area: a graph made on the spot from the live street tiles (`live` = while dragging: only what is already here) */
+  async routeAnywhere({ from, to, opts = {}, tiles, live }) {
+    try {
+      const m = await import('./localroute.js'); if (LRK !== JSON.stringify(tiles)) { LRK = JSON.stringify(tiles); if (tiles.pack) { const p = await openPack('streets', tiles.pack), l = loader(tiles.pack); LR = new m.LocalRouter(async (z, x, y) => l.loadBin(`tiles/${z}/${x}/${y}.bin`)); LR.limit = (x, y) => p.list.has(`14/${x}/${y}`); } else LR = new m.LocalRouter(async (z, x, y) => { const u = tiles.tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y); for (let k = 0; ; k++) { let r; try { r = await fetch(u, { credentials: 'omit' }); if (r.ok) return await r.arrayBuffer(); if (r.status === 404 || r.status === 204) return null; } catch { } if (k > 1) throw Object.assign(new Error('street tiles did not load'), { code: 'NETWORK' }); await new Promise(o => setTimeout(o, 500 * 3 ** k)); } }); }
+      const o = await LR.route(from, to, { ...opts, live }); return { routes: o.routes.map(slim), ms: o.ms, buildMs: o.buildMs, tiles: o.tiles, simulated: false, estimated: true, warnings: o.warnings };
+    } catch (e) { const r = err(e); if (e.max) r.error.max = e.max; return r; }
+  },
   async snap({ at, mode }) { try { return (await router()).snap(at, { mode, maxDist: 2000 }); } catch (e) { return null; } },
   /** Simulated congestion on the bigger roads as overlay segments */
   async traffic({ date, styles }) {
@@ -42,9 +50,11 @@ export const api = {
     return off > 60 ? { path, off } : null;
   }
 };
+// overlay lines made here are relative to the middle of Miami (see setLine's ox, oy)
+export const MIA = [(-80.2 + 180) / 360, .5 - Math.log((1 + Math.sin(25.785 * Math.PI / 180)) / (1 - Math.sin(25.785 * Math.PI / 180))) / (4 * Math.PI)];
 export class Brain {
-  constructor(ov, worker = true) {
-    this.id = 1; this.wait = new Map(); this.seq = {}; const init = { base: getBase(), ov };
+  constructor(worker = true) {
+    this.id = 1; this.wait = new Map(); this.seq = {}; const init = { base: getBase(), ov: MIA };
     if (worker) try { this.w = new Worker(new URL('./brain-worker.js', import.meta.url), { type: 'module' }); this.w.onmessage = ({ data: m }) => { const p = this.wait.get(m.id); this.wait.delete(m.id); p && (m.err ? p[1](Object.assign(new Error(m.err), { code: m.code })) : p[0](m.v)); }; this.w.onerror = () => { const w = [...this.wait.values()]; this.wait.clear(); this.w = null; api.init(init); for (const [ok, no, f, a] of w) api[f](a).then(ok, no); }; } catch { this.w = null; }
     this.call('init', init);
   }

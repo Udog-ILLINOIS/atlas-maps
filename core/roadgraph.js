@@ -25,7 +25,7 @@ export const lon = v => QX + v / Q, lat = v => QY + v / Q;
 const D2 = Math.PI / 180;
 // bearings (radians, clockwise from north) ~12 m into the link from its start, and ~12 m before its end; and length in metres
 function linkShape(t) {
-  const n = t.linkCount, len = new Float32Array(n), b0 = new Float32Array(n), b1 = new Float32Array(n), kx = Math.cos(25.785 * D2) * D2 / Q * 6371008.8, ky = D2 / Q * 6371008.8;
+  const n = t.linkCount, len = new Float32Array(n), b0 = new Float32Array(n), b1 = new Float32Array(n), kx = Math.cos((t.lat0 ?? 25.785) * D2) * D2 / Q * 6371008.8, ky = D2 / Q * 6371008.8;
   const { px, py, ptFirst } = t;
   for (let i = 0; i < n; i++) {
     const s = ptFirst[i], e = ptFirst[i + 1] - 1; let L = 0;

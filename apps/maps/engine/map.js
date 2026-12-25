@@ -1,24 +1,25 @@
 // The map engine: tile scheduler, WebGL2 renderer, overlays. No DOM beyond its canvas.
 import { Camera, clamp, lon2x, lat2y } from './camera.js';
-import { THEMES, palette, lineParams, hex, lin, L } from './style.js';
+import { THEMES, palette, lineParams, hex, lin, L, F } from './style.js';
 import { Glyphs, Sprites } from './glyphs.js';
 import { Labels } from './labels.js';
 import * as SH from './shaders.js';
-import { loadJSON, getBase } from '../../../core/load.js';
+import { getBase } from '../../../core/load.js';
 
-export const BBOX = [-80.290, 25.700, -80.110, 25.870];
-const B = { x0: lon2x(BBOX[0]), x1: lon2x(BBOX[2]), y0: lat2y(BBOX[3]), y1: lat2y(BBOX[1]) };
-export const OVX = (B.x0 + B.x1) / 2, OVY = (B.y0 + B.y1) / 2, OVU = 1 / 2 ** 27; // overlay units = z14 tile units
+// overlay lines are float32: they are stored relative to an origin that follows the area being drawn (units = z14 tile units)
+export let OVX = lon2x(-87.65), OVY = lat2y(41.94); export const OVU = 1 / 2 ** 27;
+export function setOrigin(lon, lat) { const x = lon2x(lon), y = lat2y(lat); if (Math.hypot(x - OVX, y - OVY) > .004) { OVX = x; OVY = y; } }
 export const toOv = (lon, lat) => [(lon2x(lon) - OVX) / OVU, (lat2y(lat) - OVY) / OVU];
-const MAXZ = 14, key = (z, x, y) => z + '/' + x + '/' + y;
+const MAXZ = 14, key = (id, z, x, y) => (id === 'base' ? '' : id + ':') + z + '/' + x + '/' + y;
+const box = b => [lon2x(b[0]), lat2y(b[3]), lon2x(b[2]) || 1, lat2y(b[1])];
 const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 
 export class AtlasMap {
   constructor(canvas, opt = {}) {
     this.canvas = canvas; this.opt = { labels: true, buildings: true, worker: true, aa: true, fade: 220, cacheBytes: 220e6, labelBudget: 3, ...opt };
-    this.cam = new Camera(); this.cam.lngLat = [-80.19, 25.782]; this.cam.zoom = 12.5; this.minZoom = 10; this.maxZoom = 22;
-    this.theme = 'light'; this.tiles = new Map(); this.queue = []; this.inflight = new Map(); this.uploads = []; this.listeners = {}; this.overlays = new Map(); this.has = null; this.frameNo = 0; this.need = true; this.lastPlace = 0; this.nextId = 1;
-    this.stats = { drawCalls: 0, triangles: 0, tilesLoaded: 0, tilesFailed: 0, tilesCancelled: 0, frameCpuMs: [], labelMs: [], labelSliceMs: [], decodeMs: [], buildMs: [], uploadMs: [], bytes: 0, gpuBytes: 0, frames: 0 };
+    this.cam = new Camera(); this.minZoom = 0; this.maxZoom = 20; this.base = null; this.regions = []; this.mv = [0, 0]; this.pre = new Map();
+    this.theme = 'light'; this.tiles = new Map(); this.queue = []; this.inflight = new Map(); this.uploads = []; this.listeners = {}; this.overlays = new Map(); this.frameNo = 0; this.need = true; this.lastPlace = 0; this.nextId = 1;
+    this.stats = { drawCalls: 0, triangles: 0, tilesLoaded: 0, tilesFailed: 0, tilesCancelled: 0, tilesPrefetched: 0, requested: [], frameCpuMs: [], labelMs: [], labelSliceMs: [], decodeMs: [], buildMs: [], uploadMs: [], bytes: 0, gpuBytes: 0, frames: 0 };
     this.sunAz = null; this.traffic = false; this.animators = new Set(); this.fps = [];
     this.gl = canvas.getContext('webgl2', { antialias: this.opt.aa, stencil: true, depth: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!this.opt.preserve });
     if (!this.gl) throw new Error('WebGL2 is not available');
@@ -38,24 +39,37 @@ export class AtlasMap {
     this.mode = this.workers.length ? 'worker' : 'main';
   }
   workerFail(w) { this.workers = this.workers.filter(x => x !== w); w.terminate(); for (const [id, r] of this.inflight) if (r.w === w) { this.inflight.delete(id); r.t.state = 'idle'; } if (!this.workers.length) this.mode = 'main'; this.need = true; }
-  async loadIndex() {
-    const j = await loadJSON('tiles/index.json'); this.index = j; this.has = new Set(j.tiles.map(t => typeof t === 'string' ? t : t.join('/'))); this.need = true; return j;
+  // ---------- sources: one base that covers the planet, plus regions with their own tiles that win where they exist
+  /** base: provider from core/source.js; regions: [{id, bbox, from, open()}], opened the first time the view needs them */
+  setSources(base, regions = []) {
+    for (const t of [...this.tiles.values()]) this.free(t); this.queue = []; base.id = 'base'; this.base = base;
+    this.regions = regions.map(r => ({ from: 10, ...r, wb: box(r.bbox), src: r.src || null, state: r.src ? 'ready' : 'idle' })); this.need = true;
   }
-  exists(z, x, y) { return this.has ? this.has.has(key(z, x, y)) : false; }
-  tile(z, x, y) { const k = key(z, x, y); let t = this.tiles.get(k); if (!t && this.exists(z, x, y)) this.tiles.set(k, t = { k, z, x, y, state: 'idle', used: 0, shown: 0, tries: 0 }); return t; }
-  pump() {
-    const cap = this.workers.length ? this.workers.length * 3 : 1; this.queue.sort((a, b) => a.pr - b.pr);
-    while (this.queue.length && this.inflight.size < cap) {
-      const t = this.queue.shift(); t.state = 'loading'; const id = this.nextId++;
-      if (this.workers.length) { const w = this.workers.reduce((a, b) => b.load < a.load ? b : a); w.load++; this.inflight.set(id, { t, w }); w.postMessage({ id, z: t.z, x: t.x, y: t.y }); }
-      else { this.inflight.set(id, { t }); import('./tilework.js').then(m => m.loadTile(t.z, t.x, t.y)).then(tile => this.onTile(null, { id, tile }), e => this.onTile(null, { id, error: String(e) })); }
-    }
+  open(r) {
+    if (r.state !== 'idle' || r.retryAt > performance.now()) return r.job; r.state = 'loading';
+    return r.job = r.open().then(p => { r.src = p; r.state = 'ready'; this.need = true; this.emit('region', r); }, e => { r.tries = (r.tries || 0) + 1; r.state = 'idle'; r.retryAt = performance.now() + 1500 * 2 ** Math.min(5, r.tries); r.error = e; this.emit('regionerror', r); setTimeout(() => this.need = true, 1600 * 2 ** Math.min(5, r.tries)); });
   }
+  get has() { return this.base; }
+  tile(id, src, z, x, y) { const k = key(id, z, x, y); let t = this.tiles.get(k); if (!t && src.has(z, x, y)) this.tiles.set(k, t = { k, id, src, z, x, y, state: 'idle', used: 0, shown: 0, tries: 0 }); return t; }
+  /** what the worker needs to load a tile */
+  spec(t) {
+    if (t.src.kind === 'live') { let hole = null; if (t.z >= 13) { const s = 1 / 2 ** t.z; for (const r of this.regions) if (r.state === 'ready' && t.x * s < r.wb[2] && t.x * s + s > r.wb[0] && t.y * s < r.wb[3] && t.y * s + s > r.wb[1]) { hole = r.wb; t.holed = r.id; } } return { kind: 'live', tpl: t.src.tpl, hole }; }
+    return { kind: 'pack', base: t.src.base, omt: t.src.omt, sea: !!t.src.sea?.has(`${t.z}/${t.x}/${t.y}`) };
+  }
+  get cap() { return this.base?.kind === 'live' ? 6 : this.workers.length ? this.workers.length * 3 : 1; }
+  send(t) {
+    t.state = 'loading'; t.queued = false; const id = this.nextId++, src = this.spec(t); if (this.opt.log) this.stats.requested.push(t.k + (t.pre ? '*' : ''));
+    if (this.workers.length) { const w = this.workers.reduce((a, b) => b.load < a.load ? b : a); w.load++; this.inflight.set(id, { t, w }); w.postMessage({ id, z: t.z, x: t.x, y: t.y, src }); }
+    else { const ctl = new AbortController(); this.inflight.set(id, { t, ctl }); import('./tilework.js').then(m => m.loadTile(t.z, t.x, t.y, src, ctl.signal)).then(tile => this.onTile(null, { id, tile }), e => this.onTile(null, ctl.signal.aborted ? { id, cancelled: true } : { id, error: String(e.message || e), status: e.status })); }
+  }
+  pump() { this.queue.sort((a, b) => a.pr - b.pr); while (this.queue.length && this.inflight.size < this.cap) this.send(this.queue.shift()); }
   onTile(w, m) {
     const r = this.inflight.get(m.id); if (!r) return; this.inflight.delete(m.id); if (w) w.load--; const t = r.t;
     if (m.cancelled) { t.state = 'idle'; this.stats.tilesCancelled++; }
-    else if (m.error) { t.tries++; this.stats.tilesFailed++; t.state = t.tries < 3 ? 'idle' : 'failed'; t.retryAt = performance.now() + 800 * t.tries; this.emit('tileerror', { t, error: m.error }); }
-    else { t.state = 'ready'; t.data = m.tile; const d = m.tile, s = this.stats; s.tilesLoaded++; s.bytes += d.bytes; push(s.decodeMs, d.decodeMs); push(s.buildMs, d.buildMs); this.uploads.push(t); this.emit('tile', t); }
+    else if (m.error) { // back off: 0.8, 1.6, 3.2 s ... at most 30 s, with jitter so that many tiles do not return at once
+      t.tries++; this.stats.tilesFailed++; t.state = 'idle'; t.failed = t.tries >= 3; const wait = Math.min(30000, 800 * 2 ** (t.tries - 1)) * (.8 + Math.random() * .4); t.retryAt = performance.now() + wait; setTimeout(() => this.need = true, wait + 20);
+      if (!t.pre) this.emit('tileerror', { t, error: m.error, status: m.status }); }
+    else { t.state = 'ready'; t.failed = false; t.tries = 0; t.data = m.tile; const d = m.tile, s = this.stats; s.tilesLoaded++; s.bytes += d.bytes; push(s.decodeMs, d.decodeMs); push(s.buildMs, d.buildMs); this.uploads.push(t); this.emit('tile', t); }
     this.need = true; this.pump();
   }
   upload(t) {
@@ -67,121 +81,162 @@ export class AtlasMap {
     if (d.lines.length) { const b = buf(d.lines), n = d.lines.length / 8; const mk = o => vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, b); at(0, 4, 16, o * 16, 1); at(1, 4, 16, o * 16 + 8, 1); }); g.cn = d.coast; if (d.coast) g.coast = mk(0); g.ln = n - d.coast; if (g.ln) g.line = mk(d.coast); }
     if (d.walls.length) { g.wall = vao(() => { buf(d.walls); at(0, 4, 16, 0, 1); at(1, 4, 16, 8, 1); }); g.wn = d.walls.length / 8; g.roof = vao(() => { buf(d.rv); at(0, 2, 8, 0); at(1, 2, 8, 4); buf(d.ri, gl.ELEMENT_ARRAY_BUFFER); }); g.rn = d.ri.length; g.rt = d.ri.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; }
     if (d.trees.length) { g.tree = vao(() => { buf(d.trees); at(0, 2, 4, 0, 1); }); g.tn = d.trees.length / 2; }
-    if (!t.lab) { t.lab = d.lab; t.E = d.E; t.og = d.og; t.nums = d.nums; } this.stats.gpuBytes += g.bytes; push(this.stats.uploadMs, performance.now() - t0);
+    t.base = d.base; g.water = d.water; if (!t.lab) { t.lab = d.lab; t.E = d.E; t.og = d.og; t.nums = d.nums; } this.stats.gpuBytes += g.bytes; push(this.stats.uploadMs, performance.now() - t0);
   }
+  /** forget back-off times, e.g. when the connection returns */
+  retry() { for (const t of this.tiles.values()) if (t.state === 'idle') { t.retryAt = 0; t.tries = 0; } for (const r of this.regions) r.retryAt = 0; this.need = true; }
   free(t) { const gl = this.gl, g = t.gpu; if (g) { for (const b of g.bufs) gl.deleteBuffer(b); for (const v of g.vaos) gl.deleteVertexArray(v); this.stats.gpuBytes -= g.bytes; } this.tiles.delete(t.k); }
-  /** quadtree walk: coarser tiles far away when pitched */
-  ideal() {
-    const c = this.cam, out = [], quad = c.footprint(40), zf = clamp(Math.floor(c.zoom + 1e-6), 10, MAXZ), E = quad.map((p, i) => { const q = quad[(i + 1) % 4]; return [p[1] - q[1], q[0] - p[0]]; });
+  /** quadtree walk over one source: coarser tiles far away when pitched. Covers every copy of the world in view. */
+  ideal(src, clip) {
+    const c = this.cam, out = [], quad = c.footprint(8), lo = Math.max(src.minz, 0), zf = clamp(Math.floor(c.zoom + 1e-6), lo, src.maxz), E = quad.map((p, i) => { const q = quad[(i + 1) % 4]; return [p[1] - q[1], q[0] - p[0]]; });
+    let a = Infinity, b = -Infinity, d = Infinity, e = -Infinity; for (const p of quad) { a = Math.min(a, p[0]); b = Math.max(b, p[0]); d = Math.min(d, p[1]); e = Math.max(e, p[1]); }
     const over = (x0, y0, x1, y1) => {
-      let a = Infinity, b = -Infinity, d = Infinity, e = -Infinity; for (const p of quad) { a = Math.min(a, p[0]); b = Math.max(b, p[0]); d = Math.min(d, p[1]); e = Math.max(e, p[1]); }
       if (x1 < a || x0 > b || y1 < d || y0 > e) return false;
       for (const n of E) { let m0 = Infinity, m1 = -Infinity, k0 = Infinity, k1 = -Infinity; for (const p of quad) { const v = p[0] * n[0] + p[1] * n[1]; m0 = Math.min(m0, v); m1 = Math.max(m1, v); } for (const p of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) { const v = p[0] * n[0] + p[1] * n[1]; k0 = Math.min(k0, v); k1 = Math.max(k1, v); } if (k1 < m0 || k0 > m1) return false; }
       return true;
     };
-    const cx = this.cam.unproject(c.ox, c.oy);
-    const walk = (z, x, y) => {
-      const s = 1 / 2 ** z; if (z >= 10 && !this.exists(z, x, y)) return; if (!over(x * s, y * s, x * s + s, y * s + s)) return;
-      if (z >= 10) {
-        const nx = clamp(c.x, x * s, x * s + s), ny = clamp(c.y, y * s, y * s + s), dx = (nx - c.x) * c.ws, dy = (ny - c.y) * c.ws, dist = Math.max(c.D * .5, c.D - (-c.sb * dx + c.cb * dy) * c.sp);
+    const cx = c.unproject(c.ox, c.oy);
+    const walk = (z, x, y, k) => {
+      const s = 1 / 2 ** z, X = x * s + k; if (clip && (x * s >= clip[2] || x * s + s <= clip[0] || y * s >= clip[3] || y * s + s <= clip[1])) return; if (z >= lo && !src.has(z, x, y)) return; if (!over(X, y * s, X + s, y * s + s)) return;
+      if (z >= lo) {
+        const nx = clamp(c.x, X, X + s), ny = clamp(c.y, y * s, y * s + s), dx = (nx - c.x) * c.ws, dy = (ny - c.y) * c.ws, dist = Math.max(c.D * .5, c.D - (-c.sb * dx + c.cb * dy) * c.sp);
         const want = c.pitch < 20 ? zf : Math.min(zf, Math.floor(c.zoom - Math.log2(Math.max(1, dist / c.D / 1.7)) + 1e-6));
-        if (z >= Math.max(10, want)) { out.push({ z, x, y, pr: Math.hypot(nx - cx[0], ny - cx[1]) * c.ws }); return; }
-        let any = false; for (let i = 0; i < 4; i++) any ||= this.exists(z + 1, 2 * x + (i & 1), 2 * y + (i >> 1)); if (!any) { out.push({ z, x, y, pr: 0 }); return; }
+        if (z >= Math.max(lo, want)) { out.push({ z, x, y, k, pr: Math.hypot(nx - cx[0], ny - cx[1]) * c.ws }); return; }
+        let any = false; for (let i = 0; i < 4; i++) any ||= src.has(z + 1, 2 * x + (i & 1), 2 * y + (i >> 1)); if (!any) { out.push({ z, x, y, k, pr: 0 }); return; }
       }
-      for (let i = 0; i < 4; i++) walk(z + 1, 2 * x + (i & 1), 2 * y + (i >> 1));
+      for (let i = 0; i < 4; i++) walk(z + 1, 2 * x + (i & 1), 2 * y + (i >> 1), k);
     };
-    const s10 = 1024; for (let x = Math.floor(B.x0 * s10); x <= Math.floor(B.x1 * s10); x++) for (let y = Math.floor(B.y0 * s10); y <= Math.floor(B.y1 * s10); y++) walk(10, x, y);
+    for (let k = Math.max(-3, Math.floor(a)); k <= Math.min(3, Math.floor(b)); k++) walk(0, 0, 0, k);
     return out;
   }
   schedule(now) {
-    const ideal = this.ideal(), want = new Set(), under = [], main = []; this.pending = 0;
-    const ask = (z, x, y, pr) => { const t = this.tile(z, x, y); if (!t) return null; t.used = this.frameNo; want.add(t.k); if (t.state === 'idle' && !(t.retryAt > now)) { t.pr = pr; if (!t.queued) { t.queued = true; this.queue.push(t); } } else if (t.state === 'idle' && t.retryAt) setTimeout(() => this.need = true, 500); return t; };
-    for (const q of ideal) {
-      const t = ask(q.z, q.x, q.y, q.pr); const ready = t && t.gpu; if (!ready) this.pending++;
-      let f = 1; if (ready) { if (t.last !== this.frameNo - 1) { if (!t.shown || now - (t.lastT || 0) > 0) t.t0 = now; } t.last = this.frameNo; t.lastT = now; t.shown = t.shown || now; f = this.opt.fade ? ease((now - t.t0) / this.opt.fade) : 1; if (f < 1) this.need = true; main.push({ t, f }); }
-      if (f < 1) {
-        const n = 1 / 2 ** q.z, clip = [q.x * n, q.y * n, (q.x + 1) * n, (q.y + 1) * n]; let found = false;
-        for (let z = q.z - 1; z >= 10; z--) { const p = this.tiles.get(key(z, q.x >> (q.z - z), q.y >> (q.z - z))); if (p?.gpu) { p.used = this.frameNo; under.push({ t: p, f: 1, clip }); found = true; break; } }
-        const kids = (z, x, y, d) => { for (let i = 0; i < 4; i++) { const a = 2 * x + (i & 1), b = 2 * y + (i >> 1), p = this.tiles.get(key(z + 1, a, b)); if (p?.gpu) { p.used = this.frameNo; under.push({ t: p, f: 1, kid: true }); } else if (d > 1 && z + 2 <= MAXZ) kids(z + 1, a, b, d - 1); } }; if (q.z < MAXZ) kids(q.z, q.x, q.y, 2);
-        if (!found && !ready && q.z > 10) ask(Math.max(10, q.z - 2), q.x >> Math.min(2, q.z - 10), q.y >> Math.min(2, q.z - 10), q.pr * .3 - 100); // a coarse parent first
+    const c = this.cam, want = new Set(), out = { base: { under: [], main: [] }, reg: [] }; this.pending = 0; this.holes = [];
+    const ask = (id, src, z, x, y, pr, pre) => { const t = this.tile(id, src, z, x, y); if (!t) return null; t.used = this.frameNo; want.add(t.k); if (!pre) t.pre = false; if (t.state === 'idle' && !(t.retryAt > now)) { t.pr = pr; if (!t.queued) { t.queued = true; t.pre = !!pre; this.queue.push(t); } } return t; };
+    const rush = this.zv > 1.2 && this.opt.skip !== false;
+    const collect = (id, src, list, set, clipTo, passive) => {
+      let whole = true;
+      for (const q of list) {
+        // zooming fast: the levels we only pass through are not asked for, just a coarse parent where nothing can stand in
+        const have = this.tiles.get(key(id, q.z, q.x, q.y)), skip = !passive && rush && q.z > src.minz && (!have || have.state === 'idle'); if (skip) this.need = true;
+        const t = passive || skip ? have : ask(id, src, q.z, q.x, q.y, q.pr), ready = t && t.gpu; if (!ready) { whole = false; if (!passive && !(t?.failed)) this.pending++; }
+        const n = 1 / 2 ** q.z, own = [q.x * n, q.y * n, (q.x + 1) * n, (q.y + 1) * n], cut = r => clipTo ? [Math.max(r[0], clipTo[0]), Math.max(r[1], clipTo[1]), Math.min(r[2], clipTo[2]), Math.min(r[3], clipTo[3])] : r, inner = !clipTo || own[0] >= clipTo[0] && own[1] >= clipTo[1] && own[2] <= clipTo[2] && own[3] <= clipTo[3];
+        let f = 1; if (ready) { t.used = this.frameNo; if (t.last !== this.frameNo && t.last !== this.frameNo - 1) t.t0 = now; t.last = this.frameNo; t.shown ||= now; f = this.opt.fade ? ease((now - t.t0) / this.opt.fade) : 1; if (f < 1) this.need = true; set.main.push({ t, f, k: q.k, clip: inner ? null : cut(own) }); }
+        if (f < 1) {
+          whole = false; const clip = cut(own); let found = false;
+          for (let z = q.z - 1; z >= src.minz; z--) { const p = this.tiles.get(key(id, z, q.x >> (q.z - z), q.y >> (q.z - z))); if (p?.gpu) { p.used = this.frameNo; set.under.push({ t: p, f: 1, clip, k: q.k }); found = true; break; } }
+          const kids = (z, x, y, d) => { for (let i = 0; i < 4; i++) { const a = 2 * x + (i & 1), b = 2 * y + (i >> 1), p = this.tiles.get(key(id, z + 1, a, b)); if (p?.gpu) { p.used = this.frameNo; const m = 1 / 2 ** (z + 1); set.under.push({ t: p, f: 1, kid: true, k: q.k, clip: clipTo ? cut([a * m, b * m, a * m + m, b * m + m]) : null }); } else if (d > 1 && z + 2 <= src.maxz) kids(z + 1, a, b, d - 1); } }; if (q.z < src.maxz) kids(q.z, q.x, q.y, 2);
+          if (!found && !ready && !passive && q.z > src.minz) { const u = Math.min(q.z - src.minz, src.kind === 'live' ? 3 : 2); ask(id, src, q.z - u, q.x >> u, q.y >> u, q.pr * .3 - 100); } // nothing to stand in: a coarse parent first
+        }
       }
+      return whole;
+    };
+    // regions with their own tiles
+    let covered = 0; const fp = c.footprint(0), X = fp.map(p => p[0]), Y = fp.map(p => p[1]);
+    for (const r of this.regions) {
+      const off = Math.round(c.x - (r.wb[0] + r.wb[2]) / 2), x0 = Math.min(...X) - off, x1 = Math.max(...X) - off, y0 = Math.min(...Y), y1 = Math.max(...Y); r.on = false;
+      if (c.zoom < r.from || x1 < r.wb[0] || x0 > r.wb[2] || y1 < r.wb[1] || y0 > r.wb[3]) continue; if (r.state !== 'ready') { this.open(r); continue; }
+      r.on = true; const set = { under: [], main: [], r }, list = this.ideal(r.src, r.wb), whole = collect(r.id, r.src, list, set, r.wb); out.reg.push(set); if (whole) this.holes.push(r.wb);
+      if (list.length && x0 >= r.wb[0] && x1 <= r.wb[2] && y0 >= r.wb[1] && y1 <= r.wb[3] && !list.some(q => this.tiles.get(key(r.id, q.z, q.x, q.y))?.failed)) covered = whole ? 2 : 1;
     }
+    // the base: not even asked for while one region fills the view
+    if (covered !== 2) collect('base', this.base, this.ideal(this.base), out.base, null, covered === 1);
+    // when the view is complete, look ahead: one ring on the side we are moving to, and the zoom level above
+    if (!this.pending && !this.queue.length && this.opt.prefetch !== false && !navigator.connection?.saveData) this.lookahead(out, ask);
     // cancel: queued tiles nobody wants any more, and loading ones that left the view
-    this.queue = this.queue.filter(t => { if (want.has(t.k) && t.state === 'idle') return true; t.queued = false; if (t.state === 'idle') this.stats.tilesCancelled++; return false; });
-    for (const [id, r] of this.inflight) if (!want.has(r.t.k) && r.w && !r.cancel && !r.t.keep) { r.cancel = true; r.w.postMessage({ cancel: id }); }
+    this.queue = this.queue.filter(t => { if ((want.has(t.k) || t.keep) && t.state === 'idle') return true; t.queued = false; if (t.state === 'idle') this.stats.tilesCancelled++; return false; });
+    for (const [id, r] of this.inflight) if (!want.has(r.t.k) && !r.cancel && !r.t.keep) { r.cancel = true; r.w ? r.w.postMessage({ cancel: id }) : r.ctl?.abort(); }
     this.pump(); for (const r of this.inflight.values()) r.t.queued = false;
-    if (this.stats.gpuBytes > this.opt.cacheBytes) { const old = [...this.tiles.values()].filter(t => t.gpu && t.used < this.frameNo && t.z > 11).sort((a, b) => a.used - b.used); for (const t of old) { if (this.stats.gpuBytes < this.opt.cacheBytes * .85) break; this.free(t); } }
-    return { under, main };
+    if (this.stats.gpuBytes > this.opt.cacheBytes) { const old = [...this.tiles.values()].filter(t => t.gpu && !t.keep && t.used < this.frameNo && t.z > 2).sort((a, b) => a.used - b.used); for (const t of old) { if (this.stats.gpuBytes < this.opt.cacheBytes * .85) break; this.free(t); } }
+    return out;
   }
-  /** load every tile into memory (Save area offline) */
-  async preload(onp) { const all = [...this.has]; let done = 0; for (const k of all) { const [z, x, y] = k.split('/').map(Number), t = this.tile(z, x, y); t.keep = true; if (t.state === 'idle' && !t.queued) { t.pr = 1e6; } } this.opt.cacheBytes = Infinity;
-    const step = () => { for (const k of all) { const t = this.tiles.get(k); if (t.state === 'idle' && !t.queued && this.inflight.size < this.workers.length * 3) { t.state = 'loading'; const id = this.nextId++; if (this.workers.length) { const w = this.workers.reduce((a, b) => b.load < a.load ? b : a); w.load++; this.inflight.set(id, { t, w }); w.postMessage({ id, z: t.z, x: t.x, y: t.y }); } } } };
-    while (done < all.length) { step(); this.pump(); await new Promise(r => setTimeout(r, 40)); done = all.filter(k => ['ready', 'failed'].includes(this.tiles.get(k).state)).length; onp?.(done, all.length); this.need = true; } return all.filter(k => this.tiles.get(k).state === 'failed').length; }
+  lookahead(out, ask) {
+    const set = out.base.main.length ? { main: out.base.main, src: this.base, id: 'base' } : out.reg[0] && { main: out.reg[0].main, src: out.reg[0].r.src, id: out.reg[0].r.id }; if (!set?.main.length) return;
+    const z = Math.max(...set.main.map(q => q.t.z)), M = set.main.filter(q => q.t.z === z), n = 2 ** z, xs = M.map(q => q.t.x + q.k * n), ys = M.map(q => q.t.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), src = set.src, get = (z, x, y) => { const n = 2 ** z; if (y >= 0 && y < n) ask(set.id, src, z, ((x % n) + n) % n, y, 1e5, true); };
+    if (z - 1 >= src.minz) for (let x = x0 >> 1; x <= x1 >> 1; x++) for (let y = y0 >> 1; y <= y1 >> 1; y++) get(z - 1, x, y);
+    if (z - 4 >= src.minz) get(z - 4, (x0 + x1) >> 5, (y0 + y1) >> 5);
+    const [mx, my] = this.mv; if (x1 - x0 < 9 && y1 - y0 < 9 && z > 2) { if (mx > .3) for (let y = y0; y <= y1; y++) get(z, x1 + 1, y); if (mx < -.3) for (let y = y0; y <= y1; y++) get(z, x0 - 1, y); if (my > .3) for (let x = x0; x <= x1; x++) get(z, x, y1 + 1); if (my < -.3) for (let x = x0; x <= x1; x++) get(z, x, y0 - 1); }
+  }
+  /** Save area offline: keep the tiles of the current view, every level above and as many below as fit, in memory. The public planet
+   *  allows downloads a person starts, at most 3,000 tiles, 50 MB and 4 at a time; ours stops far earlier. */
+  async preload(onp, max = 400) {
+    const list = [], c = this.cam, reg = this.regions.find(r => r.on && r.src), src = reg?.src || this.base, id = reg ? reg.id : 'base';
+    if (reg) for (const k of src.list) list.push(k.split('/').map(Number));
+    else { const f = c.footprint(0), bx = [Math.min(...f.map(p => p[0])), Math.min(...f.map(p => p[1])), Math.max(...f.map(p => p[0])), Math.max(...f.map(p => p[1]))]; const at = z => { const n = 2 ** z, o = []; for (let x = Math.floor(bx[0] * n); x <= Math.floor(bx[2] * n); x++) for (let y = Math.max(0, Math.floor(bx[1] * n)); y <= Math.min(n - 1, Math.floor(bx[3] * n)); y++) o.push([z, ((x % n) + n) % n, y]); return o; };
+      for (let z = src.minz; z <= src.maxz; z++) { const l = at(z); if (list.length + l.length > max) break; list.push(...l); this.savedZ = z; } }
+    const T = [...new Set(list.map(([z, x, y]) => this.tile(id, src, z, x, y)).filter(Boolean))]; for (const t of T) t.keep = true; this.opt.cacheBytes = Math.max(this.opt.cacheBytes, 600e6); let done = 0;
+    while (done < T.length) { for (const t of T) if (t.state === 'idle' && !t.queued && !(t.retryAt > performance.now()) && !t.failed && this.inflight.size < 4) this.send(t); await new Promise(r => setTimeout(r, 40)); done = T.filter(t => t.state === 'ready' || t.failed).length; onp?.(done, T.length); this.need = true; }
+    return T.filter(t => t.failed).length;
+  }
   // ---------- GL
   initGL() {
     const gl = this.gl; this.prog = {};
     for (const k of ['FILL', 'LINE', 'WALL', 'ROOF', 'TREE', 'TEXT']) { const p = gl.createProgram(); SH[k].forEach((s, i) => { const o = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(k + (i ? ' fs ' : ' vs ') + gl.getShaderInfoLog(o)); gl.attachShader(p, o); }); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(k + gl.getProgramInfoLog(p)); const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); } this.prog[k] = { p, u }; }
     const tex = (f) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); f(); return t; };
-    this.glyphs ||= new Glyphs(); this.sprites ||= new Sprites(this.dpr); this.labels ||= new Labels(this.glyphs, this.sprites); this.labels.sheet = B;
+    this.glyphs ||= new Glyphs(); this.sprites ||= new Sprites(this.dpr); this.labels ||= new Labels(this.glyphs, this.sprites);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); this.texG = tex(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, this.glyphs.W, this.glyphs.H, 0, gl.RED, gl.UNSIGNED_BYTE, this.glyphs.data)); this.texS = tex(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.sprites.W, this.sprites.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)); this.sprites.dirty = true;
     const dyn = () => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); [[4, 0], [4, 16], [4, 32], [3, 48]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 60, o); gl.vertexAttribDivisor(i, 1); }); gl.bindVertexArray(null); return { v, b }; }; this.dynT = dyn(); this.dynI = dyn();
-    // sheet: water base, paper mask outside coverage, neatline
-    const [w, n] = [(B.x0 - OVX) / OVU, (B.y0 - OVY) / OVU], e = -w, s = -n, Z = 4e6, quad = (a, b, c, d, st) => [a, b, st, c, b, st, c, d, st, a, b, st, c, d, st, a, d, st];
-    const mk = arr => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 12, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 12, 8); gl.bindVertexArray(null); return { v, n: arr.length / 3 }; };
-    this.base = mk(quad(w, n, e, s, 17)); this.mask = mk([...quad(-Z, -Z, Z, n, 20), ...quad(-Z, s, Z, Z, 20), ...quad(-Z, n, w, s, 20), ...quad(e, n, Z, s, 20)]);
-    const seg = []; const tick = (a, b, k0, k1, f) => { let i = 0; for (let v = a; v < b - 1e-9; v += .01, i++) { const p = f(v), q = f(Math.min(b, v + .01)); seg.push(...p, ...q, i % 2 ? L.neat : L.neatB, 0, 0, 3); } };
-    seg.push(w, n, e, n, L.neat, 0, 0, 0, e, n, e, s, L.neat, 0, 0, 0, e, s, w, s, L.neat, 0, 0, 0, w, s, w, n, L.neat, 0, 0, 0);
-    tick(BBOX[0], BBOX[2], 0, 0, v => [toOv(v, 25)[0], n]); tick(BBOX[0], BBOX[2], 0, 0, v => [toOv(v, 25)[0], s]); tick(BBOX[1], BBOX[3], 0, 0, v => [w, toOv(-80, v)[1]]); tick(BBOX[1], BBOX[3], 0, 0, v => [e, toOv(-80, v)[1]]);
-    const old = this.overlays; this.overlays = new Map(); this.setLine('neat', new Float32Array(seg), { order: 0 }); for (const [id, o] of old) if (id !== 'neat') this.setLine(id, o.data, o);
+    // one unit square, reused as the ground of every tile and for the space beyond the poles
+    { const v = this.quad = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0); gl.bindVertexArray(null); }
+    const old = this.overlays; this.overlays = new Map(); for (const [id, o] of old) this.setLine(id, o.data, o); this.sorted ||= [];
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); for (const t of this.tiles.values()) if (t.data && !t.gpu) this.uploads.push(t); this.lw = new Float32Array(256);
   }
   /** overlay lines. data: 8 floats per segment (x0,y0,x1,y1 in overlay units, style, width dm, distance, flags) */
   setLine(id, data, opt = {}) {
     const gl = this.gl; let o = this.overlays.get(id); if (o) { gl.deleteBuffer(o.b); gl.deleteVertexArray(o.v); } const sort = () => { this.sorted = [...this.overlays.values()].sort((a, b) => a.order - b.order); this.need = true; }; if (!data || !data.length) { this.overlays.delete(id); sort(); return; }
-    o = { order: 1, off: 0, alpha: 1, progress: 0, ghost: false, visible: true, ...opt, data, n: data.length / 8, v: gl.createVertexArray(), b: gl.createBuffer() }; gl.bindVertexArray(o.v); gl.bindBuffer(gl.ARRAY_BUFFER, o.b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(i, 1); } gl.bindVertexArray(null); this.overlays.set(id, o); sort(); return o;
+    o = { ox: OVX, oy: OVY, order: 1, off: 0, alpha: 1, progress: 0, ghost: false, visible: true, ...opt, data, n: data.length / 8, v: gl.createVertexArray(), b: gl.createBuffer() }; gl.bindVertexArray(o.v); gl.bindBuffer(gl.ARRAY_BUFFER, o.b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(i, 1); } gl.bindVertexArray(null); this.overlays.set(id, o); sort(); return o;
   }
   setTheme(t) { this.theme = t; this.need = true; this.placeNow = true; this.emit('theme', t); }
   resize() {
     const c = this.canvas, w = c.clientWidth || 800, h = c.clientHeight || 600, dpr = Math.min(this.opt.maxDpr || 2, window.devicePixelRatio || 1); if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); } this.dpr = dpr; this.cam.w = w; this.cam.h = h;
     if (this.sprites && this.sprites.dpr !== Math.max(1, dpr)) { this.sprites = new Sprites(dpr); this.labels.s = this.sprites; this.sprites.dirty = true; }
-    const fit = Math.log2(Math.min((w - 40) / 512 / (B.x1 - B.x0), (h - 40) / 512 / (B.y1 - B.y0))); this.minZoom = Math.max(9, Math.min(12, fit - .25)); this.clampCam(); this.cam.update(); this.need = this.placeNow = true;
+    this.minZoom = Math.max(0, Math.log2(h / 512) + .001); this.clampCam(); this.cam.update(); this.need = this.placeNow = true;
   }
-  clampCam() { const c = this.cam; c.zoom = clamp(c.zoom, this.minZoom, this.maxZoom); c.pitch = clamp(c.pitch, 0, 70); c.x = clamp(c.x, B.x0, B.x1); c.y = clamp(c.y, B.y0, B.y1); c.bearing = ((c.bearing % 360) + 540) % 360 - 180; }
+  clampCam() { const c = this.cam; c.zoom = clamp(c.zoom, this.minZoom, this.maxZoom); c.pitch = clamp(c.pitch, 0, 70); c.x -= Math.floor(c.x); const hh = Math.min(.5, c.h / 2 / 512 / 2 ** c.zoom); c.y = clamp(c.y, hh, 1 - hh); c.bearing = ((c.bearing % 360) + 540) % 360 - 180; }
   loop(now) {
     requestAnimationFrame(this.loop); const dt = Math.min(100, now - (this.prevT || now)); this.prevT = now;
     if (this.lost) return; const busyBefore = this.animators.size; for (const f of [...this.animators]) if (f(now, dt) === false) this.animators.delete(f);
     if (!this.need && !busyBefore && !this.uploads.length) { this.idleT ??= now; return; } this.idleT = null; this.need = false; const t0 = performance.now(); this.render(now, dt); const ms = performance.now() - t0; push(this.stats.frameCpuMs, ms, 2000); this.stats.frames++; push(this.fps, dt, 60); this.emit('frame', ms);
   }
   animate(f) { this.animators.add(f); this.need = true; return () => this.animators.delete(f); }
+  /** smoothed direction of travel in screen px per frame, for the look-ahead */
+  track(now) { const c = this.cam, p = this.lastC; const dz = Math.abs(c.zoom - (this.lastZ ?? c.zoom)), dt = Math.max(1, now - (this.lastZt ?? now)); this.lastZ = c.zoom; this.lastZt = now; this.zv = dt > 1500 ? 0 : Math.max(dz / dt * 1000, (this.zv || 0) * .5 ** (dt / 60)); if (p) { let dx = c.x - p[0]; dx -= Math.round(dx); const vx = dx * c.ws, vy = (c.y - p[1]) * c.ws; if (Math.hypot(vx, vy) > .05) { this.mv = [this.mv[0] * .8 + vx * .2, this.mv[1] * .8 + vy * .2]; this.mvT = now; } else if (now - (this.mvT || 0) > 4000) this.mv = [0, 0]; } this.lastC = [c.x, c.y]; }
   sun(t) { if (this.sunAz === null) return t.sun; const h = this.sunAz, a = (h - 12) / 6.4 * Math.PI / 2, el = Math.max(.16, Math.cos(a)); return [Math.sin(a) * -1, .45, el * 1.1].map((v, i) => i === 1 ? .45 : v); }
   render(now, dt) {
-    const gl = this.gl, c = this.cam, S = this.stats, th = THEMES[this.theme], pal = palette(this.theme), dpr = this.dpr; this.frameNo++; this.clampCam(); c.update(); S.drawCalls = 0; S.triangles = 0;
+    const gl = this.gl, c = this.cam, S = this.stats, th = THEMES[this.theme], pal = palette(this.theme, c.zoom), dpr = this.dpr; this.frameNo++; this.clampCam(); c.update(); this.track(now); S.drawCalls = 0; S.triangles = 0;
     let up = 0; const u0 = performance.now(); while (this.uploads.length && (up++ < 1 || performance.now() - u0 < 3)) { const t = this.uploads.shift(); if (this.tiles.get(t.k) === t && !t.gpu) this.upload(t); } if (this.uploads.length) this.need = true;
-    const { under, main } = this.has ? this.schedule(now) : { under: [], main: [] }; this.visible = main; const sky = hex(th.sky), fk = c.pitch > 35 ? lin(c.pitch, 35, 55) : 0, fogD = c.D * 1.9, zoom = c.zoom;
+    const sets = this.base ? this.schedule(now) : { base: { under: [], main: [] }, reg: [] }, all = [sets.base, ...sets.reg], under = all.flatMap(s => s.under), main = all.flatMap(s => s.main); this.visible = main; const sky = hex(th.sky), fk = c.pitch > 35 ? lin(c.pitch, 35, 55) : 0, fogD = c.D * 1.9, zoom = c.zoom;
     gl.viewport(0, 0, this.canvas.width, this.canvas.height); const bg = c.pitch > 50 ? sky : hex(th.fill.paper); gl.clearColor(bg[0], bg[1], bg[2], 1); gl.stencilMask(255); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | gl.STENCIL_BUFFER_BIT); gl.disable(gl.DEPTH_TEST); gl.disable(gl.STENCIL_TEST); gl.depthMask(false);
     const M = this._m ||= new Float32Array(16), ALL = [-1e9, -1e9, 1e9, 1e9]; let cur;
     const use = k => { cur = this.prog[k]; gl.useProgram(cur.p); const u = cur.u; if (u.uFog) { gl.uniform4f(u.uFog, sky[0], sky[1], sky[2], fogD); gl.uniform1f(u.uFogK, fk); } if (u.uFade) gl.uniform1f(u.uFade, 1); if (u.uClip) gl.uniform4fv(u.uClip, ALL); return u; };
     const count = tri => { S.drawCalls++; S.triangles += tri; };
-    const setTile = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E; gl.uniformMatrix4fv(u.uM, false, c.matrix(t.x / 2 ** t.z, t.y / 2 ** t.z, un, M)); const e = (c.pitch ? 1 : .3) / (un * c.ws); let cl = [-e, -e, t.E + e, t.E + e]; if (q.clip) { const f = 2 ** t.z * t.E, ox = t.x * t.E, oy = t.y * t.E; cl = [q.clip[0] * f - ox - e, q.clip[1] * f - oy - e, q.clip[2] * f - ox + e, q.clip[3] * f - oy + e]; } gl.uniform4fv(u.uClip, cl); gl.uniform1f(u.uFade, q.f); return un * c.ws; };
-    lineParams(zoom, this.lw); const ovPx = 1 / (OVU * c.ws); const ovM = u => gl.uniformMatrix4fv(u.uM, false, c.matrix(OVX, OVY, OVU, M));
+    const setTile = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E; gl.uniformMatrix4fv(u.uM, false, c.matrix(t.x / 2 ** t.z + q.k, t.y / 2 ** t.z, un, M)); const e = (c.pitch ? 1 : .3) / (un * c.ws); let cl = [t.x ? -e : 0, -e, t.x + 1 < 2 ** t.z ? t.E + e : t.E, t.E + e]; /* nothing to overlap with at the date line */ if (q.clip) { const f = 2 ** t.z * t.E, ox = t.x * t.E, oy = t.y * t.E; cl = [q.clip[0] * f - ox - e, q.clip[1] * f - oy - e, q.clip[2] * f - ox + e, q.clip[3] * f - oy + e]; } gl.uniform4fv(u.uClip, cl); gl.uniform1f(u.uFade, q.f); return un * c.ws; };
+    lineParams(zoom, this.lw); const ovPx = 1 / (OVU * c.ws); const ovM = (u, o) => gl.uniformMatrix4fv(u.uM, false, c.matrix(o.ox + Math.round(c.x - o.ox), o.oy, OVU, M));
     const lineU = u => { gl.uniform4fv(u.uC, pal.line); gl.uniform4fv(u.uW, this.lw); gl.uniform1f(u.uDm, .1 * c.ppm); gl.uniform1f(u.uOff, 0); gl.uniform1f(u.uAlpha, 1); gl.uniform2f(u.uProg, 0, 0); gl.uniform1f(u.uDpr, dpr); };
-    let u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); ovM(u); gl.bindVertexArray(this.base.v); gl.drawArrays(gl.TRIANGLES, 0, 6); count(2);
-    for (const set of [under, main]) {
-      if (!set.length) continue; let first = true; const lines = (vk, nk) => { for (const q of set) { const g = q.t.gpu; if (!g[vk]) continue; if (first) { u = use('LINE'); lineU(u); first = false; } const s = setTile(u, q); gl.uniform1f(u.uPx, 1 / s); gl.uniform1f(u.uZf, zoom - q.t.z - Math.log2(8192 / q.t.E) + (q.t.E === 8192 ? 0 : 1)); gl.bindVertexArray(g[vk]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g[nk]); count(g[nk] * 2); } first = true; };
-      lines('coast', 'cn'); u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); for (const q of set) { const g = q.t.gpu; if (!g.fill) continue; setTile(u, q); gl.bindVertexArray(g.fill); gl.drawElements(gl.TRIANGLES, g.fn, g.ft, 0); count(g.fn / 3); } lines('line', 'ln');
+    let u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); const ground = (st, x, y, s, cl) => { gl.vertexAttrib1f(1, st); gl.uniformMatrix4fv(u.uM, false, c.matrix(x, y, s, M)); gl.uniform4fv(u.uClip, cl); gl.bindVertexArray(this.quad); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); count(2); };
+    if (c.zoom < 8) { ground(F.water, c.x - 2, -4, 4, ALL); ground(F.ice, c.x - 2, 1, 4, ALL); } // north of the last tile row: sea; south: Antarctic ice
+    const eT = c.pitch ? 1.2 : .3;
+    for (const set of all.flatMap(s => [s.under, s.main])) {
+      if (!set.length) continue; let first = true; const lines = (vk, nk, only) => { for (const q of set) { const g = q.t.gpu; if (!g[vk] || only && !only(g)) continue; if (first) { u = use('LINE'); lineU(u); first = false; } const s = setTile(u, q); gl.uniform1f(u.uPx, 1 / s); gl.uniform1f(u.uZf, zoom - q.t.z + (q.t.z === 14 && q.t.E === 4096 || q.t.z < 9 ? 1 : 0)); gl.bindVertexArray(g[vk]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g[nk]); count(g[nk] * 2); } first = true; };
+      u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); for (const q of set) { const s = 1 / 2 ** q.t.z, e = eT / (s * c.ws), cl = q.clip ? [q.clip[0] / s - q.t.x - e, q.clip[1] / s - q.t.y - e, q.clip[2] / s - q.t.x + e, q.clip[3] / s - q.t.y + e] : [q.t.x ? -e : 0, -e, q.t.x + 1 < 1 / s ? 1 + e : 1, 1 + e]; gl.uniform1f(u.uFade, q.f); ground(q.t.base, q.t.x * s + q.k, q.t.y * s, s, cl); }
+      const dry = g => !g.water, wet = g => !!g.water; lines('coast', 'cn', dry);
+      u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); for (const q of set) { const g = q.t.gpu; if (!g.fill) continue; setTile(u, q); gl.bindVertexArray(g.fill); gl.drawElements(gl.TRIANGLES, g.fn, g.ft, 0); count(g.fn / 3); }
+      if (set.some(q => q.t.gpu.water)) { // shore glow of streamed tiles: only where that water is
+        gl.enable(gl.STENCIL_TEST); gl.clear(gl.STENCIL_BUFFER_BIT); gl.stencilFunc(gl.ALWAYS, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE); gl.colorMask(false, false, false, false);
+        for (const q of set) { const g = q.t.gpu; if (!g.water) continue; setTile(u, q); gl.bindVertexArray(g.fill); gl.drawElements(gl.TRIANGLES, g.water[1], g.ft, g.water[0] * (g.ft === gl.UNSIGNED_SHORT ? 2 : 4)); count(g.water[1] / 3); }
+        gl.colorMask(true, true, true, true); gl.stencilFunc(gl.EQUAL, 1, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP); lines('coast', 'cn', wet); gl.disable(gl.STENCIL_TEST); gl.clear(gl.STENCIL_BUFFER_BIT);
+      }
+      lines('line', 'ln');
     }
-    // paper outside coverage
-    u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); ovM(u); gl.bindVertexArray(this.mask.v); gl.drawArrays(gl.TRIANGLES, 0, 24); count(8);
     // ---- buildings
     const rise = ease(lin(zoom, 14, 15.2)), doB = this.opt.buildings && zoom > 13; const bset = doB ? main : [], sun = this.sun(th);
-    const bUni = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E; t.b0 ??= now; const r = ease((now - t.b0) / 600); if (r < 1) this.need = true; gl.uniformMatrix4fv(u.uM, false, c.matrix(t.x / 2 ** t.z, t.y / 2 ** t.z, un, M)); gl.uniform1f(u.uRise, rise * r); if (u.uM2) gl.uniform1f(u.uM2, un * c.ws / c.ppm); gl.uniform1f(u.uFade, q.f); return un; };
+    const bUni = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E, X = t.x / 2 ** t.z + q.k; t.b0 ??= now; const r = ease((now - t.b0) / 600); if (r < 1) this.need = true; gl.uniformMatrix4fv(u.uM, false, c.matrix(X, t.y / 2 ** t.z, un, M)); gl.uniform1f(u.uRise, rise * r); if (u.uM2) gl.uniform1f(u.uM2, un * c.ws / c.ppm); gl.uniform1f(u.uFade, q.f); return un; };
     const bCom = (u, col) => { gl.uniform3fv(u.uSun, sun); gl.uniform1f(u.uCap, c.D * c.cp / c.ppm * .32); gl.uniform1f(u.uAmb, th.ambient); gl.uniform3fv(u.uWarm, hex(th.warm || '#ffffff').slice(0, 3)); gl.uniform3fv(u.uCool, hex(th.cool || '#5a5570').slice(0, 3)); gl.uniform3fv(u.uCol, hex(col).slice(0, 3)); gl.uniform4f(u.uShadow, 0, 0, 0, 0); gl.uniform4f(u.uShade, 0, 0, 0, 0); };
     if (bset.length && th.shadow && rise > .01) {
       gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); const sh = hex(th.shadow), hl = Math.hypot(sun[0], sun[1]), len = Math.min(3.2, hl / sun[2]);
       for (const k of ['WALL', 'ROOF']) { u = use(k); bCom(u, th.wall); gl.uniform4f(u.uShade, sh[0], sh[1], sh[2], .3 * rise); if (k === 'WALL') { gl.uniform1f(u.uEdge, 0); gl.uniform4f(u.uEdgeC, 0, 0, 0, 0); } for (const q of bset) { const g = q.t.gpu; if (!g.wall) continue; const un = bUni(u, q); gl.uniform4f(u.uShadow, 0, 0, 1, len * c.ppm / c.ws / un); gl.bindVertexArray(k === 'WALL' ? g.wall : g.roof); if (k === 'WALL') { gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.wn); count(g.wn * 2); } else { gl.drawElements(gl.TRIANGLES, g.rn, g.rt, 0); count(g.rn / 3); } } }
       gl.disable(gl.STENCIL_TEST);
     }
-    const overlay = (o, ghost) => { u = use('LINE'); lineU(u); ovM(u); gl.uniform1f(u.uPx, ovPx); gl.uniform1f(u.uZf, zoom - 14); gl.uniform1f(u.uOff, o.off * this.lw[L.tr1 * 4]); gl.uniform1f(u.uAlpha, o.alpha * (ghost ? .32 : 1)); gl.uniform2f(u.uProg, o.progress, 0); const d = hex(this.theme === 'dark' ? '#4a5672' : '#a5abc2'); gl.uniform4fv(u.uDone, d); gl.bindVertexArray(o.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, o.n); count(o.n * 2); };
+    const overlay = (o, ghost) => { u = use('LINE'); lineU(u); ovM(u, o); gl.uniform1f(u.uPx, ovPx); gl.uniform1f(u.uZf, zoom - 14); gl.uniform1f(u.uOff, o.off * this.lw[L.tr1 * 4]); gl.uniform1f(u.uAlpha, o.alpha * (ghost ? .32 : 1)); gl.uniform2f(u.uProg, o.progress, 0); const d = hex(this.theme === 'dark' ? '#4a5672' : '#a5abc2'); gl.uniform4fv(u.uDone, d); gl.bindVertexArray(o.v); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, o.n); count(o.n * 2); };
     for (const o of this.sorted || []) if (o.visible) overlay(o, false);
     if (bset.length) {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
@@ -192,14 +247,14 @@ export class AtlasMap {
       gl.depthMask(false); gl.depthFunc(gl.GREATER); for (const o of this.sorted || []) if (o.visible && o.ghost && rise > 0) overlay(o, true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.DEPTH_TEST);
     }
     if (this.opt.labels) this.drawLabels(now, dt, under, main);
-    gl.bindVertexArray(null); if (main.length && !this.firstPaint) { this.firstPaint = now; this.emit('first'); } if (!this.pending && !this.inflight.size && !this.uploads.length && !this.need) this.emit('settled');
+    gl.bindVertexArray(null); if ((main.length || under.length) && !this.firstPaint) { this.firstPaint = now; this.emit('first'); } if (!this.pending && !this.need) this.emit('settled');
   }
   drawLabels(now, dt, under, main) {
     const gl = this.gl, c = this.cam, S = this.stats, lb = this.labels; c.still = !this.animators.size && c.pitch === 0 && c.bearing === 0; const sig = [c.x, c.y, c.zoom, c.bearing, c.pitch, main.length, this.theme, c.w, c.h].join(), due = !this.job && this.placeNow || !this.job && now - this.lastPlace > 180 && (sig !== this.sig || this.labDirty);
-    const nTiles = main.reduce((s, q) => s + q.t.x * 31 + q.t.y * 17 + q.t.z, main.length); if (nTiles !== this.nT) { this.nT = nTiles; this.labDirty = true; }
+    const nTiles = main.reduce((s, q) => s + q.t.x * 31 + q.t.y * 17 + q.t.z + q.k * 7, main.length); if (nTiles !== this.nT) { this.nT = nTiles; this.labDirty = true; }
     if (due) {
-      this.placeNow = this.labDirty = false; this.lastPlace = now; this.sig = sig; const T = []; for (const q of main) { q.t.clip = null; T.push(q.t); }
-      const have = new Set(main.map(q => q.t.k)); for (const q of under) if (!have.has(q.t.k)) { if (!q.kid && !main.some(m => m.t.z >= q.t.z && m.f >= 0 && inside(q.clip, m.t))) { T.push(Object.assign(Object.create(q.t), { clip: q.clip })); if (!q.t.prepared) lb.prepare(q.t); } }
+      this.placeNow = this.labDirty = false; this.lastPlace = now; this.sig = sig; const T = []; const inst = q => Object.assign(Object.create(q.t), { clip: q.clip, k: q.k, base: q.t.id === 'base' }); lb.holes = this.holes; for (const q of main) { if (!q.t.prepared) lb.prepare(q.t); T.push(inst(q)); }
+      const have = new Set(main.map(q => q.t.k)); for (const q of under) if (!have.has(q.t.k)) { if (!q.kid && !main.some(m => m.t.id === q.t.id && m.t.z >= q.t.z && m.f >= 0 && inside(q.clip, m.t))) { if (!q.t.prepared) lb.prepare(q.t); T.push(inst(q)); } }
       this.job = lb.job(c, T); this.jobT = 0;
     } else if (sig !== this.sig || this.labDirty || this.placeNow) this.need = true;
     if (this.job) { const j0 = performance.now(); let r; do r = this.job.next(); while (!r.done && performance.now() - j0 < this.opt.labelBudget); push(this.stats.labelSliceMs, performance.now() - j0); this.need = true; if (r.done) { this.job = null; push(S.labelMs, lb.placeMs, 600); this.emit('labels'); } }
@@ -216,7 +271,7 @@ export class AtlasMap {
     if (lb.n) { send(this.dynT, lb.out, lb.n); gl.bindTexture(gl.TEXTURE_2D, this.texG); gl.uniform2f(u.uTex, G.W, G.H); gl.uniform1i(u.uMode, 0); gl.uniform1f(u.uHalo, 1.5 * this.dpr); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lb.n); gl.uniform1f(u.uHalo, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lb.n); S.drawCalls += 2; S.triangles += lb.n * 4; }
     if (lb.ni) { send(this.dynI, lb.icons, lb.ni); gl.bindTexture(gl.TEXTURE_2D, this.texS); gl.uniform2f(u.uTex, P.W, P.H); gl.uniform1i(u.uMode, 1); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lb.ni); S.drawCalls++; S.triangles += lb.ni * 2; }
   }
-  get settled() { return !!this.has && !this.need && !this.pending && !this.inflight.size && !this.uploads.length && !this.animators.size && !this.job; }
+  get settled() { return !!this.base && !this.need && !this.pending && ![...this.inflight.values()].some(r => !r.t.pre) && !this.uploads.length && !this.animators.size && !this.job; }
 }
 const inside = (c, t) => { const s = 1 / 2 ** t.z, x = (t.x + .5) * s, y = (t.y + .5) * s; return x > c[0] && x < c[2] && y > c[1] && y < c[3]; };
 function push(a, v, max = 1000) { a.push(v); if (a.length > max) a.splice(0, a.length - max); }

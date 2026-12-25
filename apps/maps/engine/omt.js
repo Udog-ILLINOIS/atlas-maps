@@ -5,7 +5,10 @@ const LATIN = /^[\u0000-\u024f\u1e00-\u1eff\u2000-\u206f\u20a0-\u20cf]*$/;
 /** the name to draw: the local one if the reader can read it, else the English or romanised one */
 export function pick(p) { const n = p.name || p.name_int || p.name_en; if (!n || LATIN.test(n)) return n; const e = p.name_en || p.name_int; return e && LATIN.test(e) ? e : n; }
 /** both, for places: English first, the local script under it */
-export function both(p) { const n = p.name, e = p.name_en || p.name_int; if (!n) return [e, null]; if (LATIN.test(n)) return [e && LATIN.test(e) ? e : n, null]; return e && LATIN.test(e) ? [e, n] : [n, null]; }
+export function both(p) { const n = p.name, e = p.name_en || p.name_int; if (!n) return [e, null]; if (LATIN.test(n)) return [e && LATIN.test(e) ? e : n, null]; return e && LATIN.test(e) ? [e, COMPLEX.test(n) ? null : n] : [n, null]; }
+// scripts whose letters join or reorder: fine as a label of their own, not as a second line
+export const COMPLEX = /[\u0590-\u109f\u1200-\u137f\u1780-\u17ff\u1800-\u18af\u2d30-\u2d7f\ufb1d-\ufdff\ufe70-\ufeff]/;
+const CONT = /^(Africa|Asia|Europe|North America|South America|Oceania|Antarctica)$/;
 const ROAD = { motorway: 'motorway', trunk: 'trunk', primary: 'primary', secondary: 'secondary', tertiary: 'tertiary', minor: 'residential', service: 'service', track: 'service', busway: 'service', raceway: 'service' };
 const PATH = { footway: 'footway', path: 'footway', bridleway: 'footway', corridor: 'footway', pedestrian: 'pedestrian', cycleway: 'cycleway', steps: 'steps' };
 const COVER = { park: 'park', recreation_ground: 'park', village_green: 'park', garden: 'garden', flowerbed: 'garden', allotments: 'garden', golf_course: 'golf', wetland: 'wood', scrub: 'wood', heath: 'grass', orchard: 'garden', vineyard: 'garden' };
@@ -47,20 +50,20 @@ export function translate(T, z) {
   });
   each('transportation_name', (q, p, E) => {
     if (q.type !== 2 || p.indoor) return; const k = ROAD[p.class] || (p.class === 'path' ? PATH[p.subclass] : null); if (!k) return;
-    const s = SHIELD[p.network], ref = p.ref && String(p.ref).length <= 6 ? (s ? s + String(p.ref).split(';')[0].trim() : '#' + String(p.ref).split(';')[0].trim()) : undefined;
+    const R = String(p.ref || '').split(';')[0].trim(), s = SHIELD[p.network] || (/^(I|US) \d/.test(R) ? ' ' : ''), ref = p.ref && String(p.ref).length <= 6 ? (s ? (s + R).trim() : '#' + R) : undefined;
     put('roadnames', E, { type: 2, props: { kind: k, name: z > 10 ? pick(p) : undefined, ref }, geom: q.geom });
   });
   each('building', (q, p, E) => { if (p.hide_3d) return; put('buildings', E, { type: 3, props: { h: p.render_height ?? 5, mh: p.render_min_height || 0, id: q.id ?? p.id ?? 0 }, geom: q.geom }); });
   each('housenumber', (q, p, E) => put('housenumbers', E, { type: 1, props: { n: String(p.housenumber).split(';')[0] }, geom: q.geom }));
   each('boundary', (q, p, E) => { if (p.maritime || p.admin_level === undefined || p.admin_level > 4 || p.admin_level === 3 && z < 7) return; put('boundaries', E, { type: 2, props: { kind: p.disputed ? 'disputed' : p.admin_level === 2 ? 'country' : 'state' }, geom: q.geom }); });
-  each('place', (q, p, E) => { const k = PLACE[p.class]; if (!k) return; const [a, b] = both(p); if (a) put('places', E, { type: 1, props: { name: a, sub: b && k !== 'continent' ? b : undefined, kind: k, rank: p.rank ?? 20, cap: p.capital === 2 ? 1 : 0, w: 1 }, geom: q.geom }); });
+  each('place', (q, p, E) => { const k = PLACE[p.class]; if (!k) return; const [a, b] = both(p); if (a && (k !== 'continent' || CONT.test(a))) put('places', E, { type: 1, props: { name: a, sub: b && !/continent|country|state/.test(k) ? b : undefined, kind: k, rank: p.rank ?? 20, cap: p.capital === 2 ? 1 : 0, w: 1 }, geom: q.geom }); });
   each('water_name', (q, p, E) => {
-    const n = pick(p); if (!n || /\bpool\b/i.test(n)) return; const k = p.class;
+    const n = p.name_en && LATIN.test(p.name_en) && p.class !== 'lake' ? p.name_en : pick(p); if (!n || /\bpool\b/i.test(n)) return; const k = p.class;
     if (q.type === 2) put('waternames', E, { type: 2, props: { name: n, kind: k }, geom: q.geom });
     else if (q.type === 1) put('places', E, { type: 1, props: { name: n, kind: k === 'ocean' || k === 'sea' && /ocean/i.test(n) ? 'ocean' : k === 'lake' ? 'lake' : 'sea', rank: k === 'lake' ? 300 : 100, w: 1 }, geom: q.geom });
   });
   each('aerodrome_label', (q, p, E) => { if (z < 10 && !p.iata || z < 9 && p.class !== 'international') return; put('pois', E, { type: 1, props: { name: p.iata && z > 10 ? `${pick(p)} (${p.iata})` : z > 10 ? pick(p) : p.iata, cat: 'airport', icon: 'airport', rank: p.class === 'international' ? 1 : p.iata ? 12 : 90, id: q.id ?? p.id }, geom: q.geom }); });
-  each('mountain_peak', (q, p, E) => { if (p.rank > 3 || !p.name || p.class !== 'peak' && p.class !== 'volcano' || !(p.ele > 150)) return; put('places', E, { type: 1, props: { name: pick(p), kind: 'peak', rank: p.rank, w: 1 }, geom: q.geom }); });
+  each('mountain_peak', (q, p, E) => { if (p.rank > 3 || !p.name || p.class !== 'peak' && p.class !== 'volcano' || !(p.ele > 300)) return; put('places', E, { type: 1, props: { name: pick(p), kind: 'peak', rank: p.rank, cap: p.ele, w: 1 }, geom: q.geom }); });
   each('poi', (q, p, E) => {
     const n = pick(p), s = p.subclass, c = p.class; if (!n || p.indoor || NOPOI.test(s) || NOPOI.test(c) || c === 'bus' || s === 'platform' || s === 'artwork') return;
     let w = 105; for (const [re, v] of WEIGHT) if (re.test(s) || re.test(c)) { w = v; break; }

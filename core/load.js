@@ -28,7 +28,7 @@ function make(start) {
     }
     throw err;
   }
-  const getManifest = () => manifest ??= get('manifest.json').then(r => r.json()).catch(() => ({ format: 'bin' }));
+  const getManifest = () => manifest ??= get('manifest.json').then(r => r.json()).then(m => { if (m.groups) { m.packs = {}; for (const [n, l] of Object.entries(m.groups)) for (const t of l) m.packs[`tiles/${t}.bin`] = n; } return m; }).catch(() => ({ format: 'bin' }));
   function loadPack(name) {
     let p = packs.get(name);
     if (p) packs.delete(name); else { p = get(name).then(r => r.json()); p.catch(() => packs.delete(name)); }

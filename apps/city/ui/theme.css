@@ -195,3 +195,12 @@ button.item{cursor:pointer}.item b{display:block;font-size:17px;font-weight:800}
 .shop .item:hover{background:rgba(255,255,255,.13)}.shop .item:focus-visible{outline:3px solid var(--mango);outline-offset:-3px}.shop .item.poor b{color:#ff9aa4}.shop .item[aria-disabled]{opacity:.72}
 .shop footer{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:12px}.shop .msg{margin:0;font-size:15.5px;color:var(--mist)}
 @media (max-width:760px){.shop{right:12px;left:12px;width:auto}}
+.veil{position:absolute;left:50%;bottom:22%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:12px;font-size:18px}.veil[hidden]{display:none}.veil span{width:min(260px,60vw);height:6px;border-radius:3px;background:rgba(255,255,255,.16);overflow:hidden}.veil i{display:block;height:100%;background:var(--mango);transform-origin:0 0}
+@media (max-width:1100px){body .toast{top:calc(62px + var(--st));max-width:34vw}.obj{max-width:26vw}}
+@media (orientation:portrait) and (max-width:420px){.stick{left:calc(12px + var(--sl));width:120px;height:120px}}
+
+/* ---- free roam: from the map down to the street */
+.drop{position:absolute;left:50%;bottom:calc(11% + var(--sb));transform:translateX(-50%);width:min(430px,calc(100vw - 32px));padding:18px 22px 20px;border-radius:12px;background:var(--sign);box-shadow:inset 0 0 0 3px var(--sign),inset 0 0 0 5px var(--chalk);pointer-events:auto}
+.drop h2{font-size:26px;line-height:1.15;font-weight:800;text-wrap:balance}.drop p{margin-top:5px;font-size:16px;line-height:1.4}.drop p:empty{display:none}.drop .track{display:block;height:6px;margin-top:14px;border-radius:3px;background:rgba(243,246,239,.24);overflow:hidden}.drop .track i{display:block;height:100%;background:var(--chalk);transform-origin:0 0;transition:transform .25s}
+.drop .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.drop .row:empty{display:none}.drop.bad{bottom:auto;top:50%;transform:translate(-50%,-50%);background:var(--deep);box-shadow:inset 0 0 0 2px var(--mango)}a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.mapcredit{position:absolute;right:calc(10px + var(--sr));bottom:calc(6px + var(--sb));padding:2px 8px;border-radius:6px;background:var(--pane);font-size:13px;color:var(--mist);pointer-events:auto}.mapcredit a{color:inherit;pointer-events:auto}

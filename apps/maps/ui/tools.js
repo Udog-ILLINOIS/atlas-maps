@@ -2,14 +2,15 @@
 import { h, ic, svg, $, dist, dur, toast, hav, clock, coords, copy } from './util.js';
 import { pin } from './markers.js';
 import { L, THEMES } from '../engine/style.js';
-import { toOv } from '../engine/map.js';
+import { toOv, setOrigin } from '../engine/map.js';
+import { MIA } from '../brain.js';
 export class Measure {
   constructor(app) { this.app = app; this.pts = []; this.marks = []; }
   start(at) { this.on = this.app.map.fastClick = true; this.pts = at ? [at] : []; this.app.map.canvas.classList.add('aim'); this.draw(); }
   stop() { this.on = this.app.map.fastClick = false; this.pts = []; this.app.map.canvas.classList.remove('aim'); for (const m of this.marks) m.remove(); this.marks = []; this.app.map.setLine('measure', null); }
   add(p) { this.pts.push(p); this.draw(); }
   draw() {
-    const A = this.app, P = this.pts; for (const m of this.marks) if (!m.grab) m.remove(); this.marks = this.marks.filter(m => m.grab); let tot = 0; const seg = [];
+    const A = this.app, P = this.pts; for (const m of this.marks) if (!m.grab) m.remove(); this.marks = this.marks.filter(m => m.grab); let tot = 0; const seg = []; if (P[0]) setOrigin(...P[0]);
     P.forEach((p, i) => { if (i) { const d = hav(P[i - 1], p); tot += d; seg.push(...toOv(...P[i - 1]), ...toOv(...p), L.measure, 0, 0, 0); this.marks.push(A.markers.add(h('span', { class: 'tag m num' }, dist(tot)), p)); } if (!this.marks.some(m => m.grab && m.idx === i)) this.marks.push(A.markers.add(h('button', { class: 'via', 'aria-label': `Point ${i + 1}. Drag to move.` }), p, { idx: i, ondrag: q => { P[i] = q; this.draw(); }, ondrop: () => this.draw() })); });
     A.map.setLine('measure', seg.length ? new Float32Array(seg) : null, { order: 8 });
     A.panel('measure', h('div', { class: 'pad place' }, h('h2', { class: 'num', id: 'mtotal' }, P.length > 1 ? dist(tot) : 'Measure distance'), h('p', { class: 'sub num' }, P.length > 1 ? `${tot < 10000 ? Math.round(tot).toLocaleString('en-US') + ' m' : (tot / 1000).toFixed(2) + ' km'} in a straight line through ${P.length} points` : 'Tap or click the map to add points. Drag a point to move it.'), h('div', { class: 'acts' }, h('button', { class: 'btn', disabled: !P.length, onclick: () => { P.pop(); this.draw(); } }, ic('undo', 18), 'Remove last'), h('button', { class: 'btn hot', onclick: () => A.home() }, 'Done'))), { bar: false, snap: 'peek', tool: true });
@@ -22,7 +23,7 @@ export class Reach {
   live() { if (this.lv) return; this.lv = true; requestAnimationFrame(() => { this.lv = false; this.run(); }); }
   async run(fit) {
     const A = this.app, t = performance.now(), r = await A.brain.latest('reach', 'reach', { at: this.at, minutes: this.min, styles: [0, 1, 2, 3].map(i => L['reach' + i]) }); if (!r || !this.on) return; if (r.error) { toast('No drivable road near this point. Drag the pin to a street.'); return; }
-    this.ms = performance.now() - t; A.map.setLine('reach', r.segs, { order: 3 }); if (fit) A.input.fly({ ...A.w(this.at), zoom: { 5: 13.3, 10: 12.6, 15: 12, 20: 11.6 }[this.min], pitch: 0 });
+    this.ms = performance.now() - t; A.map.setLine('reach', r.segs, { ox: MIA[0], oy: MIA[1], order: 3 }); if (fit) A.input.fly({ ...A.w(this.at), zoom: { 5: 13.3, 10: 12.6, 15: 12, 20: 11.6 }[this.min], pitch: 0 });
     const css = i => ({ light: ['#0e7c86', '#4b63c9', '#a04cb0', '#e0567c'], dark: ['#8ff5e6', '#6fb7ff', '#b58cff', '#ff8ab0'] }[A.dark ? 'dark' : 'light'][i]);
     A.panel('reach', h('div', { class: 'pad place' }, h('h2', {}, `${this.min} minutes by car`), h('p', { class: 'sub num' }, 'Every street you can reach from this point on empty roads. Drag the pin to start somewhere else.'), h('div', { role: 'radiogroup', 'aria-label': 'Minutes', class: 'modes', style: 'margin:12px 0' }, [5, 10, 15, 20].map(m => h('button', { role: 'radio', 'aria-checked': String(m === this.min), onclick: () => { this.min = m; this.run(true); } }, `${m} min`))), h('div', { style: 'display:flex;gap:4px' }, [0, 1, 2, 3].map(i => h('div', { style: 'flex:1;font-size:13px', class: 'num' }, h('i', { style: `display:block;height:8px;border-radius:2px;background:${css(i)};margin-bottom:5px` }), `${this.min * i / 4}–${this.min * (i + 1) / 4} min`))), h('div', { class: 'acts' }, h('button', { class: 'btn hot', onclick: () => A.home() }, 'Done'))), { bar: false, snap: 'half', tool: true, keep: true });
   }

@@ -4,7 +4,7 @@ export const ACTIONS = {
   left: ['Left', ['KeyA', 'ArrowLeft']], right: ['Right', ['KeyD', 'ArrowRight']],
   sprint: ['Sprint', ['ShiftLeft', 'ShiftRight']], jump: ['Jump, or handbrake in a car', ['Space']], crouch: ['Crouch', ['KeyC']],
   enter: ['Get in or out of a car', ['KeyF']], interact: ['Interact', ['KeyE']],
-  attack: ['Attack (also left mouse)', ['KeyJ']], aim: ['Aim (also right mouse)', ['KeyK']], reload: ['Reload', ['KeyR']],
+  attack: ['Attack (also left mouse)', ['KeyJ']], aim: ['Aim (also right mouse)', ['KeyK']], reload: ['Reload', ['KeyR']], holster: ['Put the weapon away, or draw it again', ['KeyL']],
   wheel: ['Weapon wheel (hold)', ['Tab']], horn: ['Horn', ['KeyH']], radio: ['Next radio station', ['KeyQ']],
   switchChar: ['Switch between Marisol and Dex', ['KeyT']], camera: ['Change camera', ['KeyV']], lookBack: ['Look back (hold)', ['KeyB']],
   greet: ['Greet someone', ['KeyG']], antagonize: ['Provoke someone', ['KeyZ']], mask: ['Mask on or off', ['KeyN']], surrender: ['Give yourself up', ['KeyU']],
@@ -35,6 +35,7 @@ export const onSetting = f => (listeners.add(f), () => listeners.delete(f));
 // Saves: one JSON object. The save code is "BSC1." + base64url(JSON) + "." + checksum, so a damaged paste is rejected.
 const sum = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36); };
 export function writeSave(obj) { return write('biscayne.save', JSON.stringify(obj)); }
+export const writeFree = o => write('biscayne.free', JSON.stringify(o)), readFree = () => { try { return JSON.parse(read('biscayne.free')); } catch { return null; } }; // free roam keeps its own belongings
 export function readSave() { try { return JSON.parse(read('biscayne.save')); } catch { return null; } }
 export function saveCode(obj) { const b = btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); return `BSC1.${b}.${sum(b)}`; }
 export function parseSaveCode(code) {

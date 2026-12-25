@@ -1,12 +1,14 @@
 // Map matching along a route + off-route detection. Pure JS, no clock of its own: feed it fixes, act on the returned state.
 //   const nav = createNavigator(route, { R });  const s = nav.update({ lonlat, time /*ms*/, speed /*m/s*/, heading /*deg*/ });
 //   if (s.state === 'REROUTING') { nav.reroute() } or your own R.route(...) + nav.setRoute(newRoute)
-import { toLocal, fromLocal } from './geo.js';
+import { toLocal, fromLocal, R as EARTH } from './geo.js';
 const D = Math.PI / 180;
 export function createNavigator(route, { R = null, offDistance = 40, offFixes = 3, arriveDistance = 25, autoReroute = false, routeOptions = {} } = {}) {
+  // metres in a flat frame of the route's own latitude, so guidance is right anywhere on earth
+  let O = [0, 0], kx = 1; const ky = D * EARTH, frame = (o, lat) => { O = o; kx = ky * Math.cos(lat * D); }, toLocal = (lon, lat) => [(lon - O[0]) * kx, (lat - O[1]) * ky], fromLocal = (x, y) => [O[0] + x / kx, O[1] + y / ky];
   let P, cum, stepAt, total, along, off, state, lastTime, rt, bad, ends, finalTo, secAt;
   function setRoute(r) {
-    rt = r; P = r.geometry.map(p => toLocal(p[0], p[1])); cum = new Float64Array(P.length); for (let i = 1; i < P.length; i++) cum[i] = cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+    rt = r; const m = r.geometry.reduce((s, p) => s + p[1], 0) / r.geometry.length; frame(r.geometry[0], m); P = r.geometry.map(p => toLocal(p[0], p[1])); cum = new Float64Array(P.length); for (let i = 1; i < P.length; i++) cum[i] = cum[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
     total = cum.at(-1); stepAt = r.steps.map(s => cum[s.index]); secAt = [0]; r.steps.forEach((s, i) => secAt.push(secAt[i] + s.duration_s)); along = 0; bad = 0; off = 0; state = 'ON_ROUTE'; lastTime = null; ends = P.at(-1); finalTo = r.geometry.at(-1);
   }
   // best position on the polyline within [lo, hi] metres: distance plus heading disagreement plus implausible jumps along the route

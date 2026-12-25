@@ -1,6 +1,7 @@
 // Road network for the game: lanes, junction connectors, signals, sidewalks and an own A* — built lazily from the router's raw graph.
 import { clamp, headingOf, wrap, dist, hash32, segHit, PI } from './util.js';
 
+import { indexRoads } from './roadindex.js';
 import { NODES, EDGES, DATA } from './widths.js';
 export const LANE_W = 3.3;
 export const CLS = { motorway: 0, trunk: 1, primary: 2, secondary: 3, tertiary: 4, residential: 5, service: 6 };
@@ -42,24 +43,30 @@ export class Path {
 
 export class RoadNet {
   constructor(graph, ground) {
-    this.g = graph; this.ground = ground;
-    const E = graph.edgeCount, N = graph.nodeCount;
-    this.cls = new Uint8Array(E);
-    const cmap = graph.classNames.map((c) => { const b = String(c).replace(/_link$/, ''); return CLS[b] ?? (b === 'unclassified' || b === 'living_street' ? 5 : 6); });
-    for (let e = 0; e < E; e++) this.cls[e] = cmap[graph.edgeClass[e]];
-    this._sq = new Float32Array(E); this._ln = new Uint8Array(E); this.hw = new Float32Array(E); if (graph.nodeCount === NODES && E === EDGES) { let e = 0; for (const t of DATA.split(' ')) { const i = t.indexOf('.'); e += parseInt(t.slice(0, i), 36); this.hw[e] = parseInt(t.slice(i + 1), 36) / 10; } } this.widthsStale = N > 5000 && !(N === NODES && E === EDGES); if (this.widthsStale) console.warn('sim: road widths are older than the road graph; run node apps/city/sim/build-widths.mjs'); this.bad = new Set(); this.stale = []; this.si = 0; this._geom = new Array(E); this._lanes = new Array(E); this._next = new Array(E); this._trims = new Float32Array(E * 2).fill(-1);
-    this.nx = new Float32Array(N); this.nz = new Float32Array(N);
-    for (let i = 0; i < N; i++) { this.nx[i] = graph.nodeXY[i * 2]; this.nz[i] = -graph.nodeXY[i * 2 + 1]; }
-    // incoming adjacency
-    const fi = (this.firstIn = new Uint32Array(N + 1)); for (let e = 0; e < E; e++) fi[graph.edgeTo[e] + 1]++;
-    for (let i = 0; i < N; i++) fi[i + 1] += fi[i];
-    this.inEdges = new Uint32Array(E); const c = fi.slice(0, N); for (let e = 0; e < E; e++) this.inEdges[c[graph.edgeTo[e]]++] = e;
+    this.g = graph; this.ground = ground; this.live = !!graph.live; this.sd = graph.leftHand ? -1 : 1; // +1: traffic keeps right
+    this.bad = new Set(); this.stale = []; this.si = 0; this._geom = []; this._lanes = []; this._next = []; this._walk = new Map(); this._ends = new Map(); this.widthsStale = false; this.clusters = []; this.gen = 0; this._seenGen = 0; this.near = [];
+    this.heap = new Int32Array(8192); this.hk = new Float32Array(8192); this.hn = 0; this._s = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 };
+    this._size(); const E = graph.edgeCount, N = graph.nodeCount;
+    if (!this.live) { if (N === NODES && E === EDGES) { let e = 0; for (const t of DATA.split(' ')) { const i = t.indexOf('.'); e += parseInt(t.slice(0, i), 36); this.hw[e] = parseInt(t.slice(i + 1), 36) / 10; } } else if ((this.widthsStale = N > 5000)) console.warn('sim: road widths are older than the road graph; run node apps/city/sim/build-widths.mjs'); }
     this._index(); this._signals();
-    this._walk = new Map(); this._ends = new Map();
-    // A*
-    this.gs = new Float32Array(E); this.par = new Int32Array(E); this.stamp = new Uint32Array(E); this.closed = new Uint32Array(E); this.gen = 0;
-    this.heap = new Int32Array(8192); this.hk = new Float32Array(8192); this.hn = 0;
-    this._s = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 };
+  }
+  /** Tables per edge and node, at the graph's present size. Per-edge caches keep what they hold. */
+  _size() {
+    const g = this.g, E = g.edgeCount, N = g.nodeCount, keep = (A, old, n, v = 0) => { const a = new A(n); if (v) a.fill(v); if (old) a.set(old.length > n ? old.subarray(0, n) : old); return a; };
+    this._sq = keep(Float32Array, this._sq, E); this._ln = keep(Uint8Array, this._ln, E); this.hw = g.edgeHalf ? Float32Array.from(g.edgeHalf) : new Float32Array(E); this._trims = keep(Float32Array, this._trims, E * 2, -1); this._geom.length = this._lanes.length = this._next.length = E;
+    const cmap = g.classNames.map((c) => { const b = String(c).replace(/_link$/, ''); return CLS[b] ?? (b === 'unclassified' || b === 'living_street' ? 5 : 6); }); this.cls = new Uint8Array(E); for (let e = 0; e < E; e++) this.cls[e] = cmap[g.edgeClass[e]];
+    this.nx = new Float32Array(N); this.nz = new Float32Array(N); for (let i = 0; i < N; i++) { this.nx[i] = g.nodeXY[i * 2]; this.nz[i] = -g.nodeXY[i * 2 + 1]; }
+    if (g.firstIn) { this.firstIn = g.firstIn; this.inEdges = g.inEdges; } else { const fi = (this.firstIn = new Uint32Array(N + 1)); for (let e = 0; e < E; e++) fi[g.edgeTo[e] + 1]++; for (let i = 0; i < N; i++) fi[i + 1] += fi[i]; this.inEdges = new Uint32Array(E); const c = fi.slice(0, N); for (let e = 0; e < E; e++) this.inEdges[c[g.edgeTo[e]]++] = e; }
+    this.gs = new Float32Array(E); this.par = new Int32Array(E); this.stamp = new Uint32Array(E); this.closed = new Uint32Array(E); this.gen = 0; this._seen = new Uint32Array(E); this._seenGen = 0;
+  }
+  /** The live graph has grown: forget what was worked out for changed roads, keep every lane that did not change (cars are on them). */
+  grow(dirty) {
+    for (const e of dirty) { if (e >= this._lanes.length) continue; this._geom[e] = this._lanes[e] = this._next[e] = undefined; this._sq[e] = 0; this._ln[e] = 0; this._trims[2 * e] = this._trims[2 * e + 1] = -1; this._walk.delete(e); }
+    if (this.bad.size) for (const k of this.bad) if (dirty.has(Math.floor(k / 2e5)) || dirty.has(k % 2e5)) this.bad.delete(k);
+    this.stale = this.stale.filter((p) => !dirty.has(p.edge) && !(p.to && dirty.has(p.to.edge)));
+    // connectors and conflicts that lead onto a changed road (its kept neighbours) are worked out again on demand
+    for (const L of this._lanes) if (L) for (const p of L) if (p?.next) { if (p.next.some((c) => dirty.has(c.to.edge))) p.next = null; else for (const c of p.next) if (c.conf && c.conf.some((o) => dirty.has(o.edge) || dirty.has(o.to.edge))) c.conf = null; }
+    const old = new Map(this.clusters.map((c) => [c.nodes.join(), c])); this._ends.clear(); this._size(); this._index(); this._signals(old, dirty);
   }
   /** Centreline of an edge as Float32Array of x,z in travel direction. */
   geom(e) {
@@ -80,7 +87,7 @@ export class RoadNet {
   /** Distance from centreline to kerb on the right-hand side of the travel direction. */
   halfR(e) { if (this.hw[e]) return this.hw[e]; const n = this.tagged(e); return this.oneway(e) ? (n * LANE_W) / 2 + (n === 1 ? 0.8 : 0.3) : n * LANE_W + 0.2; }
   halfL(e) { const r = this.g.edgeReverse[e]; return r < 0 ? this.halfR(e) : this.halfR(r); }
-  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W; return l === 0 && !one ? Math.max(1.15, o) : o; }
+  laneOffset(e, l) { const n = this.lanes(e), one = this.oneway(e), w = (this.room(e) || n * LANE_W) * this.squeeze(e), k = Math.min(1, w / (n * LANE_W)), o = k * (one ? l - (n - 1) / 2 : l + 0.5) * LANE_W; return this.sd * (l === 0 && !one ? Math.max(1.15, o) : o); }
   /** Parallel carriageways mapped closer together than their lanes need: narrow both so that cars do not overlap. */
   squeeze(e) {
     let q = this._sq[e]; if (q) return q; q = 1; const g = this.g, p = this.geom(e), n = p.length; if (g.edgeLen[e] > 12) {
@@ -89,34 +96,14 @@ export class RoadNet {
         const i = Math.min(n - 4, (((n / 2 - 1) * k) / 3 | 0) * 2), t = k === 1 ? 0.5 : 0.35 + k * 0.15, dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], x = p[i] + dx * t, z = p[i + 1] + dz * t, h = headingOf(dx, dz), C = this.icell, c = Math.floor((z - this.iz0) / C) * this.iw + Math.floor((x - this.ix0) / C);
         for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) {
           const o = this.segE[j]; if (o === e || o === rev || g.edgeLevel[o] !== g.edgeLevel[e] || this.cls[o] > 5) continue; const ax = this.segA[j * 4], az = this.segA[j * 4 + 1], ex = this.segA[j * 4 + 2] - ax, ez = this.segA[j * 4 + 3] - az, L = ex * ex + ez * ez; if (L < 9) continue; const s = ((x - ax) * ex + (z - az) * ez) / L; if (s < 0 || s > 1 || Math.abs(Math.sin(headingOf(ex, ez) - h)) > 0.12) continue;
-          const qx = ax + ex * s - x, qz = az + ez * s - z, d = Math.hypot(qx, qz); if (d < 1) continue; const right = qx * -dz + qz * dx > 0; if (!right && !this.oneway(e)) continue; const same = ex * dx + ez * dz > 0, back = right === same ? this.halfL(o) : this.halfR(o), need = w + (this.oneway(o) || back === this.halfR(o) ? back : back); if (d < need) q = Math.min(q, Math.max(0.5, d / need));
+          const qx = ax + ex * s - x, qz = az + ez * s - z, d = Math.hypot(qx, qz); if (d < 1) continue; const right = (qx * -dz + qz * dx) * this.sd > 0; if (!right && !this.oneway(e)) continue; const same = ex * dx + ez * dz > 0, back = right === same ? this.halfL(o) : this.halfR(o), need = w + (this.oneway(o) || back === this.halfR(o) ? back : back); if (d < need) q = Math.min(q, Math.max(0.5, d / need));
         }
       }
     } this._sq[e] = q; return q;
   }
 
   // ---- segment index (static hash in CSR form) -------------------------------------------------
-  _index() {
-    const g = this.g, C = (this.icell = 40); let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
-    for (let i = 0; i < g.nodeCount; i++) { x0 = Math.min(x0, this.nx[i]); x1 = Math.max(x1, this.nx[i]); z0 = Math.min(z0, this.nz[i]); z1 = Math.max(z1, this.nz[i]); }
-    x0 -= 200; z0 -= 200; x1 += 200; z1 += 200; this.ix0 = x0; this.iz0 = z0; this.iw = Math.ceil((x1 - x0) / C); this.ih = Math.ceil((z1 - z0) / C);
-    this.bounds = { x0, z0, x1, z1 };
-    const W = this.iw, H = this.ih, cnt = new Uint32Array(W * H + 1), se = [], si = [], sc = [];
-    for (let e = 0; e < g.edgeCount; e++) {
-      const r = g.edgeReverse[e]; if (r >= 0 && r < e) continue; // one direction only
-      const p = g.geom(e);
-      for (let i = 0; i + 3 < p.length; i += 2) {
-        const ax = p[i], az = -p[i + 1], bx = p[i + 2], bz = -p[i + 3];
-        const cx0 = Math.max(0, Math.floor((Math.min(ax, bx) - 12 - x0) / C)), cx1 = Math.min(W - 1, Math.floor((Math.max(ax, bx) + 12 - x0) / C)), cz0 = Math.max(0, Math.floor((Math.min(az, bz) - 12 - z0) / C)), cz1 = Math.min(H - 1, Math.floor((Math.max(az, bz) + 12 - z0) / C));
-        for (let cz = cz0; cz <= cz1; cz++) for (let cx = cx0; cx <= cx1; cx++) { se.push(e); si.push(i); sc.push(cz * W + cx); cnt[cz * W + cx + 1]++; }
-      }
-    }
-    for (let i = 0; i < W * H; i++) cnt[i + 1] += cnt[i];
-    this.cellStart = cnt; const cur = cnt.slice(0, W * H), n = se.length;
-    this.segE = new Uint32Array(n); this.segA = new Float32Array(n * 4);
-    for (let k = 0; k < n; k++) { const j = cur[sc[k]]++; const p = g.geom(se[k]), i = si[k]; this.segE[j] = se[k]; this.segA[j * 4] = p[i]; this.segA[j * 4 + 1] = -p[i + 1]; this.segA[j * 4 + 2] = p[i + 2]; this.segA[j * 4 + 3] = -p[i + 3]; }
-    this._seen = new Uint32Array(g.edgeCount); this._seenGen = 0; this.near = [];
-  }
+  _index() { const o = this.g.index ?? indexRoads(this.g); this.icell = 40; this.ix0 = o.x0; this.iz0 = o.z0; this.iw = o.w; this.ih = o.h; this.bounds = { x0: o.x0, z0: o.z0, x1: o.x0 + o.w * 40, z1: o.z0 + o.h * 40 }; this.cellStart = o.start; this.segE = o.segE; this.segA = o.segA; }
   /** Nearest road edge (direction chosen by heading if given). Result object reused: {edge,d,x,z,h,side}. maxCls limits class. */
   yAt(x, z, level) { return this.ground.height(x, z, level) || 0; }
   nearest(x, z, maxD, res, heading = null, maxCls = 6, level = null, y = null) {
@@ -129,7 +116,7 @@ export class RoadNet {
         const ax = this.segA[j * 4], az = this.segA[j * 4 + 1], dx = this.segA[j * 4 + 2] - ax, dz = this.segA[j * 4 + 3] - az, L = dx * dx + dz * dz;
         const t = L > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / L, 0, 1) : 0, qx = ax + dx * t, qz = az + dz * t, dd = Math.hypot(x - qx, z - qz); if (dd >= maxD || dd >= best) continue;
         let d = dd; if (heading !== null && L > 0) { const k = Math.cos(headingOf(dx, dz) - heading); d += 3 * (1 - Math.abs(k)); if (k < -0.3 && this.g.edgeReverse[e] < 0) d += 5; } if (y !== null && d < best && Math.abs(this.yAt(qx, qz, this.g.edgeLevel[e]) - y) > 2.6) d += 40; // wrong deck
-        if (d < best) { best = d; bd = dd; be = e; bx = qx; bz = qz; bh = headingOf(dx, dz); bs = (x - qx) * -dz + (z - qz) * dx; }
+        if (d < best) { best = d; bd = dd; be = e; bx = qx; bz = qz; bh = headingOf(dx, dz); bs = ((x - qx) * -dz + (z - qz) * dx) * this.sd; }
       }
     }
     res.edge = be; if (be < 0) return false;
@@ -146,7 +133,7 @@ export class RoadNet {
     for (let j = this.cellStart[c]; j < this.cellStart[c + 1]; j++) {
       const e = this.segE[j], ax = this.segA[j * 4], az = this.segA[j * 4 + 1], dx = this.segA[j * 4 + 2] - ax, dz = this.segA[j * 4 + 3] - az, L = dx * dx + dz * dz;
       const t = L > 0 ? clamp(((x - ax) * dx + (z - az) * dz) / L, 0, 1) : 0, ex = x - ax - dx * t, ez = z - az - dz * t, d2 = ex * ex + ez * ez;
-      const right = ex * -dz + ez * dx > 0, hw = (right ? this.halfR(e) : this.halfL(e)) + 0.5;
+      const right = (ex * -dz + ez * dx) * this.sd > 0, hw = (right ? this.halfR(e) : this.halfL(e)) + 0.5;
       if (d2 > hw * hw) continue;
       const lv = g.edgeLevel[e]; if (lv < 0) continue;
       if (lv > 0) { const gy = this.ground.height(x, z, lv); if (gy > y + 1.6 || gy <= bl) continue; bl = gy; res.edge = e; res.level = lv; res.on = true; }
@@ -232,7 +219,7 @@ export class RoadNet {
   connectors(p) {
     if (p.next) return p.next;
     const out = (p.next = []), e = p.edge, n = this.lanes(e), l = p.lane, nx = this.next(e), h0 = headingOf(p.x[p.n - 1] - p.x[p.n - 2], p.z[p.n - 1] - p.z[p.n - 2]);
-    const cand = nx.map((k) => { const q = this.geom(k), h = headingOf(q[2] - q[0], q[3] - q[1]); return { k, a: wrap(h - h0) }; });
+    const cand = nx.map((k) => { const q = this.geom(k), h = headingOf(q[2] - q[0], q[3] - q[1]); return { k, a: wrap(h - h0) * this.sd }; }); // a > 0: towards the kerb side
     // straightest continuation gets every lane
     let best = null; for (const c of cand) if (!best || Math.abs(c.a) < Math.abs(best.a)) best = c;
     for (const c of cand) {
@@ -289,7 +276,7 @@ export class RoadNet {
   forkAt(c, q) { const a = { seg: 0 }, b = { seg: 0 }; let s = 0; const m = Math.min(c.len, q.len); for (; s < m; s += 0.5) { c.at(s, a); q.at(s, b); if ((a.px - b.px) ** 2 + (a.pz - b.pz) ** 2 > 5.3) break; } (c.fork ??= new Map()).set(q, s); return s; }
 
   // ---- signals ----------------------------------------------------------------------------------
-  _signals() {
+  _signals(old = null, dirty = null) {
     const g = this.g, N = g.nodeCount, so = (this.sigOf = new Int32Array(N).fill(-1)), cl = (this.clusters = []);
     for (let s = 0; s < N; s++) {
       if (!g.nodeSignal[s] || so[s] >= 0) continue;
@@ -299,7 +286,7 @@ export class RoadNet {
         for (let i = g.firstOut[u]; i < g.firstOut[u + 1]; i++) { const e = g.outEdges[i], v = g.edgeTo[e]; if (so[v] < 0 && g.edgeLen[e] < 32 && dist(this.nx[v], this.nz[v], this.nx[s], this.nz[s]) < 48 && (g.nodeSignal[v] || g.edgeLen[e] < 20) && this.roadsAt(v) > 2) { so[v] = id; nodes.push(v); } }
         for (let i = this.firstIn[u]; i < this.firstIn[u + 1]; i++) { const e = this.inEdges[i], v = g.edgeFrom[e]; if (so[v] < 0 && g.edgeLen[e] < 32 && dist(this.nx[v], this.nz[v], this.nx[s], this.nz[s]) < 48 && (g.nodeSignal[v] || g.edgeLen[e] < 20) && this.roadsAt(v) > 2) { so[v] = id; nodes.push(v); } }
       }
-      cl.push({ id, nodes, offset: hash32(s + 7) % 1000 / 1000 * CYCLE, x: this.nx[s], z: this.nz[s], heads: null });
+      const o = old?.get(nodes.join()); if (o) { o.id = id; o.same = true; cl.push(o); if (o.heads) for (const h of o.heads) h.cluster = id; } else cl.push({ id, nodes, offset: hash32(s + 7) % 1000 / 1000 * CYCLE, x: this.nx[s], z: this.nz[s], heads: null });
     }
     this.phase = new Int8Array(g.edgeCount).fill(-1); // -1 not signalised, 0 main, 1 cross, 2 internal
     for (const c of cl) {
@@ -311,7 +298,7 @@ export class RoadNet {
       }
       const ax = Math.atan2(bz, bx) / 2; let zero = 0;
       for (let i = 0; i < inc.length; i += 2) { const ph = Math.abs(Math.cos(inc[i + 1] - ax)) > 0.7 ? 0 : 1; this.phase[inc[i]] = ph; if (!ph) zero++; }
-      c.inc = inc; c.single = zero === inc.length / 2 && inc.length <= 4;
+      if (c.heads && (inc.length !== c.inc.length || inc.some((e, i) => !(i & 1) && (e !== c.inc[i] || dirty.has(e))))) c.heads = null; c.inc = inc; c.single = zero === inc.length / 2 && inc.length <= 4;
     }
   }
   /** Colour for an approach edge at sim time t (seconds). GREEN if unsignalised. */
@@ -327,7 +314,7 @@ export class RoadNet {
   heads(c) {
     if (c.heads) return c.heads; c.heads = [];
     for (let i = 0; i < c.inc.length; i += 2) {
-      const e = c.inc[i], n = this.lanes(e), p = this.lane(e, n - 1), h = headingOf(p.x[p.n - 1] - p.x[p.n - 2], p.z[p.n - 1] - p.z[p.n - 2]), r = this.halfR(e) - this.laneOffset(e, n - 1) + 0.8;
+      const e = c.inc[i], n = this.lanes(e), p = this.lane(e, n - 1), h = headingOf(p.x[p.n - 1] - p.x[p.n - 2], p.z[p.n - 1] - p.z[p.n - 2]), r = this.sd * (this.halfR(e) - Math.abs(this.laneOffset(e, n - 1)) + 0.8);
       c.heads.push({ id: e, x: p.x[p.n - 1] + Math.cos(h) * r, y: p.y[p.n - 1], z: p.z[p.n - 1] + Math.sin(h) * r, heading: h, color: RED, state: 'r', phase: this.phase[e], lanes: n, cluster: c.id });
     }
     return c.heads;
@@ -338,7 +325,7 @@ export class RoadNet {
   /** Sidewalk on the right of edge e, walked in the travel direction or against it. Cached {path, e, a(node), b(node)}. */
   walk(e) {
     if (!this.hasWalk(e)) return null; let w = this._walk.get(e); if (w !== undefined) return w;
-    const off = this.halfR(e) + 1.5, L = this.length(e), ta = Math.min(this.trim(e, 0) + 1.6, L * 0.45), tb = Math.min(this.trim(e, 1) + 1.6, L * 0.45);
+    const off = this.sd * (this.halfR(e) + 1.5), L = this.length(e), ta = Math.min(this.trim(e, 0) + 1.6, L * 0.45), tb = Math.min(this.trim(e, 1) + 1.6, L * 0.45);
     const [xs, zs] = this.offset(e, off, ta, tb), D = densify(xs, zs, 9), p = new Path(2, D[0], D[1]); p.edge = e; p.level = this.g.edgeLevel[e]; this._heights(p, p.level);
     w = { path: p, e, a: this.g.edgeFrom[e], b: this.g.edgeTo[e], n: 0 }; this._walk.set(e, w); return w;
   }

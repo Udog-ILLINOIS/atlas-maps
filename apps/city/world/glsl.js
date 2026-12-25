@@ -7,7 +7,7 @@ export const U = {
   uTime: f(0), uNight: f(0), uWet: f(0), uRain: f(0), uFog: f(1), uCover: f(.35), uOvercast: f(0), uFlash: f(0), uWind: { value: new THREE.Vector2(1, .3) },
   uSkyLUT: f(null), uNoise: f(null), uLight: f(null), uLightX: { value: new THREE.Vector4(0, 0, 1 / 320, 0) }, uSigns: f(null),
   uShadow0: f(null), uShadow1: f(null), uShM0: { value: new THREE.Matrix4() }, uShM1: { value: new THREE.Matrix4() }, uShadowOn: f(1), uShPar: { value: new THREE.Vector4(1 / 2048, 1 / 2048, 1, 1) },
-  uMask: f(null), uMaskX: { value: new THREE.Vector4() }, uMaskOn: f(1), uSea: f(null), uSeaX: { value: new THREE.Vector4() },
+  uMask: f(null), uMaskX: { value: new THREE.Vector4() }, uMaskOn: f(1), uSea: f(null), uSeaX: { value: new THREE.Vector4() }, uSeaClamp: f(0),
   uPlanar: f(null), uPlanarOn: f(0), uPlM: { value: new THREE.Matrix4() }, uRes: { value: new THREE.Vector2(1, 1) }, uExposure: f(1), uTone: f(1), uEye: v3(), uClipY: f(-1e5), uDetail: f(1),
 };
 
@@ -23,7 +23,7 @@ export const COMMON = /* glsl */`
 precision highp float; precision highp int; precision highp sampler2DShadow;
 uniform vec3 uSunDir,uSunCol,uTrueSun,uMoonDir,uAmbSky,uAmbGnd,uAmbHor,uGlow,uEye;
 uniform float uTime,uNight,uWet,uRain,uFog,uCover,uOvercast,uFlash,uMaskOn,uPlanarOn,uExposure,uTone,uShadowOn,uClipY,uDetail;
-uniform vec2 uWind,uRes; uniform vec4 uLightX,uMaskX,uSeaX,uShPar;
+uniform float uSeaClamp; uniform vec2 uWind,uRes; uniform vec4 uLightX,uMaskX,uSeaX,uShPar;
 uniform sampler2D uSkyLUT,uNoise,uLight,uMask,uSea,uPlanar,uSigns;
 float h11(float p){p=fract(p*.1031);p*=p+33.33;p*=p+p;return fract(p);}
 float h21(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
