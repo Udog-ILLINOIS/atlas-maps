@@ -356,6 +356,7 @@ function advance(dt, scale = 1) { // fixed steps; returns number of steps
     const p = s.player, inp = input.sample(p.mode === 'car'); inp.aimYaw = rig.yawNow ?? p.heading; inp.aimPitch = -(rig.pitchNow ?? 0) * (p.mode === 'car' && !G.aimP ? 0 : 1); inp.camX = rig.pos.x; inp.camZ = rig.pos.z; inp.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect); inp.phone = phone.open;
     if (inp.interact && !s.prompt && retryOn(s)) { inp.interact = false; retryJob(); }
     if (inp.interact) { const k = s.prompt?.key; if (k === 'surrender' || k === 'mask') { inp[k] = true; inp.interact = false; } else if (s.shop && (s.shop.kind === 'gun' || s.shop.kind === 'clothes' || s.shop.items?.some(i => i.swatch))) { inp.interact = false; G.wantShop = true; } }
+    if (inp.holster && !p.slot && !p._last && p.weapons.length > 1) { inp.holster = false; inp.weaponSlot = 1; } // nothing drawn yet: draw the first weapon
     if (inp.aim || inp.attack) inp.aimPoint = G.aimP; if (G.slot != null) { inp.weaponSlot = G.slot; G.slot = null; }
     if (rig.busy) { inp.moveX = inp.moveY = inp.throttle = inp.steer = 0; inp.brake = 0; inp.attack = false; }
     if (G.bot?.on) { for (const k in inp) delete inp[k]; Object.assign(inp, G.bot.step(nav.way ? { ...nav.way, r: 8 } : G.botGoal?.(s))); }

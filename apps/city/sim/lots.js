@@ -3,7 +3,7 @@
 import { dist, hash32, removeAt } from './util.js';
 import { TYPES, COLORS, PARKED } from './vehicles.js';
 
-const KINDS = ['sedan', 'sedan', 'compact', 'compact', 'suv', 'suv', 'suv', 'pickup', 'sports', 'van'], SEE = 210, DROP = 240, NEAR = 45, BACK = 62, MOST = 260, REAL = 60;
+const KINDS = ['sedan', 'sedan', 'compact', 'compact', 'suv', 'suv', 'suv', 'pickup', 'sports', 'van'], SEE = 210, DROP = 240, NEAR = 30, BACK = 42, MOST = 300, REAL = 60;
 /** Busiest hour of a lot by what stands around it: shops, work, homes. */
 const PEAK = [16, 11, 1];
 const keyOf = (x, z) => (Math.round(x * 2) + 60000) * 131072 + Math.round(z * 2) + 60000, hashOf = (k) => hash32((k % 4294967296 | 0) ^ hash32(Math.floor(k / 131072)));
@@ -16,9 +16,10 @@ export class Lots {
     const sim = this.sim, L = this.list, S = this.seen, spots = sim.traffic.spots, V = sim.vehicles.list; this.x = x; this.z = z; this.at = sim.t;
     for (let i = L.length - 1; i >= 0; i--) if (dist(L[i].x, L[i].z, x, z) > DROP) { spots.delete(L[i]._spot); removeAt(L, i); }
     for (const [k, b] of S) if (dist(b.x, b.z, x, z) > DROP) S.delete(k);
-    const B = sim.stalls(x, z, SEE), C = []; for (let i = 0; i < B.length; i += 3) { const k = keyOf(B[i], B[i + 1]); C.push([dist(B[i], B[i + 1], x, z), i, k]); } C.sort((a, b) => a[0] - b[0]);
+    const B = sim.stalls(x, z, SEE), C = [], H = new Map(), full = (X, Z) => { const c = Math.floor(X / 120) * 4096 + Math.floor(Z / 120); let v = H.get(c); if (v === undefined) H.set(c, (v = this.share(X, Z))); return v; };
+    for (let i = 0; i < B.length; i += 3) { const k = keyOf(B[i], B[i + 1]), o = S.get(k); if (!o || o.on !== o.u < full(o.x, o.z)) C.push([dist(B[i], B[i + 1], x, z), i, k]); } C.sort((a, b) => a[0] - b[0]); // known and unchanged bays cost nothing more
     for (const [d, i, k] of C) {
-      const X = B[i], Z = B[i + 1], old = S.get(k), h = hashOf(k), on = (h % 1000) / 1000 < this.share(X, Z); if (!old && !sim.env.ready(X, Z)) continue; if (old && old.on === on) continue; if (old && sim.visible(X, Z, d, DROP)) continue; /* the hour changed: only where nobody looks */ S.set(k, { x: X, z: Z, on });
+      const X = B[i], Z = B[i + 1], old = S.get(k), h = hashOf(k), u = (h % 1000) / 1000, on = u < full(X, Z); if (!old && !sim.env.ready(X, Z)) continue; if (old && old.on === on) continue; if (old && sim.visible(X, Z, d, DROP)) continue; /* the hour changed: only where nobody looks */ S.set(k, { x: X, z: Z, u, on });
       if (!on) { const j = L.findIndex((o) => o._spot === k); if (j >= 0) { removeAt(L, j); spots.delete(k); } continue; } if (spots.has(k)) continue; if (L.length >= MOST && !this.room(d + 10)) { S.delete(k); break; }
       const type = KINDS[(h >>> 10) % KINDS.length], t = TYPES[type], j = ((h >>> 14) % 100) / 100 - 0.5, x1 = X + Math.cos(B[i + 2]) * j * 0.24, z1 = Z + Math.sin(B[i + 2]) * j * 0.24; let free = !sim.env.inside(x1, z1) && !sim.env.isWater(x1, z1); for (let q = 0; free && q < V.length; q++) if (V[q]._spot === undefined && dist(V[q].x, V[q].z, x1, z1) < 1.8 + V[q]._t.length / 2) free = false; if (!free || !this.bodyFree(L, x1, z1, B[i + 2], t) || !this.bodyFree(sim.traffic.parked, x1, z1, B[i + 2], t)) continue;
       const o = { id: sim.vehicles.nid++, type, x: x1, y: 0, z: z1, heading: B[i + 2] + ((h >>> 21) % 6 === 0 ? Math.PI : 0) + j * 0.05, pitch: 0, roll: 0, steer: 0, color: COLORS[(h >>> 24) % COLORS.length], dents: [0, 0, 0, 0], _t: t, _spot: k }; o.y = sim.env.floor(o.x, o.z, sim.env.height(o.x, o.z, 0) + 0.7); sim.vehicles.lean(o); o.pitch = o._gp; o.roll = o._gq; spots.add(k); L.push(o);
@@ -42,7 +43,7 @@ export class Lots {
     const sim = this.sim; if (!sim.stalls) return; const far = dist(x, z, this.x, this.z), L = this.list, P = sim.traffic.parked; if (far > 28 || sim.warp || sim.t - this.at > (far > 10 || !this.seen.size ? 3 : 8)) this.scan(x, z);
     if (P.length) { this.j = (this.j + 1) % P.length; const v = P[this.j]; if (v._spot > 1e9 && dist(v.x, v.z, x, z) > BACK && this.plain(v)) this.rest(this.j); }
     let edge = -1, fd = 0; const farthest = () => { edge = -1; fd = 0; for (let i = 0; i < P.length; i++) { const d = dist(P[i].x, P[i].z, x, z); if (d > fd && this.plain(P[i])) { fd = d; edge = i; } } };
-    for (let n = sim.warp ? L.length * 2 : 20, swaps = 0; n > 0 && L.length && (sim.warp || swaps < 3); n--) {
+    for (let n = sim.warp ? L.length * 2 : 12, swaps = 0; n > 0 && L.length && (sim.warp || swaps < 3); n--) {
       if (--this.i < 0 || this.i >= L.length) this.i = L.length - 1; const o = L[this.i], d = dist(o.x, o.z, x, z); if (d > NEAR) continue; if (P.length >= REAL) { if (!fd) farthest(); if (edge < 0 || fd < d + 6) continue; this.rest(edge); fd = 0; } this.wake(this.i); swaps++;
     }
   }

@@ -46,3 +46,9 @@ test('a service way on a bridge does not lift the street it comes down to (Wells
   const deck = R.filter(r => r.lev > 0 && r.kind === 'service' && near(r)), street = R.filter(r => !r.lev && r.kind === 'secondary' && near(r)); assert.ok(deck.length && street.length, 'the case is still in the data');
   for (const r of street) for (let i = 0; i < r.y.length; i++) assert.ok(Math.abs(r.y[i]) < .05, `${r.name} lifted by ${r.y[i]} m`);
 });
+
+test('every building of a tile has its own number, also the concentric parts of a tower', async () => {
+  const { tile } = await import('./live-tiles.mjs'), { LiveSource } = await import('../apps/city/live/tiles.js');
+  const s = await new LiveSource({ origin: [2.34, 48.86], tpl: '{z}/{x}/{y}' }, u => tile(...u.split('/').map(Number))).init(), T = await s.tile(14, 8298, 5636);
+  assert.ok(T.buildings.length > 500); assert.equal(new Set(T.buildings.map(b => b.id)).size, T.buildings.length);
+});

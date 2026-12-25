@@ -113,7 +113,7 @@ export function parseLive(buf, tx, ty, tz = 14, better = null, lazy = false) {
   } return out;
 }
 function buildings(fs, out, zone, loc, E) {
-  const B = 64, L = [], W = out.box[2] - out.box[0], H = out.box[3] - out.box[1], known = [], outer = [];
+  const B = 64, L = [], W = out.box[2] - out.box[0], H = out.box[3] - out.box[1], known = [], outer = [], ids = new Set();
   for (const F of fs) {
     const p = F.props; if (F.type !== 3) continue; const col = hexOf(p.colour);
     for (let w of rings(F.geom)) {
@@ -121,7 +121,7 @@ function buildings(fs, out, zone, loc, E) {
       // a house on the tile edge is in both tiles: the one holding its middle draws it; if either tile holds only a part, both draw their own side
       const ox = b[0] < 0 || b[2] > E, oy = b[1] < 0 || b[3] > E; if (ox || oy) { let whole = ox !== oy, mine = true; if (whole) { const a = ox ? 0 : 1, lo = b[a], hi = b[a + 2], inn = lo < 0 ? hi : E - lo, over = lo < 0 ? -lo : hi - E; if (over >= B - 1) whole = false; else mine = lo < 0 ? inn > over : inn >= over; } if (!whole) { w = clipPoly(w, [0, 0, E, E]); if (!w) continue; } else if (!mine) continue; }
       const R = w.map(loc), q = ringBox(R[0]), A = Math.abs(ringArea(R[0])); if (A < 12) continue; const cx = (q[0] + q[2]) / 2, cz = (q[1] + q[3]) / 2, po = p.o, hall = po && po.h === undefined && po.floors && A > 3000 && /civic|entertainment|religious/.test(po.subtype), h = hall ? po.floors * 5.5 : +p.render_height || 0, mh = +p.render_min_height || (/^(roof|shelter|carport|canopy)$/.test(po?.class) && h > 2.6 ? h - .5 : 0); // palaces and halls count storeys of five metres and more; a `roof` stands on posts
-      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh && !p.o?.mapH; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (p.hide_3d) { outer.push(o); continue; } if (!o.unk && A > 45) known.push(o); L.push(o);
+      const o = { rings: R, box: q, cx, cz, h, mh, kind: '', col, id: (Math.round(b[0] + b[2]) * 73856093 ^ Math.round(b[1] + b[3]) * 19349663) >>> 0, A }; while (ids.has(o.id)) o.id = o.id + 1 >>> 0; ids.add(o.id); /* concentric parts of a tower have the same middle */ if (p.o) o.o = p.o; o.unk = h <= 5 && h !== 4 && !mh && !p.o?.mapH; for (const z of zone) if (cx > z.box[0] && cx < z.box[2] && cz > z.box[1] && cz < z.box[3] && inPoly(z.rings, cx, cz)) { o.kind = z.k; if (z.k === 'commercial') break; } if (p.hide_3d) { outer.push(o); continue; } if (!o.unk && A > 45) known.push(o); L.push(o);
     }
   }
   // The map hides an outline as soon as anything inside it is mapped as a part, though the parts may be only its towers or a dome (the Louvre).

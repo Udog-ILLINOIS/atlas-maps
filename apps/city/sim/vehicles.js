@@ -180,7 +180,7 @@ export class VehicleSys {
     if (b._mode === RAIL) this.sim.traffic.knock(b); if (a._mode === RAIL) this.sim.traffic.knock(a);
     const ma = a._t.mass, mb = b._t.mass, sum = 1 / ma + 1 / mb, cor = Math.max(0, best - 0.01) * 0.7; a.x -= nx * cor * (1 / ma / sum); a.z -= nz * cor * (1 / ma / sum); b.x += nx * cor * (1 / mb / sum); b.z += nz * cor * (1 / mb / sum);
     const rax = px - a.x, raz = pz - a.z, rbx = px - b.x, rbz = pz - b.z, rvx = b.vx - b.w * rbz - a.vx + a.w * raz, rvz = b.vz + b.w * rbx - a.vz - a.w * rax, vn = rvx * nx + rvz * nz;
-    if (a.driver === 'player' && !b.driver && !b._force && (a._thr > 0 || a._rev)) b._leanT = this.sim.t + 0.1; else if (b.driver === 'player' && !a.driver && !a._force && (b._thr > 0 || b._rev)) a._leanT = this.sim.t + 0.1; /* a steady push slides an empty car; police boxing you in hold */
+    if (a.driver === 'player' && !b.driver && !b._force && Math.abs(a.speed) < 4 && (a._thr > 0 || a._rev)) b._leanT = this.sim.t + 0.1; else if (b.driver === 'player' && !a.driver && !a._force && Math.abs(b.speed) < 4 && (b._thr > 0 || b._rev)) a._leanT = this.sim.t + 0.1; /* a steady push slides an empty car; police boxing you in hold */
     if (vn >= 0) return true;
     const ra = rax * nz - raz * nx, rb = rbx * nz - rbz * nx, K = 1 / ma + 1 / mb + (ra * ra) / a._t.izz + (rb * rb) / b._t.izz, J = (-1.2 * vn) / K; this.impulse(a, -nx * J, -nz * J, rax, raz); this.impulse(b, nx * J, nz * J, rbx, rbz);
     const tx = -nz, tz = nx, vt = rvx * tx + rvz * tz, Jt = clamp(-vt / K, -0.3 * J, 0.3 * J); this.impulse(a, -tx * Jt, -tz * Jt, rax, raz); this.impulse(b, tx * Jt, tz * Jt, rbx, rbz);
