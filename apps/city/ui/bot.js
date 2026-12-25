@@ -30,17 +30,21 @@ export class Bot {
     for (let k = Math.max(0, this.i - 3); k < Math.min(n, this.i + 30); k++) { const d = (P[k * 2] - p.x) ** 2 + (P[k * 2 + 1] - p.z) ** 2; if (d < b) { b = d; bi = k; } } this.i = bi;
     if (b > 45 * 45) { this.plan(this.dest); return i; }
     const sp = p.speed, look = 6 + sp * 0.65; let k = bi, acc = 0; while (k < n - 1 && acc < look) { acc += Math.hypot(P[k * 2 + 2] - P[k * 2], P[k * 2 + 3] - P[k * 2 + 1]); k++; }
-    const dx = P[k * 2] - p.x, dz = P[k * 2 + 1] - p.z, err = wrap(Math.atan2(dx, -dz) - p.heading); i.steer = clamp(err * 2.1, -1, 1);
+    let ox = 0, oz = 0; if (this.dodge > 0) { this.dodge -= dt; const h = Math.atan2(P[k * 2] - p.x, -(P[k * 2 + 1] - p.z)); ox = Math.cos(h) * 3.4 * this.dside; oz = Math.sin(h) * 3.4 * this.dside; }
+    const dx = P[k * 2] + ox - p.x, dz = P[k * 2 + 1] + oz - p.z, err = wrap(Math.atan2(dx, -dz) - p.heading); i.steer = clamp(err * 2.1, -1, 1);
     // speed from curvature ahead, distance to the end and whatever stands in the way
     let v = 17, a0 = null, run = 0; for (let q = bi; q < Math.min(n - 1, bi + 24) && run < 60; q++) { const ex = P[q * 2 + 2] - P[q * 2], ez = P[q * 2 + 3] - P[q * 2 + 1], L = Math.hypot(ex, ez); if (L < 0.5) continue; const a = Math.atan2(ex, -ez); if (a0 != null) { const turn = Math.abs(wrap(a - a0)); if (turn > 0.12) v = Math.min(v, Math.sqrt((5.5 / Math.min(1.4, turn)) ** 2 + 2 * 4 * Math.max(0, run - 4))); } a0 = a; run += L; }
     const end = Math.hypot(P[n * 2 - 2] - p.x, P[n * 2 - 1] - p.z); if (goal) v = Math.min(v, 2.5 + end * 0.45); if (Math.abs(err) > 0.7) v = Math.min(v, 5);
     const fx = Math.sin(p.heading), fz = -Math.cos(p.heading); let gap = 1e9;
     for (const o of st.vehicles) { if (o.id === p.vehicle) continue; const ox = o.x - p.x, oz = o.z - p.z, f = ox * fx + oz * fz, s = Math.abs(ox * fz * -1 + oz * fx); if (f > 1 && f < 45 && s < 2.2) gap = Math.min(gap, f - 5.5); }
     for (const o of st.peds) { const ox = o.x - p.x, oz = o.z - p.z, f = ox * fx + oz * fz, s = Math.abs(-ox * fz + oz * fx); if (f > 1 && f < 25 && s < 1.6) gap = Math.min(gap, f - 4); }
+    if (gap < 7 && sp < 2) { this.wait = (this.wait || 0) + dt; if (this.wait > 3.5) { this.wait = 0; this.rev = 1.1; this.dodge = 5; this.dside = -(this.dside || 1); } } else this.wait = Math.max(0, (this.wait || 0) - dt);
+    if (this.dodge > 0) gap += 6;
     if (gap < 40) v = Math.min(v, Math.max(0, gap) * 0.55);
     this.stuck = sp < 0.6 && !(gap < 6 && this.stuck < 4) ? this.stuck + dt : gap < 6 && sp < 0.6 ? this.stuck + dt * 0.4 : 0; if (this.stuck > 2.5 && end > 9) { this.rev = 1.6; this.stuck = 0; }
     if (this.rev > 0) { this.rev -= dt; i.brake = 1; i.steer = -Math.sign(i.steer || 1); return i; }
     if (sp < v - 0.4) i.throttle = clamp((v - sp) * 0.4, 0.25, 1); else if (sp > v + 0.8) i.brake = clamp((sp - v) * 0.3, 0.1, 1);
+    if (goal && !goal.roam && Math.hypot(goal.x - p.x, goal.z - p.z) < Math.max(9, goal.r || 0) && sp < 1) { this.park = (this.park || 0) + dt; if (this.park > 2 && this.cool === 0) { i.enter = true; this.cool = 2; this.park = 0; } } else this.park = 0;
     if (end < 7) { i.throttle = 0; i.brake = sp > 0.4 ? 1 : 0; if (!goal || goal.roam || this.dest.roam) this.path = this.dest = null; }
     i.aimYaw = p.heading; return i;
   }
