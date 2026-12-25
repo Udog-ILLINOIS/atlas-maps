@@ -52,10 +52,12 @@ export class RoadNet {
   }
   /** Tables per edge and node, at the graph's present size. Per-edge caches keep what they hold. */
   _size() {
-    const g = this.g, E = g.edgeCount, N = g.nodeCount, keep = (A, old, n, v = 0) => { const a = new A(n); if (v) a.fill(v); if (old) a.set(old.length > n ? old.subarray(0, n) : old); return a; };
-    this._sq = keep(Float32Array, this._sq, E); this._ln = keep(Uint8Array, this._ln, E); this.hw = g.edgeHalf ? Float32Array.from(g.edgeHalf) : new Float32Array(E); this._trims = keep(Float32Array, this._trims, E * 2, -1); this._geom.length = this._lanes.length = this._next.length = E;
+    const g = this.g, E = g.edgeCount, N = g.nodeCount, T = g.net, keep = (A, old, n, v = 0) => { const a = new A(n); if (v) a.fill(v); if (old) a.set(old.length > n ? old.subarray(0, n) : old); return a; };
+    this._sq = keep(Float32Array, this._sq, E); this._ln = keep(Uint8Array, this._ln, E); this.hw = g.edgeHalf ? g.edgeHalf : new Float32Array(E); this._trims = keep(Float32Array, this._trims, E * 2, -1); this._geom.length = this._lanes.length = this._next.length = E;
+    if (T) { this.cls = T.cls; this.nx = T.nx; this.nz = T.nz; } else {
     const cmap = g.classNames.map((c) => { const b = String(c).replace(/_link$/, ''); return CLS[b] ?? (b === 'unclassified' || b === 'living_street' ? 5 : 6); }); this.cls = new Uint8Array(E); for (let e = 0; e < E; e++) this.cls[e] = cmap[g.edgeClass[e]];
     this.nx = new Float32Array(N); this.nz = new Float32Array(N); for (let i = 0; i < N; i++) { this.nx[i] = g.nodeXY[i * 2]; this.nz[i] = -g.nodeXY[i * 2 + 1]; }
+    }
     if (g.firstIn) { this.firstIn = g.firstIn; this.inEdges = g.inEdges; } else { const fi = (this.firstIn = new Uint32Array(N + 1)); for (let e = 0; e < E; e++) fi[g.edgeTo[e] + 1]++; for (let i = 0; i < N; i++) fi[i + 1] += fi[i]; this.inEdges = new Uint32Array(E); const c = fi.slice(0, N); for (let e = 0; e < E; e++) this.inEdges[c[g.edgeTo[e]]++] = e; }
     this.gs = new Float32Array(E); this.par = new Int32Array(E); this.stamp = new Uint32Array(E); this.closed = new Uint32Array(E); this.gen = 0; this._seen = new Uint32Array(E); this._seenGen = 0;
   }
@@ -66,7 +68,7 @@ export class RoadNet {
     this.stale = this.stale.filter((p) => !dirty.has(p.edge) && !(p.to && dirty.has(p.to.edge)));
     // connectors and conflicts that lead onto a changed road (its kept neighbours) are worked out again on demand
     for (const L of this._lanes) if (L) for (const p of L) if (p?.next) { if (p.next.some((c) => dirty.has(c.to.edge))) p.next = null; else for (const c of p.next) if (c.conf && c.conf.some((o) => dirty.has(o.edge) || dirty.has(o.to.edge))) c.conf = null; }
-    const old = new Map(this.clusters.map((c) => [c.nodes.join(), c])); this._ends.clear(); this._size(); this._index(); this._signals(old, dirty);
+    const old = this.clusters; this._ends.clear(); this._size(); this._index(); this._signals(old, dirty);
   }
   /** Centreline of an edge as Float32Array of x,z in travel direction. */
   geom(e) {
@@ -276,7 +278,17 @@ export class RoadNet {
   forkAt(c, q) { const a = { seg: 0 }, b = { seg: 0 }; let s = 0; const m = Math.min(c.len, q.len); for (; s < m; s += 0.5) { c.at(s, a); q.at(s, b); if ((a.px - b.px) ** 2 + (a.pz - b.pz) ** 2 > 5.3) break; } (c.fork ??= new Map()).set(q, s); return s; }
 
   // ---- signals ----------------------------------------------------------------------------------
+  /** Everything about nodes and signals that a worker can work out for us (live/graph.js), as flat arrays. */
+  pack() {
+    const C = this.clusters, cn = [], cf = [0], ci = [], ce = [0], n = C.length, xy = new Float32Array(2 * n), off = new Float64Array(n), one = new Uint8Array(n); C.forEach((c, i) => { cn.push(...c.nodes); cf.push(cn.length); ci.push(...c.inc); ce.push(ci.length); xy[2 * i] = c.x; xy[2 * i + 1] = c.z; off[i] = c.offset; one[i] = c.single ? 1 : 0; });
+    return { cls: this.cls, nx: this.nx, nz: this.nz, phase: this.phase, sigOf: this.sigOf, cn: Int32Array.from(cn), cf: Uint32Array.from(cf), ci: Float64Array.from(ci), ce: Uint32Array.from(ce), xy, off, one };
+  }
+  _unpack(T, old, dirty) {
+    this.phase = T.phase; this.sigOf = T.sigOf; const n = T.off.length, cl = (this.clusters = new Array(n)); for (let i = 0; i < n; i++) cl[i] = { id: i, nodes: T.cn.subarray(T.cf[i], T.cf[i + 1]), offset: T.off[i], x: T.xy[2 * i], z: T.xy[2 * i + 1], heads: null, inc: T.ci.subarray(T.ce[i], T.ce[i + 1]), single: T.one[i] === 1 };
+    if (old) for (const o of old) { if (!o.heads) continue; const c = cl[T.sigOf[o.nodes[0]]]; if (!c || c.nodes.length !== o.nodes.length || !c.nodes.every((u, i) => u === o.nodes[i]) || c.inc.length !== o.inc.length || c.inc.some((e, i) => !(i & 1) && (e !== o.inc[i] || dirty.has(e)))) continue; c.heads = o.heads; for (const h of o.heads) h.cluster = c.id; }
+  }
   _signals(old = null, dirty = null) {
+    if (this.g.net) return this._unpack(this.g.net, old, dirty); // live roads: done in the worker
     const g = this.g, N = g.nodeCount, so = (this.sigOf = new Int32Array(N).fill(-1)), cl = (this.clusters = []);
     for (let s = 0; s < N; s++) {
       if (!g.nodeSignal[s] || so[s] >= 0) continue;
@@ -286,7 +298,7 @@ export class RoadNet {
         for (let i = g.firstOut[u]; i < g.firstOut[u + 1]; i++) { const e = g.outEdges[i], v = g.edgeTo[e]; if (so[v] < 0 && g.edgeLen[e] < 32 && dist(this.nx[v], this.nz[v], this.nx[s], this.nz[s]) < 48 && (g.nodeSignal[v] || g.edgeLen[e] < 20) && this.roadsAt(v) > 2) { so[v] = id; nodes.push(v); } }
         for (let i = this.firstIn[u]; i < this.firstIn[u + 1]; i++) { const e = this.inEdges[i], v = g.edgeFrom[e]; if (so[v] < 0 && g.edgeLen[e] < 32 && dist(this.nx[v], this.nz[v], this.nx[s], this.nz[s]) < 48 && (g.nodeSignal[v] || g.edgeLen[e] < 20) && this.roadsAt(v) > 2) { so[v] = id; nodes.push(v); } }
       }
-      const o = old?.get(nodes.join()); if (o) { o.id = id; o.same = true; cl.push(o); if (o.heads) for (const h of o.heads) h.cluster = id; } else cl.push({ id, nodes, offset: hash32(s + 7) % 1000 / 1000 * CYCLE, x: this.nx[s], z: this.nz[s], heads: null });
+      cl.push({ id, nodes, offset: hash32(s + 7) % 1000 / 1000 * CYCLE, x: this.nx[s], z: this.nz[s], heads: null });
     }
     this.phase = new Int8Array(g.edgeCount).fill(-1); // -1 not signalised, 0 main, 1 cross, 2 internal
     for (const c of cl) {
@@ -298,7 +310,7 @@ export class RoadNet {
       }
       const ax = Math.atan2(bz, bx) / 2; let zero = 0;
       for (let i = 0; i < inc.length; i += 2) { const ph = Math.abs(Math.cos(inc[i + 1] - ax)) > 0.7 ? 0 : 1; this.phase[inc[i]] = ph; if (!ph) zero++; }
-      if (c.heads && (inc.length !== c.inc.length || inc.some((e, i) => !(i & 1) && (e !== c.inc[i] || dirty.has(e))))) c.heads = null; c.inc = inc; c.single = zero === inc.length / 2 && inc.length <= 4;
+      c.inc = inc; c.single = zero === inc.length / 2 && inc.length <= 4;
     }
   }
   /** Colour for an approach edge at sim time t (seconds). GREEN if unsignalised. */

@@ -45,6 +45,8 @@ export function identify(buildings, pois, lands, roads) {
     use.land = l?.c;
   }
   for (const l of lands) if (l.b) { let b = null; for (const q of l.b) if (!b || q.A * q.h > b.A * b.h) b = q; const has = rest.find(p => p.t === LAND[l.c] && inPoly(l.rings, p.x, p.z)); if (has && !b.use.name) b.use.name = clean(has.name); for (const q of l.b) if (q !== b) q.use.name = ''; if (b.A > 60) b.use.main = true; }
+  // a building drawn as several parts is one place: only its largest street-level part carries the name
+  const P = new Map(); for (const q of buildings) if (q.o?.parent && q.use.name) { const b = P.get(q.o.parent), v = q.A / (1 + q.mh * 9); if (!b || v > b.A / (1 + b.mh * 9)) { if (b) b.use.name = ''; P.set(q.o.parent, q); } else q.use.name = ''; } for (const q of P.values()) q.use.main = true;
   // homes and offices: attached or free-standing, how high, how large
   for (const q of buildings) {
     const u = q.use; if (u.type) continue; const r = q.rings[0], h = q.h, A = q.A; let run = 0, tot = 0; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, x = r[j] - r[i], z = r[j + 1] - r[i + 1], l = Math.hypot(x, z); if (l < 1.5) continue; tot += l; const mx = (r[i] + r[j]) / 2 + z / l * 1.1, mz = (r[i + 1] + r[j + 1]) / 2 - x / l * 1.1; for (const o of G.get(key(mx, mz)) || []) if (o !== q && o.A > 40 && mx > o.box[0] && mx < o.box[2] && mz > o.box[1] && mz < o.box[3] && inPoly(o.rings, mx, mz)) { run += l; break; } }

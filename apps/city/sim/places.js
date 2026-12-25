@@ -54,7 +54,7 @@ export class Places {
   busy(p) { return this.sim.loops?.m?.id === p.id || this.sim.loops?.m?.store?.id === p.id; }
   salt(a, b, k) { let h = 7; for (let i = 0; i < k.length; i++) h = (Math.imul(h, 31) + k.charCodeAt(i)) | 0; return (Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ h) >>> 0; }
   found(a, b, k) {
-    const h = this.salt(a, b, k), id = `${k}_${a}_${b}`, C = CELL; if (this.by[id]) return 0; let best = null, bh = 1e18; const want = FROM[k]; if (want) for (const q of this.sim.net.g.pois ?? []) { if (!want.includes(q.kind) || Math.floor(q.x / C) !== a || Math.floor(q.z / C) !== b) continue; const w = hash32((Math.round(q.x * 2) * 92821) ^ Math.round(q.z * 2) ^ h); if (w < bh) { bh = w; best = q; } }
+    const h = this.salt(a, b, k), id = `${k}_${a}_${b}`, C = CELL; if (this.by[id]) return 0; let best = null, bh = 1e18; const want = FROM[k]; if (want) this.sim.net.g.poisIn?.(a, b, (x, z, kind) => { if (!want.includes(kind)) return; const w = hash32((Math.round(x * 2) * 92821) ^ Math.round(z * 2) ^ h); if (w < bh) { bh = w; best = { x, z }; } });
     for (let t = 0; t < 4; t++) { const x = !t && best ? best.x : (a + 0.1 + (hash32(h + t * 3 + 1) % 800) / 1000) * C, z = !t && best ? best.z : (b + 0.1 + (hash32(h + t * 3 + 2) % 800) / 1000) * C, s = this.kerb(x, z, 5, 140); if (!s || this.sim.env.isWater(s.x, s.z) || this.all.some((p) => dist(p.x, p.z, s.x, s.z) < 25)) continue; return this.put({ kind: k, id, name: this.title(k, s, h) }, s); }
     return 0;
   }

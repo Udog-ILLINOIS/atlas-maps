@@ -15,7 +15,8 @@ export async function release(getText = async u => (await fetch(u, { credentials
 }
 let opening = null, dead = 0; const memo = new Map();
 export const source = { range, release }; // replaced in tests
-const open = () => opening ||= (async () => { let err; for (const r of (await source.release()).slice(0, 3)) { const p = new PMTiles(`${HOST}/tiles/${r}/buildings.pmtiles`, source.range); try { await p.open(); p.release = r; return p; } catch (e) { err = e; } } throw err; })().catch(e => { opening = null; throw e; });
+// The release we know opens without asking first (one round trip less); when it has expired the newest listed one is used.
+const open = () => opening ||= (async () => { let err; const tried = new Set(); for (const list of [async () => [KNOWN], source.release]) for (const r of (await list()).slice(0, 3)) { if (tried.has(r)) continue; tried.add(r); const p = new PMTiles(`${HOST}/tiles/${r}/buildings.pmtiles`, source.range); try { await p.open(); p.release = r; return p; } catch (e) { err = e; } } throw err; })().catch(e => { opening = null; throw e; });
 export const archive = () => open();
 
 const num = v => v === undefined || v === null || v === '' || !isFinite(+v) ? undefined : +v, hex = s => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s) ? s : typeof s === 'string' && /^#[0-9a-f]{3}$/i.test(s) ? '#' + [...s.slice(1)].map(c => c + c).join('') : undefined;
@@ -38,7 +39,7 @@ export function features(L) {
   return out;
 }
 /** Buildings of one z14 tile, or null. Never throws. */
-export function overtureTile(x, y, ms = 9000) {
+export function overtureTile(x, y, ms = 5000) {
   const k = x + '/' + y; let p = memo.get(k); if (p) return p; if (dead > Date.now()) return Promise.resolve(null);
   p = wait((async () => { const a = await open(), u = await a.tile(14, x, y); return u ? features(decodeTile(u)) : []; })(), ms).then(f => f.length ? f : null, e => { memo.delete(k); if (!opening || /timeout|fetch/i.test(e.message)) dead = Date.now() + 20000; return null; });
   memo.set(k, p); if (memo.size > 24) memo.delete(memo.keys().next().value); return p;

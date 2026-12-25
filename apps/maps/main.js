@@ -80,10 +80,10 @@ class App {
   fromAt() { const v = (this.q.get('at') || '').split(',').map(Number); return v.length > 1 && v.slice(0, 2).every(Number.isFinite) && Math.abs(v[0]) <= 180 && Math.abs(v[1]) <= 85 ? ['Here', v[0], v[1], clamp(v[3] || 16.4, 1, 20), 0, 0] : null; }
   fromHash() { const k = location.hash.slice(1); return [...HOODS, ...LINKS].find(x => slug(x[0]) === k); }
   jump(q, now) { const to = { ...this.w([q[1], q[2]]), zoom: q[3] - (this.mobile ? .6 : 0), bearing: q[4], pitch: q[5] }; if (now) Object.assign(this.map.cam, to); else this.input.fly(to); }
-  pads() { const c = this.map.cam; c.pad = this.mobile ? { l: 0, r: 0, t: 0, b: 128 } : innerWidth > 900 ? { l: 400, r: 0, t: 0, b: 0 } : { l: 0, r: 0, t: 0, b: 0 }; this.map.resize(); this.keep(); }
+  pads() { const c = this.map.cam; c.pad = this.mobile ? { l: 0, r: 0, t: 0, b: 128 } : innerWidth > 720 ? { l: 400, r: 0, t: 0, b: 0 } : { l: 0, r: 0, t: 0, b: 0 }; this.map.resize(); this.keep(); }
   /** names keep out from under the buttons, the scale, the credit line and (on wide screens) the panel */
   keep() {
-    const o = this.map.canvas.getBoundingClientRect(), L = ['#ctl', '#scale', '#attr', '#city-link', ...(innerWidth > 900 ? ['#panel'] : [])].map(q => $(q)?.getBoundingClientRect()).filter(r => r?.width && r.height).map(r => [r.left - o.left - 2, r.top - o.top - 2, r.right - o.left + 2, r.bottom - o.top + 2]), k = L.flat().map(Math.round).join();
+    const o = this.map.canvas.getBoundingClientRect(), L = ['#ctl', '#scale', '#attr', '#city-link', ...(innerWidth > 720 ? ['#panel'] : [])].map(q => $(q)?.getBoundingClientRect()).filter(r => r?.width && r.height).map(r => [r.left - o.left - 2, r.top - o.top - 2, r.right - o.left + 2, r.bottom - o.top + 2]), k = L.flat().map(Math.round).join();
     if (k === this.keepK) return; this.keepK = k; this.map.labels.block = L; this.map.placeNow = this.map.need = true;
   }
   fit(pts, o = {}) {

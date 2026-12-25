@@ -16,10 +16,10 @@ for f in json.load(open(sys.argv[1]))['features']:
     for p in P:
         r = p[0]; a = abs(sum(r[i - 1][0] * r[i][1] - r[i][0] * r[i - 1][1] for i in range(len(r)))) / 2; la = r[0][1]; A += a * 111.2 ** 2 * math.cos(math.radians(la))
         if a < 2e-5 and len(P) > 1: continue
-        k = max(1, len(r) // 2); s = dp(r[:k + 1], .004)[:-1] + dp(r[k:], .004)
+        k = max(1, len(r) // 2); s = dp(r[:k + 1], .008)[:-1] + dp(r[k:], .008)
         if len(s) > 3: R.append([v for q in s[:-1] for v in (round(q[0] * 1000), round(q[1] * 1000))])
     if not R: continue
     for r in R:  # deltas are shorter
         for i in range(len(r) - 1, 1, -1): r[i] -= r[i - 2]
-    y = [int(v) for v in re.findall(r'(?<!\d)(20[0-2]\d)(?!\d)', n)]; out.append([n, y[0] if y else 0, round(c / max(A, 1e-3) / 1e6, 1), R])
+    y = [int(v) for v in re.findall(r'(?<!\d)(20[0-2]\d)(?!\d)', n)] or [2000 + int(v) for v in re.findall(r'_[A-D](\d\d)(?!\d)', n)]; out.append([n, y[0] if y else 0, round(c / max(A, 1e-3) / 1e6, 1), R])
 json.dump(out, open(sys.argv[2], 'w'), separators=(',', ':')); print(len(out), 'datasets')

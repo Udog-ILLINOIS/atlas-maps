@@ -10,6 +10,7 @@ import { roadsOf, network, tables } from '../../maps/localroute.js';
 import { roadStyle } from './roadstyle.js';
 import { drivesLeft } from './driving-side.js';
 import { indexRoads } from '../sim/roadindex.js';
+import { RoadNet } from '../sim/roadnet.js';
 const Z = 14, E = 4096, N = 2 ** Z, W = N * E, D = Math.PI / 180, MPH = 0.44704;
 const lonOf = (x) => (x / W) * 360 - 180, latOf = (y) => Math.atan(Math.sinh(Math.PI * (1 - (2 * y) / W))) / D;
 export const tileAt = (lon, lat) => [((lon + 180) / 360) * N, (0.5 - Math.asinh(Math.tan(lat * D)) / (2 * Math.PI)) * N];
@@ -75,9 +76,18 @@ export class Roads {
   }
 }
 /** Everything typed in a snapshot, for postMessage's transfer list. */
-export const buffers = (R) => [...Object.values(R), ...Object.values(R.index ?? {})].filter((a) => ArrayBuffer.isView(a)).map((a) => a.buffer);
+export const buffers = (R) => [...Object.values(R), ...Object.values(R.index ?? {}), ...Object.values(R.net ?? {}), ...Object.values(R.poi ?? {})].filter((a) => ArrayBuffer.isView(a)).map((a) => a.buffer);
 
 const ARRAYS = ['nodeXY', 'nodeSignal', 'edgeFrom', 'edgeTo', 'edgeLen', 'edgeSpeed', 'edgeHalf', 'edgeClass', 'edgeLanes', 'edgeFlags', 'edgeLevel', 'edgeNameIdx', 'edgeReverse', 'alive', 'firstOut', 'outEdges', 'firstIn', 'inEdges'];
+const FLAT = { height: () => 0 };
+/** A list of edges that can be asked about in no time. */
+class Marked { constructor(list, mask) { this.list = list; this.mask = mask; this.size = list.length; } has(e) { return this.mask[e] === 1; } [Symbol.iterator]() { return this.list[Symbol.iterator](); } }
+export const POIKIND = [...new Set(Object.values(POI))], POICELL = 800;
+/** Points of interest without an object each: sorted by 800 m square, so that a square's own are found at once. */
+function packPois(L) {
+  const key = (p) => Math.floor(p.x / POICELL) * 65536 + Math.floor(p.z / POICELL), o = L.map((p) => [key(p), p]).sort((a, b) => a[0] - b[0]), n = o.length, xz = new Float32Array(2 * n), kind = new Uint8Array(n), cells = [], first = []; o.forEach(([k, p], i) => { if (cells.at(-1) !== k) { cells.push(k); first.push(i); } xz[2 * i] = p.x; xz[2 * i + 1] = p.z; kind[i] = POIKIND.indexOf(p.kind); }); first.push(n);
+  return { xz, kind, cells: Float64Array.from(cells), first: Uint32Array.from(first) };
+}
 export class LiveGraph {
   constructor() { this.nodeId = new Map(); this.edgeId = new Map(); this.freeN = []; this.freeE = []; this.nodeCount = this.edgeCount = 0; this.classNames = CLASSES; this.FLAG = FLAG; this.names = ['']; this.nameId = new Map([['', 0]]); this._geom = []; this.version = 0; this.tiles = []; this.live = true; this.pois = []; }
   geom(e) { return this._geom[e]; }
@@ -87,13 +97,15 @@ export class LiveGraph {
   /** Everything another thread needs to stand where this graph stands after a growth. All arrays are copies, free to be transferred. */
   snapshot(P, ms) {
     const E = this.edgeCount, first = new Uint32Array(E + 1); let n = 0; for (let e = 0; e < E; e++) { if (this.alive[e]) n += this._geom[e].length; first[e + 1] = n; } const pts = new Float32Array(n); for (let e = 0; e < E; e++) if (this.alive[e]) pts.set(this._geom[e], first[e]);
-    const o = { nodeCount: this.nodeCount, edgeCount: E, count: this.count, tiles: this.tiles, pois: this.pois, names: this.names, gfirst: first, gpts: pts, dirty: Uint32Array.from(P.dirty), dead: Uint32Array.from(P.dead), first: P.first, kept: P.kept, index: indexRoads(this) }; for (const k of ARRAYS) o[k] = this[k].slice(); o.ms = ms; return o;
+    const o = { nodeCount: this.nodeCount, edgeCount: E, count: this.count, tiles: this.tiles, names: this.names, gfirst: first, gpts: pts, dirty: Uint32Array.from(P.dirty), dead: Uint32Array.from(P.dead), first: P.first, kept: P.kept, index: indexRoads(this) }; for (const k of ARRAYS) o[k] = this[k].slice(); o.mask = new Uint8Array(E); for (const e of P.dirty) o.mask[e] = 1; o.poi = packPois(this.pois); this.index = o.index; o.net = new RoadNet(this, FLAT).pack(); this.index = null; o.ms = ms; return o;
   }
   /** The other side of snapshot(): cheap, and the only part the game thread pays for. */
   adopt(S) {
-    const t0 = performance.now(); for (const k of ARRAYS) this[k] = S[k]; for (const k of ['nodeCount', 'edgeCount', 'count', 'tiles', 'pois', 'index', 'gfirst', 'gpts']) this[k] = S[k]; this.names.length = 0; for (const s of S.names) this.names.push(s); this.geom = this.cut; this.version++;
-    return { dirty: new Set(S.dirty), dead: new Set(S.dead), first: S.first, kept: S.kept, ms: performance.now() - t0 };
+    const t0 = performance.now(); for (const k of ARRAYS) this[k] = S[k]; for (const k of ['nodeCount', 'edgeCount', 'count', 'tiles', 'poi', 'net', 'index', 'gfirst', 'gpts']) this[k] = S[k]; this.names.length = 0; for (const s of S.names) this.names.push(s); this.geom = this.cut; this.version++;
+    return { dirty: new Marked(S.dirty, S.mask), dead: S.dead, first: S.first, kept: S.kept, ms: performance.now() - t0 };
   }
+  /** f(x, z, kind) for every point of interest in one 800 m square. */
+  poisIn(a, b, f) { const P = this.poi, i = P ? P.cells.indexOf(a * 65536 + b) : -1; if (i >= 0) for (let k = P.first[i]; k < P.first[i + 1]; k++) f(P.xz[2 * k], P.xz[2 * k + 1], POIKIND[P.kind[k]]); }
   cut(e) { return this.gpts.subarray(this.gfirst[e], this.gfirst[e + 1]); }
   /** Take over a new table. Returns {dirty: Set of edges new, gone or with a changed junction nearby, dead: Set, first, kept, ms}. */
   grow(R) {
@@ -130,7 +142,7 @@ export class LiveGraph {
 }
 const fetchTile = (tpl) => async (z, x, y) => { let err; for (let i = 0; i < 4; i++) { try { const r = await fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { credentials: 'omit' }); if (r.status === 404 || r.status === 204) return null; if (r.ok) return await r.arrayBuffer(); err = new Error('HTTP ' + r.status); } catch (e) { err = e; } await new Promise((r) => setTimeout(r, 300 << i)); } throw err; };
 /** What the worker answers to (graph-worker.js) and what runs here when there is no worker. */
-export function roadServer(get = null) { let R = get && new Roads(get), g = new LiveGraph(); return async (q) => { if (q.origin) { setOrigin(q.origin[0], q.origin[1]); R = new Roads(fetchTile(q.tpl)); g = new LiveGraph(); return null; } const raw = await R.build(q.tiles), P = g.grow(raw), t0 = performance.now(), S = g.snapshot(P, raw.ms); S.ms = { ...raw.ms, grow: P.ms, pack: performance.now() - t0 }; return S; }; }
+export function roadServer(get = null) { let R = get && new Roads(get), g = new LiveGraph(); return async (q) => { if (q.origin) { setOrigin(q.origin[0], q.origin[1]); R = new Roads(fetchTile(q.tpl)); g = new LiveGraph(); return null; } g.leftHand = !!q.left; const raw = await R.build(q.tiles), P = g.grow(raw), t0 = performance.now(), S = g.snapshot(P, raw.ms); S.ms = { ...raw.ms, grow: P.ms, pack: performance.now() - t0 }; return S; }; }
 /** The road graph around a place, and the means to keep it around a moving player.
  *  setOrigin first. live {tpl}: address of street tiles; or get(z,x,y) -> bytes (tests). worker: () => Worker running graph-worker.js; null: stay on this thread.
  *  -> { graph, names, pois, follow(sim), ms } */
@@ -142,15 +154,15 @@ export async function growGraph({ lon, lat, radius = 1500, live = {}, get = null
     ask = (q) => new Promise((ok, no) => { wait.set(++id, [ok, no]); w.postMessage({ id, q }); }); await ask({ origin: [LON0, LAT0], tpl: live.tpl });
   } catch { ask = null; }
   if (!ask) ask = roadServer(get ?? fetchTile(live.tpl));
-  const key = (t) => t[0] + '/' + t[1], raw = await ask({ tiles: tilesAround(lon, lat, radius) }), patch = graph.adopt(raw);
-  const G = { graph, names: graph.names, get pois() { return graph.pois; }, ms: { ...raw.ms, adopt: patch.ms }, log: [],
+  const key = (t) => t[0] + '/' + t[1], left = graph.leftHand, raw = await ask({ left, tiles: tilesAround(lon, lat, radius) }), patch = graph.adopt(raw);
+  const G = { graph, names: graph.names, get pois() { const P = graph.poi; return Array.from(P.kind, (k, i) => ({ kind: POIKIND[k], x: P.xz[2 * i], z: P.xz[2 * i + 1] })); }, ms: { ...raw.ms, adopt: patch.ms }, log: [],
     /** Call it now and then (once a second is plenty). Resolves to true when the roads have changed. */
     async follow(sim) {
       const p = sim.state.player, now = performance.now(); if (busy || now < hold) return false; const [lo, la] = fromLocal(p.x, -p.z), have = new Set(graph.tiles); if (tilesAround(lo, la, radius * 0.72).every((t) => have.has(key(t)))) return false;
       busy = true; try {
         const want = tilesAround(lo, la, radius * 1.1), W = new Set(want.map(key)), keep = new Set(tilesAround(lo, la, radius * 1.9).map(key)); // the ones we have come first and in the same order, so that nothing is numbered anew
         const tiles = graph.tiles.filter((k) => W.has(k) || keep.has(k)).map((k) => k.split('/').map(Number)); for (const t of want) if (!have.has(key(t))) tiles.push(t);
-        const R = await ask({ tiles }), t0 = performance.now(), P = graph.adopt(R), moved = sim.growRoads(P); G.log.push({ ...R.ms, swap: performance.now() - t0, tiles: tiles.length, kept: P.kept, dirty: P.dirty.size, moved }); if (G.log.length > 50) G.log.shift(); return true;
+        const R = await ask({ left, tiles }); await new Promise((r) => setTimeout(r)); /* unpacking the message was one task, the swap is another */ const t0 = performance.now(), P = graph.adopt(R), moved = sim.growRoads(P); G.log.push({ ...R.ms, swap: performance.now() - t0, tiles: tiles.length, kept: P.kept, dirty: P.dirty.size, moved }); if (G.log.length > 50) G.log.shift(); return true;
       } catch (e) { G.error = e; hold = performance.now() + 4000; return false; } finally { busy = false; }
     } };
   return G;
