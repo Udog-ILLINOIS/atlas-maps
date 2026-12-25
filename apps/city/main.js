@@ -122,6 +122,7 @@ function start(fresh) {
 function toTitle() { if (AT) return toMap(); save(); G.mode = 'title'; overlay(null); hud.el.hidden = true; touch.hide(true); input.enabled = false; input.unlock(); radio.play(false); phone.show(false); fade.style.opacity = 0; title.ready(); title.show(true); }
 
 // ------------------------------------------------------------------ free roam: anywhere on earth, on live tiles
+const lostBox = new Drop(ui), netBox = new Drop(ui); lostBox.el.setAttribute('role', 'alert'); netBox.el.setAttribute('role', 'alert');
 const drop = new Drop(ui), mapLink = document.getElementById('map-link');
 /** Credits for everything the picture is made of right now (live/credits.js). On the map, in the pause menu, and for a few seconds after arriving. */
 function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return L.flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
@@ -175,9 +176,16 @@ function liveStep(p) {
   const te = G.world.stats.tileError; if (te && !G.tileWarn) hud.toast('The street map stopped answering. New streets will appear when it is back.', 5000); G.tileWarn = !!te;
   const far = Math.hypot(p.x, p.z), calm = !S().mission && p.mode !== 'dead' && p.mode !== 'busted'; if (far > REFRAME && (calm && !S().wanted.stars || far > REFRAME * 1.5) && calm && !G.moving) reframe();
 }
+/** The ground here cannot be fetched: the sim waits for it, so its clock cannot tell. Runs on real time, drawn above the fade; goes away when the street arrives. */
+function offline() {
+  const w = G.world, p = S().player, n = performance.now(), bad = w.stats.tileError && !G.moving && !G.overlay && !rig.move?.drop && (!veil.hidden || !w.ground.ready(p.x, p.z));
+  if (!bad) { G.badAt = 0; if (G.offline) { G.offline = false; netBox.show(false); input.enabled = !G.overlay; } return; }
+  G.badAt ||= n; if (G.offline || n - G.badAt < 800) return; G.offline = true; phone.show(false); input.release(); input.unlock(); input.enabled = false;
+  netBox.fail('The street map does not answer', 'The street ahead could not be loaded. The game waits here and goes on by itself when the map is back.', [['Try again', () => { G.offline = false; netBox.show(false); G.arriving = (G.arriving || 0) + 1; veil.hidden = true; reframe(); }], ['Back to map', () => toMap()]]);
+}
 async function reframe() {
   G.moving = true; const l = here(), w = nav.way && fromLocal(nav.way.x, -nav.way.z), own = pack(G.sim); writeFree(own); fade.style.transition = 'opacity .5s'; fade.style.opacity = 1; await new Promise(r => setTimeout(r, 520));
-  phone.show(false); overlay(null); input.enabled = false; await enter({ ...l, to: w && { lon: w[0], lat: w[1] } }, own, true); G.moving = false;
+  phone.show(false); overlay(null); input.enabled = false; G.lost = renderer.getContext().isContextLost(); /* after a lost context nothing of the old scene may be drawn */ await enter({ ...l, to: w && { lon: w[0], lat: w[1] } }, own, true); G.moving = false;
 }
 /** From the in-game map to the waypoint, however far: the city there is built and the car comes along. */
 async function travel() {
@@ -239,7 +247,13 @@ input.on('padA', () => { if (panel.open || shop.open || G.mode === 'title' || ph
 document.addEventListener('visibilitychange', () => { if (document.hidden) { input.release(); if (G.mode === 'play' && !G.overlay) overlay('pause'); audio.suspend(true); } else audio.suspend(false); });
 addEventListener('pagehide', () => save());
 canvas.addEventListener('pointerdown', () => { audio.start(); if (G.mode === 'play' && phone.open && input.device === 'keys') phone.show(false); });
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (G.mode === 'play') save(); G.lost = true; hud.toast('The graphics driver was reset. Reload the page: your game is saved.', 60000); });
+// Nothing is drawn while the context is gone, notices included, so this one is a panel of its own.
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); const kept = G.mode === 'play' && save(); G.lost = true; input.release(); input.unlock(); input.enabled = false; radio.play(false);
+  lostBox.fail('The graphics stopped', `The graphics driver was reset. ${kept ? 'Your game is saved. ' : ''}If the picture does not come back by itself, reload the page.`, [['Reload', () => location.reload()], AT && ['Back to map', backHref()]].filter(Boolean));
+});
+// A new context is empty and the old scene stays black in it (measured), so free roam builds the place again, with the car, money and stars. Elsewhere, or while loading, the panel stays: Reload.
+canvas.addEventListener('webglcontextrestored', () => { if (!AT || G.mode !== 'play' || G.moving) return; lostBox.show(false); G.offline = false; netBox.show(false); G.arriving = (G.arriving || 0) + 1; veil.hidden = true; reframe(); });
 ui.addEventListener('click', e => { if (e.target.closest?.('button')) audio.start(); });
 
 function resize() { const d = pixelRatio(); if (G.world?.options) G.world.options.dynamicRes = settings.quality !== 'auto'; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (G.world?.setSize) G.world.setSize(innerWidth, innerHeight, d); else if (renderer) { renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); } hud.resize(); map.dirty = true; }
@@ -372,7 +386,7 @@ function frame(dt) {
   if (G.lost || G.mode === 'drop' || G.mode === 'failed') return;
   if (G.mode === 'title') titleCam(dt);
   else {
-    const stop = paused() || G.hold; G.slow += ((wheel.isOpen ? 0.12 : input.focus ? 0.4 : 1) - G.slow) * Math.min(1, dt * 18); if (wheel.isOpen && G.slow > 0.3) G.slow = 0.25;
+    if (AT) offline(); const stop = paused() || G.hold || G.offline; G.slow += ((wheel.isOpen ? 0.12 : input.focus ? 0.4 : 1) - G.slow) * Math.min(1, dt * 18); if (wheel.isOpen && G.slow > 0.3) G.slow = 0.25;
     if (!stop) { if (AT) liveStep(S().player); G.playT += dt; advance(dt, G.slow); events(); if (G.wantShop) { G.wantShop = false; if (S().shop) overlay('shop'); } }
     c1 = performance.now(); const s = S(), v = G.view = interp.view(s, stop ? 1 : clamp(G.acc / STEP, 0, 1)), p = v.player, car = p.vehicle != null ? v.vehicles.find(q => q.id === p.vehicle) : null, inCar = !!car; input.vehicle = inCar;
     const look = input.takeLook(); if (wheel.isOpen) { if (input.locked) wheel.move(look.x, look.y); look.x = look.y = 0; }

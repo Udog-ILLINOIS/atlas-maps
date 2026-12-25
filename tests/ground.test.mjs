@@ -5,6 +5,7 @@ import { LIN, srgb8, OPEN, ROOF, ROAD, calibrate, correct, groundTint, roofColou
 import { PHOTOS, photosAt, blank, creditOf, Photos, io } from '../apps/city/live/ground/photos.js';
 import { surveyCell, windowOf, calibrateWindow, greenOnly, frame, coverOf, wideTint } from '../apps/city/live/ground/survey.js';
 import { findTrees } from '../apps/city/live/ground/trees.js';
+import { Backoff } from '../apps/city/live/backoff.js';
 import { Terrain, io as tio } from '../apps/city/live/ground/terrain.js';
 import { measureStreets } from '../apps/city/live/ground/streets.js';
 import { tileBox } from '../apps/city/world/worlddata.js';
@@ -71,6 +72,30 @@ test('terrain: the same height in every worker whatever was loaded first, never 
   } finally { tio.tile = old; }
 });
 test('terrain: without data the ground is flat, not broken', async () => { const old = tio.tile; tio.tile = async () => null; try { setOrigin(0, 0); const t = new Terrain(); await t.init([0, 0]); await t.load([-100, -100, 100, 100]); assert.equal(t.at(5, 5), 0); } finally { tio.tile = old; } });
+
+const until = async (f, ms = 4000) => { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) assert.fail('never: ' + f); await new Promise(r => setTimeout(r, 5)); } };
+test('terrain: a height tile that fails is fetched later, one probe at a time, and built ground does not move', { timeout: 20000 }, async () => {
+  const old = tio.tile, steps = Backoff.steps; Backoff.steps = [.1, .2, .4, .5]; let down = false, n = 0, now = 0, most = 0; const O = [-87.65, 41.95];
+  tio.tile = async (z, x, y) => { n++; now++; most = Math.max(most, now); await new Promise(r => setTimeout(r, 3)); now--; if (down) throw new Error('HTTP 503'); return hill(z, x, y); };
+  const t = new Terrain(), ref = new Terrain(); try {
+    setOrigin(...O); await ref.init(O); await ref.load([-6000, -900, 6000, 900]); await t.init(O); await t.load([-300, -300, 300, 300]); const old1 = []; for (let x = -300; x <= 300; x += 20) old1.push(t.at(x, 10)); down = true;
+    // far off, where nothing has been loaded: level for now
+    const box = [4000, -100, 4200, 100]; await t.load(box); const pts = []; for (let x = 4000; x <= 4200; x += 10) { pts.push(x); assert.equal(t.at(x, 0), 0); }
+    n = most = 0; await new Promise(r => setTimeout(r, 1300)); assert.ok(n >= 3 && n <= 6, 'probes ' + n); assert.equal(most, 1); const m = n; for (let i = 0; i < 20; i++) await t.load([4000 + i * 200, -100, 4200 + i * 200, 100]); assert.ok(n - m <= 1, 'loads must not ask while the server is down: ' + (n - m));
+    down = false; await until(() => ![...t.raw.values()].some(p => p.failed)); await t.load(box);
+    for (const x of pts) assert.equal(t.at(x, 0), 0, 'ground moved at ' + x); old1.forEach((h, i) => assert.equal(t.at(-300 + i * 20, 10), h));
+    // hills again further on, reached without a step
+    let hi = 0, step = 0; await t.load([4200, -100, 5600, 100]); for (let x = 4200; x < 5600; x++) { const h = t.at(x, 0); hi = Math.max(hi, h); step = Math.max(step, Math.abs(h - t.at(x - 1, 0))); } let rs = 0; for (let x = 4200; x < 5600; x++) rs = Math.max(rs, Math.abs(ref.at(x, 0) - ref.at(x - 1, 0))); assert.ok(hi > 5, 'hills ' + hi); assert.ok(step < rs + .15, `step ${step} of ${rs}`);
+    let same = 0; for (let x = -4000; x < -3000; x += 50) { await t.load([x, 0, x + 50, 50]); assert.equal(t.at(x, 9), ref.at(x, 9)); same++; } assert.ok(same);
+  } finally { tio.tile = old; Backoff.steps = steps; t.reset(); ref.reset(); }
+});
+test('terrain: when even the first tiles fail the hills still come, but not under what is built', { timeout: 20000 }, async () => {
+  const old = tio.tile, steps = Backoff.steps; Backoff.steps = [.1, .2, .4, .5]; let down = true; const O = [-87.65, 41.95]; tio.tile = async (z, x, y) => { if (down) throw new Error('offline'); return hill(z, x, y); };
+  const t = new Terrain(), ref = new Terrain(); try {
+    setOrigin(...O); await t.init(O); await t.load([-100, -100, 100, 100]); for (let x = -100; x <= 100; x += 10) assert.equal(t.at(x, 0), 0);
+    down = false; await until(() => t.on); await ref.init(O); assert.equal(t.datum, ref.datum); await t.load([-100, -100, 2600, 100]); await ref.load([-100, -100, 2600, 100]); for (let x = -100; x <= 100; x += 10) assert.equal(t.at(x, 0), 0); for (let x = 1500; x < 2500; x += 50) assert.equal(t.at(x, 0), ref.at(x, 0));
+  } finally { tio.tile = old; Backoff.steps = steps; t.reset(); ref.reset(); }
+});
 
 test('street widths come from the mapped sidewalks and house fronts', () => {
   const y = 6090, lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + .5) / 16384))), u = v => v / (40030173.6 * Math.cos(lat) / 16384 / 4096), line = Y => Float64Array.from([200, Y, 3800, Y]), F = (type, props, ...geom) => ({ type, props, geom }), wall = (a, b) => Float64Array.from([200, a, 3800, a, 3800, b, 200, b]);

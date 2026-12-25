@@ -2,7 +2,9 @@
 //   { id, kind: 'points', ept } laser scans, see Ept        { id, kind: 'models', ... } finished 3D building models
 import { Ept } from './ept.js';
 import { CopcSet, lambert93 } from './copc.js';
-const fetchBytes = async (u, signal, range) => { for (let i = 0; ; i++) try { const r = await fetch(u, { signal, credentials: 'omit', headers: range ? { range } : undefined }); if (range && r.status === 200) { r.body?.cancel(); throw new Error('no byte ranges'); } if (r.status === 403 || r.status === 404) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return new Uint8Array(await r.arrayBuffer()); } catch (e) { if (i > 1 || signal?.aborted) throw e; await new Promise(k => setTimeout(k, 400 << i)); } };
+import { hostOf, polite } from '../backoff.js';
+const LIMIT = 30000, once = async (u, signal, range) => { const c = new AbortController(), stop = () => c.abort(signal.reason), t = setTimeout(() => c.abort(new Error('too slow')), LIMIT); signal?.addEventListener('abort', stop, { once: true }); try { const r = await fetch(u, { signal: c.signal, credentials: 'omit', headers: range ? { range } : undefined }); if (range && r.status === 200) { r.body?.cancel(); throw new Error('no byte ranges'); } if (r.status === 403 || r.status === 404) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return new Uint8Array(await r.arrayBuffer()); } finally { clearTimeout(t); signal?.removeEventListener('abort', stop); } };
+const fetchBytes = (u, signal, range) => polite(hostOf(u), () => once(u, signal, range), { signal });
 export const net = { bytes: fetchBytes, json: async u => (await fetch(u)).json() }; // replaced in tests
 
 /** Ring of 1/1000 degree steps -> does it hold the point? */
@@ -29,4 +31,4 @@ export const ign = {
   },
 };
 export const providers = [usgs, ign];
-export async function sources(lon, lat) { const out = []; for (const p of providers) if (p.near(lon, lat)) try { out.push(...await p.cover(lon, lat)); } catch { /* next one */ } return out; }
+export async function sources(lon, lat) { const out = []; for (const p of providers) if (p.near(lon, lat)) try { out.push(...await p.cover(lon, lat)); } catch (e) { out.failed = e; /* not the same as having no scan */ } return out; }
