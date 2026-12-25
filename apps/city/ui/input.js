@@ -1,6 +1,6 @@
 // Keyboard + mouse, gamepad and touch, merged into the sim's input object. Edge actions survive until a fixed step consumes them.
 import { settings } from './settings.js';
-const EDGE = ['jump', 'enter', 'interact', 'switchChar', 'radio', 'weaponNext', 'reload', 'crouch', 'greet', 'antagonize'];
+const EDGE = ['jump', 'enter', 'interact', 'switchChar', 'radio', 'weaponNext', 'reload', 'crouch', 'greet', 'antagonize', 'mask', 'surrender'];
 const UI = new Set(['phone', 'map', 'pause', 'camera', 'radio']); // handled by the page, not by the sim
 const dz = (v, d = 0.16) => Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d);
 

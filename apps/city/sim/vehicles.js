@@ -56,7 +56,7 @@ export class VehicleSys {
     const t = v._t, sim = this.sim, m = t.mass; let sh = Math.sin(v.heading), ch = Math.cos(v.heading);
     let u = v.vx * sh - v.vz * ch, s = v.vx * ch + v.vz * sh; // forward, right
     // surface sampled at 15 Hz
-    if ((v._surfT -= dt) <= 0) { v._surfT = 0.06; const mu = sim.env.surface(v.x, v.z, v.y, _s); v._mu = mu; v._gy = _s.h; v._level = _s.level; v.surface = _s.kind; v._edge = _s.edge; }
+    if ((v._surfT -= dt) <= 0) { v._surfT = 0.06; const mu = sim.env.surface(v.x, v.z, v.y, _s); v._mu = mu; v._gy = _s.h; if (_s.h < v.y - 0.6 && !v._air) this.lip(v); v._level = _s.level; v.surface = _s.kind; v._edge = _s.edge; }
     const off = v.surface === 'grass' || v.surface === 'sand', mu = off && t.off ? Math.max(v._mu, t.off * 0.8) : v._mu, wet = sim.env.wet;
     // steering: wheel angle limited so that the front tyres sit near their peak
     const au = Math.abs(u), lim = Math.min(t.steer, Math.atan((t.L * t.muF * mu * G * 1.05) / Math.max(1, u * u)) + 0.11);
@@ -97,7 +97,7 @@ export class VehicleSys {
     v.x += v.vx * dt; v.z += v.vz * dt; v.heading = wrap(v.heading + v.w * dt);
     // vertical
     const gy = v._gy ?? 0;
-    if (v._air) { v.vy -= G * dt; v.y += v.vy * dt; if (v.y <= gy) { const imp = -v.vy; v.y = gy; v._air = false; v.vy = 0; if (imp > 6) this.damage(v, (imp - 6) * 45, null); v._pitchv += imp * 0.05; } }
+    if (v._air) { v.vy -= G * dt; v.y += v.vy * dt; if (v.y <= gy) { const imp = -v.vy; v.y = gy; v._air = false; v.vy = 0; if (imp > 6) this.damage(v, (imp - 6) * 45, null, 0, 0, true); v._pitchv += imp * 0.05; } }
     else { const dy = gy - v.y, step = 7 * dt * (1 + Math.abs(v.speed) * 0.12); if (dy < -0.6) { v._air = true; v.vy = Math.min(3, v._cl || 0); } else { const ny = v.y + clamp(dy, -step, step); v._cl = (v._cl || 0) * 0.8 + ((ny - v.y) / dt) * 0.2; v.y = ny; } }
     sh = Math.sin(v.heading); ch = Math.cos(v.heading); v.speed = v.vx * sh - v.vz * ch;
     // body attitude: damped spring
@@ -127,12 +127,15 @@ export class VehicleSys {
     const pvx = v.vx - v.w * rz, pvz = v.vz + v.w * rx, vn = pvx * c.nx + pvz * c.nz; if (vn >= 0) return 0;
     const rn = rx * c.nz - rz * c.nx, J = (-(1.18) * vn * give) / (1 / t.mass + (rn * rn) / t.izz); this.impulse(v, c.nx * J, c.nz * J, rx, rz);
     const tx = -c.nz, tz = c.nx, vt = pvx * tx + pvz * tz, rt = rx * tz - rz * tx, Jt = clamp(-vt / (1 / t.mass + (rt * rt) / t.izz), -0.22 * J, 0.22 * J); this.impulse(v, tx * Jt, tz * Jt, rx, rz);
-    const dv = J / t.mass; if (dv > 1.2) { this.damage(v, (dv - 1.2) ** 1.4 * 14, null, rx, rz); this.crash(v, dv, 'wall'); } return dv;
+    const dv = J / t.mass; if (dv > 1.2) { this.damage(v, (dv - 1.2) ** 1.4 * 14, null, rx, rz, true); this.crash(v, dv, 'wall'); } return dv;
   }
   impulse(v, ix, iz, rx, rz) { v.vx += ix / v._t.mass; v.vz += iz / v._t.mass; v.w += (rx * iz - rz * ix) / v._t.izz; v._sleep = 0; }
   crash(v, dv, what) { if (this.sim.t - (v._crT ?? -9) < 0.25) return; v._crT = this.sim.t; this.sim.emit('crash', { x: v.x, y: v.y, z: v.z, force: Math.min(1, dv / 14), what, vehicle: v.id, player: v === this.sim.playerVehicle }); }
-  damage(v, d, by, rx = 0, rz = 0) {
-    if (v.wreck || v._god) return; if (v.driver === 'player') d *= 0.75; v.health = Math.max(0, v.health - d); if (by) v._lastHitBy = by;
+  /** Decks have mitred corners: a wheel's width beyond the edge still counts as deck. */
+  lip(v) { const E = this.sim.env; for (let k = 0; k < 4; k++) { const a = v.heading + k * 1.571 + 0.785, x = v.x + Math.sin(a) * 2.6, z = v.z - Math.cos(a) * 2.6, h = E.floor(x, z, v.y); if (h > v.y - 0.6) { v._gy = h; _s.kind = 'road'; return; } } }
+  /** soft: a knock can cripple a car but never set it alight; that takes bullets, fire or a blast. */
+  damage(v, d, by, rx = 0, rz = 0, soft = false) {
+    if (v.wreck || v._god) return; if (v.driver === 'player') d *= 0.75; if (soft) d = Math.max(0, Math.min(d, v.health - v.maxHealth * 0.12)); else if (by) v._lastHitBy = by; v.health = Math.max(0, v.health - d);
     if (rx || rz) { const sh = Math.sin(v.heading), ch = Math.cos(v.heading), f = rx * sh - rz * ch, r = rx * ch + rz * sh, q = Math.abs(f) / v._t.length > Math.abs(r) / v._t.width ? (f > 0 ? 0 : 2) : r > 0 ? 1 : 3; v.dents[q] = Math.min(1, v.dents[q] + d / v.maxHealth * 1.6); }
     const f = v.health / v.maxHealth; v.smoke = f < 0.35 ? 1 - f / 0.35 : 0; v._limp = f < 0.2; if (v.health <= 0 && !v.fire) { v.fire = 5.5; this.sim.emit('vehicleFire', { x: v.x, y: v.y, z: v.z, vehicle: v.id }); }
   }
@@ -177,7 +180,7 @@ export class VehicleSys {
     const tx = -nz, tz = nx, vt = rvx * tx + rvz * tz, Jt = clamp(-vt / K, -0.3 * J, 0.3 * J); this.impulse(a, -tx * Jt, -tz * Jt, rax, raz); this.impulse(b, tx * Jt, tz * Jt, rbx, rbz);
     const da = J / ma, db = J / mb, now = this.sim.t;
     if (da > 0.8 || db > 0.8) {
-      if (da > 1.5) this.damage(a, (da - 1.5) ** 1.35 * 12, b.driver === 'player' ? 'player' : null, rax, raz); if (db > 1.5) this.damage(b, (db - 1.5) ** 1.35 * 12, a.driver === 'player' ? 'player' : null, rbx, rbz);
+      if (da > 1.5) this.damage(a, (da - 1.5) ** 1.35 * 12, b.driver === 'player' ? 'player' : null, rax, raz, true); if (db > 1.5) this.damage(b, (db - 1.5) ** 1.35 * 12, a.driver === 'player' ? 'player' : null, rbx, rbz, true);
       this.crash(a, Math.max(da, db), 'vehicle'); if (a.driver === 'player' && b.driver === 'npc') this.sim.traffic.bumped(b, a, db); else if (b.driver === 'player' && a.driver === 'npc') this.sim.traffic.bumped(a, b, da);
       if ((a.driver === 'player' && b._cop) || (b.driver === 'player' && a._cop)) this.sim.police.rammed(a.driver === 'player' ? b : a, a.driver === 'player' ? db : da, a.driver === 'player' ? a : b);
     }

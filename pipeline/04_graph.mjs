@@ -1,7 +1,7 @@
 // Step 2 of the routing graph: Overture segments -> car graph (edge based, turn restrictions) + walk/bike graph,
 // nested-dissection order, contraction topology, packed into data/out/graph.bin + graph.json.
 // Run: python3 pipeline/04_graph_extract.py data/raw/graph_raw.json && node pipeline/04_graph.mjs
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, renameSync } from 'node:fs';
 import { haversine, toLocal } from '../core/geo.js';
 import { CLASSES, C, FLAG, CTL, buildCar, stateArcs, footArcs, writePack } from '../core/roadgraph.js';
 import { buildTopology, CCH } from '../core/cch.js';
@@ -43,8 +43,9 @@ function speedOf(s, m, heading) {
   return Math.round(v);
 }
 const NETS = { 'US:I': 'I-', 'US:I:Express': 'I-', 'US:US': 'US-', 'US:FL': 'FL-', 'US:FL:Toll': 'FL-' }, NETP = ['US:I', 'US:I:Express', 'US:US', 'US:FL:Toll', 'US:FL'];
-// Toll roads: the route network says so, or the road is one of two county causeways that are tolled but carry no toll tag in Overture.
-const TOLLNAMES = /^(Rickenbacker Causeway|Venetian (Way|Causeway))$/;
+// Toll roads: the route network says so, or the road is the tolled end of one of two county causeways that carry no toll tag in Overture.
+// Only the mainland end counts (one plaza each): tagging the whole causeway sent "avoid tolls" trips that start on the island through car parks.
+const TOLLENDS = [[/^Rickenbacker Causeway$/, -80.190], [/^Venetian (Way|Causeway)$/, -80.170]];
 const names = [''], nameIx = new Map([['', 0]]), nameId = s => { s = s || ''; let i = nameIx.get(s); if (i === undefined) { nameIx.set(s, i = names.length); names.push(s); } return i; };
 const cleanName = s => (s || '').split('/')[0].trim();
 const barrier = new Map(); for (const k of ['bollard', 'block', 'barrier']) for (const p of raw.pts[k]) barrier.set(vkey(p), 1);
@@ -73,7 +74,7 @@ raw.segs.forEach((s, si) => {
     if (fl.has('is_abandoned')) continue;
     const under = fl.has('is_under_construction');
     let level = 0; for (const r of s.level || []) if (has(r, mid)) level = r.value;
-    let ref = '', rp = 99, toll = TOLLNAMES.test(s.name || '');
+    let ref = '', rp = 99, toll = TOLLENDS.some(([rx, x]) => rx.test(s.name || '') && at((a.m + b.m) / 2)[0] < x);
     for (const r of s.routes || []) { if (!has(r, mid) || !(r.network in NETS)) continue; if (/Toll|Express/.test(r.network)) toll = true; if (!r.ref) continue; const p = NETP.indexOf(r.network); if (p < rp) { rp = p; ref = NETS[r.network] + r.ref; } }
     const cls = classOf(s, 0), car = CARCLS.has(s.cls) && !under;
     let [cf, p1] = access(s, mid, CARMODES, 'forward', car), [cb, p2] = access(s, mid, CARMODES, 'backward', car);
@@ -348,8 +349,8 @@ const frank = new Uint32Array(F.nodeCount); nOrder.forEach((v, i) => { frank[v] 
 const fa = footArcs(F), fp = pack(F.nodeCount, fa.tail, fa.head, frank); report.footCch = fp.stats; log('foot CCH', fp.stats);
 
 // ---------- 6. write ----------
-mkdirSync(new URL('../data/out/', import.meta.url), { recursive: true });
+const outDir = process.env.ATLAS_OUT ? new URL(`file://${process.env.ATLAS_OUT}/`) : new URL('../data/out/', import.meta.url); mkdirSync(outDir, { recursive: true });
 const { bin, meta } = writePack({ car: carBase, carRank: rank, carTopo: cp.topo, foot: F, footRank: frank, footTopo: fp.topo });
 meta.names = names; meta.report = report; meta.classes = CLASSES;
-writeFileSync(new URL('../data/out/graph.bin', import.meta.url), bin); const js = JSON.stringify(meta); writeFileSync(new URL('../data/out/graph.json', import.meta.url), js);
+const js = JSON.stringify(meta), put = [['graph.bin', bin], ['graph.json', js]]; for (const [f, d] of put) writeFileSync(new URL(f + '.tmp', outDir), d); for (const [f] of put) renameSync(new URL(f + '.tmp', outDir), new URL(f, outDir));   // readers never see half a file
 log(`graph.bin ${(bin.length / 1e6).toFixed(2)} MB, graph.json ${(js.length / 1e6).toFixed(2)} MB`, Object.fromEntries(Object.entries(meta.sections).map(([k, v]) => [k, v.bytes])));

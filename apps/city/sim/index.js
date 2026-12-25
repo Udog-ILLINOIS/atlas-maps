@@ -37,7 +37,7 @@ export class Sim {
   onPedDead(p, by) { if (p.kind === 'cop') this.police.onCopDead(p, by); this.loops.onPedDead(p, by); }
   shotDriver(v) { if (v._cop) { const u = v._cop; if (u.crew > 0) { u.crew--; v.occupants = u.crew; if (!u.crew) v.driver = null; this.police.crime('copkill', v.x, v.z); } return; } if (v._npc) { this.traffic.knock(v); const p = this.peds.driverOut(v, 'thrown'); this.traffic.detach(v); v.driver = null; v._stay = true; this.peds.hurt(p, 70, 'player', 0, 0, 'shot'); } }
   explosion(x, y, z, r, by, src) {
-    this.emit('explosion', { x, y, z, r }); const mine = by === 'player' || src?.driver === 'player'; if (mine) this.police.crime('explosion', x, z); const P = this.peds, c = P.hash.query(x, z, r), L = P.hash.out.slice(0, c); for (const p of L) { const d = dist(p.x, p.z, x, z), k = 1 - d / r; P.hurt(p, 150 * k, mine ? 'player' : 'fire', ((p.x - x) / (d || 1)) * 9 * k, ((p.z - z) / (d || 1)) * 9 * k, 'blast'); }
+    this.emit('explosion', { x, y, z, r }); const mine = by === 'player' && src !== this.playerVehicle && !src?._byCop; if (mine) this.police.crime('explosion', x, z); const P = this.peds, c = P.hash.query(x, z, r), L = P.hash.out.slice(0, c); for (const p of L) { const d = dist(p.x, p.z, x, z), k = 1 - d / r; P.hurt(p, 150 * k, mine ? 'player' : 'fire', ((p.x - x) / (d || 1)) * 9 * k, ((p.z - z) / (d || 1)) * 9 * k, 'blast'); }
     const V = this.vehicles, n = V.hash.query(x, z, r + 3), Q = V.hash.out.slice(0, n); for (const v of Q) { if (v === src) continue; const d = dist(v.x, v.z, x, z), k = clamp(1.2 - d / (r + 3), 0, 1); if (v._npc) this.traffic.knock(v); const J = 5200 * k; V.impulse(v, ((v.x - x) / (d || 1)) * J, ((v.z - z) / (d || 1)) * J, 0.3, 0.4); V.damage(v, 520 * k, by); } const pl = this.state.player, d = dist(pl.x, pl.z, x, z); if (d < r && pl.vehicle === null) this.hurtPlayer(130 * (1 - d / r), null); this.peds.scare(x, z, 60, 'blast'); this.traffic.scare(x, z, 45);
   }
   /** Could the camera see this point? Conservative: ignores occlusion by buildings. */
@@ -50,7 +50,7 @@ export class Sim {
   setWeather(w) { if (w in WET) this.state.weather = w; }
   setTime(s) { this.state.time = ((s % 86400) + 86400) % 86400; }
   routeTo(x, z) {
-    const p = this.state.player, net = this.net, a = {}, b = {}; if (!net.nearest(p.x, p.z, 200, a, p.vehicle !== null ? p.heading : null, 6) || !net.nearest(x, z, 300, b, null, 6)) return null; const R = [], done = net.route(a.edge, b.edge, R); let edges = R; const rev = net.g.edgeReverse[b.edge]; if (rev >= 0) { const Q = []; if (net.route(a.edge, rev, Q) && (!done || Q.reduce((s, e) => s + net.g.edgeLen[e], 0) < R.reduce((s, e) => s + net.g.edgeLen[e], 0))) edges = Q; } if (!edges.length) return null; const P = net.lanePoints(edges, []);
+    const p = this.state.player, net = this.net, a = {}, b = {}; if (!net.nearest(p.x, p.z, 200, a, p.vehicle !== null ? p.heading : null, 6, null, p.y) || !net.nearest(x, z, 300, b, null, 6, null, 0.5)) return null; const R = [], done = net.route(a.edge, b.edge, R); let edges = R; const rev = net.g.edgeReverse[b.edge]; if (rev >= 0) { const Q = []; if (net.route(a.edge, rev, Q) && (!done || Q.reduce((s, e) => s + net.g.edgeLen[e], 0) < R.reduce((s, e) => s + net.g.edgeLen[e], 0))) edges = Q; } if (!edges.length) return null; const P = net.lanePoints(edges, []);
     let i0 = 0, d0 = 1e18; for (let i = 0; i < Math.min(P.length, 120); i += 2) { const d = (P[i] - p.x) ** 2 + (P[i + 1] - p.z) ** 2; if (d < d0) { d0 = d; i0 = i; } } let i1 = P.length - 2, d1 = 1e18; for (let i = Math.max(i0, P.length - 120); i < P.length; i += 2) { const d = (P[i] - x) ** 2 + (P[i + 1] - z) ** 2; if (d < d1) { d1 = d; i1 = i; } } return Float32Array.from(P.slice(i0, i1 + 2));
   }
   buy(id) { return this.loops.buy(id); }
@@ -60,7 +60,7 @@ export class Sim {
   callCar() { return this.loops.callCar(); }
 
   step(dt, input = NOINPUT) {
-    const S = this.state, p = S.player; if (!this.env.ready(p.x, p.z) && this._waitGround < 20 && !this.player.sw) { this._waitGround += dt; return; } // ground still streaming
+    const S = this.state, p = S.player; if (!this.env.ready(p.x, p.z) && this._waitGround < 20 && !this.player.sw) { this._waitGround += dt; if (this.t > 0) S.fade = 1; return; } // ground still streaming
     if (this._needY) { this._needY = false; p.y = this.env.height(p.x, p.z, 0); if (this.playerVehicle) this.playerVehicle.y = p.y; }
     this.t += dt; S.t = this.t; this.tick++; S.time += (dt * 86400) / DAY_SECONDS; if (S.time >= 86400) { S.time -= 86400; S.day++; } const h = S.time / 3600; this.night = h < 6.3 || h > 19.6;
     const w = WET[S.weather] ?? 0; S.wet += clamp(w - S.wet, -dt / 90, dt / 12); this.env.wet = S.wet; const c = this.cam; c.yaw = input.aimYaw ?? p.heading; c.half = (input.fov ?? 1.35) / 2 + 0.17; c.x = input.camX ?? p.x - Math.sin(c.yaw) * 6; c.z = input.camZ ?? p.z + Math.cos(c.yaw) * 6;

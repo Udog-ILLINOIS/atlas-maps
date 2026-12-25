@@ -23,12 +23,18 @@ export function drivePath(sim, v, d, vmax, dt, opt = NOOPT) {
   if (!opt.through) lim = Math.min(lim, Math.sqrt(2 * dec * 0.7 * Math.max(0, left - 2)));
   let e = wrap(headingOf(tx - v.x, tz - v.z) - v.heading);
   if (opt.avoid !== false) { // brake for, or edge round, vehicles ahead
-    const H = sim.vehicles.hash, out = H.out, c = H.query(v.x, v.z, 12 + asp * 1.1), sh = Math.sin(v.heading), ch = Math.cos(v.heading); let push = 0;
+    const H = sim.vehicles.hash, out = H.out, c = H.query(v.x, v.z, 12 + asp * 1.1), sh = Math.sin(v.heading), ch = Math.cos(v.heading); let push = 0; const w0 = d.wait = asp < 0.6 && d.held ? (d.wait ?? 0) + dt : Math.max(0, (d.wait ?? 0) - dt * (asp > 3 ? 1 : 0.2)); d.held = false; // patience runs out behind something that will not move
     for (let k = 0; k < c; k++) {
       const o = out[k]; if (o === v || o === opt.ignore || Math.abs(o.y - v.y) > 2.5) continue; const dx = o.x - v.x, dz = o.z - v.z, f = dx * sh - dz * ch, r = dx * ch + dz * sh; if (f < 1) continue;
-      const vo = o.vx * sh - o.vz * ch, rel = Math.max(0, sp - vo), w = (t.width + o._t.width) / 2 + 0.7, lat = r - f * Math.sin(clamp(e, -0.5, 0.5)); if (Math.abs(lat) > w) continue;
-      const g = f - (t.length + o._t.length) / 2, vs = Math.sqrt(Math.max(0, 1.6 * dec * (g - 2))) + Math.max(0, vo); if (vs < lim && !opt.ram) lim = Math.max(vs, opt.pushy ? 5 : 0); if (g < 5 + rel * 1.6) push += (lat > 0 ? -1 : 1) * (1 - g / (6 + rel * 1.6)) * (w - Math.abs(lat));
+      const vo = o.vx * sh - o.vz * ch, rel = Math.max(0, sp - vo), w = (t.width + o._t.width) / 2 + (Math.abs(vo) < 0.5 ? Math.max(0.15, 0.6 - w0 * 0.12) : 0.7), lat = r - f * Math.sin(clamp(e, -0.5, 0.5)); if (Math.abs(lat) > w) continue;
+      const g = f - (t.length + o._t.length) / 2, vs = Math.sqrt(Math.max(0, 1.6 * dec * (g - 2))) + Math.max(0, vo); if (vs < lim && !opt.ram) { lim = Math.max(vs, opt.pushy ? 5 : w0 > 7 && Math.abs(vo) < 0.5 ? 2.2 : 0); if (lim < 1) d.held = true; } if (g < 5 + rel * 1.6 + (w0 > 3 ? 3 : 0)) push += (w0 > 7 ? 1.8 : 1) * (lat > 0 ? -1 : 1) * (1 - g / (6 + rel * 1.6)) * (w - Math.abs(lat));
     }
+    const Q = sim.peds.hash, po = Q.out, pc = opt.peds === false ? 0 : Q.query(v.x + sh * (6 + asp * 0.7), v.z - ch * (6 + asp * 0.7), 7 + asp * 0.75);
+    for (let k = 0; k < pc; k++) { // people: steer round them, brake if that is not enough
+      const o = po[k]; if (o._st === 'dead' || o._inCar || o._mode === 'dead') continue; const dx = o.x - v.x, dz = o.z - v.z, f = dx * sh - dz * ch, g = f - t.length / 2; if (g < 0) continue; const T = Math.min(1.5, g / Math.max(3, asp)), r = dx * ch + dz * sh + (o.vx * ch + o.vz * sh) * T, w = t.width / 2 + 0.7, lat = r - f * Math.sin(clamp(e, -0.6, 0.6)); if (Math.abs(lat) > w) continue;
+      const vs = Math.sqrt(Math.max(0, 2 * dec * (g - 1.5))); if (vs < lim) lim = Math.max(vs, opt.pushy ? 4 : 1.5); push += (lat > 0 ? -1 : 1) * clamp(1.3 - g / (8 + asp), 0, 1) * (w - Math.abs(lat)) * 0.7;
+    }
+    { const ax = P[i * 2], az = P[i * 2 + 1], dx = P[i1 * 2] - ax, dz = P[i1 * 2 + 1] - az, L = Math.hypot(dx, dz); if (L > 0.5) { const so = (dx * (v.z - az) - dz * (v.x - ax)) / L; if (so * push > 0 && Math.abs(so) > (push > 0 ? 0.9 : 2.2) && w0 < 7) push = 0; } } // no overtaking along the pavement
     d.avoid += (clamp(push * 0.32, -0.5, 0.5) - d.avoid) * Math.min(1, dt * 6); e += d.avoid;
   }
   if (Math.abs(e) > 1.9 && asp < 6 && d.rev <= 0 && !t.two) { d.rev = 1.4; d.revDir = Math.sign(e); }

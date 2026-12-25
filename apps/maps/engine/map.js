@@ -15,10 +15,10 @@ const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 
 export class AtlasMap {
   constructor(canvas, opt = {}) {
-    this.canvas = canvas; this.opt = { labels: true, buildings: true, worker: true, aa: true, fade: 220, cacheBytes: 220e6, ...opt };
+    this.canvas = canvas; this.opt = { labels: true, buildings: true, worker: true, aa: true, fade: 220, cacheBytes: 220e6, labelBudget: 3, ...opt };
     this.cam = new Camera(); this.cam.lngLat = [-80.19, 25.782]; this.cam.zoom = 12.5; this.minZoom = 10; this.maxZoom = 22;
     this.theme = 'light'; this.tiles = new Map(); this.queue = []; this.inflight = new Map(); this.uploads = []; this.listeners = {}; this.overlays = new Map(); this.has = null; this.frameNo = 0; this.need = true; this.lastPlace = 0; this.nextId = 1;
-    this.stats = { drawCalls: 0, triangles: 0, tilesLoaded: 0, tilesFailed: 0, tilesCancelled: 0, frameCpuMs: [], labelMs: [], decodeMs: [], buildMs: [], uploadMs: [], bytes: 0, gpuBytes: 0, frames: 0 };
+    this.stats = { drawCalls: 0, triangles: 0, tilesLoaded: 0, tilesFailed: 0, tilesCancelled: 0, frameCpuMs: [], labelMs: [], labelSliceMs: [], decodeMs: [], buildMs: [], uploadMs: [], bytes: 0, gpuBytes: 0, frames: 0 };
     this.sunAz = null; this.traffic = false; this.animators = new Set(); this.fps = [];
     this.gl = canvas.getContext('webgl2', { antialias: this.opt.aa, stencil: true, depth: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!this.opt.preserve });
     if (!this.gl) throw new Error('WebGL2 is not available');
@@ -67,7 +67,7 @@ export class AtlasMap {
     if (d.lines.length) { const b = buf(d.lines), n = d.lines.length / 8; const mk = o => vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, b); at(0, 4, 16, o * 16, 1); at(1, 4, 16, o * 16 + 8, 1); }); g.cn = d.coast; if (d.coast) g.coast = mk(0); g.ln = n - d.coast; if (g.ln) g.line = mk(d.coast); }
     if (d.walls.length) { g.wall = vao(() => { buf(d.walls); at(0, 4, 16, 0, 1); at(1, 4, 16, 8, 1); }); g.wn = d.walls.length / 8; g.roof = vao(() => { buf(d.rv); at(0, 2, 8, 0); at(1, 2, 8, 4); buf(d.ri, gl.ELEMENT_ARRAY_BUFFER); }); g.rn = d.ri.length; g.rt = d.ri.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; }
     if (d.trees.length) { g.tree = vao(() => { buf(d.trees); at(0, 2, 4, 0, 1); }); g.tn = d.trees.length / 2; }
-    if (!t.lab) { t.lab = d.lab; t.E = d.E; t.og = d.og; } this.stats.gpuBytes += g.bytes; push(this.stats.uploadMs, performance.now() - t0);
+    if (!t.lab) { t.lab = d.lab; t.E = d.E; t.og = d.og; t.nums = d.nums; } this.stats.gpuBytes += g.bytes; push(this.stats.uploadMs, performance.now() - t0);
   }
   free(t) { const gl = this.gl, g = t.gpu; if (g) { for (const b of g.bufs) gl.deleteBuffer(b); for (const v of g.vaos) gl.deleteVertexArray(v); this.stats.gpuBytes -= g.bytes; } this.tiles.delete(t.k); }
   /** quadtree walk: coarser tiles far away when pitched */
@@ -122,7 +122,7 @@ export class AtlasMap {
     const gl = this.gl; this.prog = {};
     for (const k of ['FILL', 'LINE', 'WALL', 'ROOF', 'TREE', 'TEXT']) { const p = gl.createProgram(); SH[k].forEach((s, i) => { const o = gl.createShader(i ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(k + (i ? ' fs ' : ' vs ') + gl.getShaderInfoLog(o)); gl.attachShader(p, o); }); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(k + gl.getProgramInfoLog(p)); const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[a] = gl.getUniformLocation(p, a); } this.prog[k] = { p, u }; }
     const tex = (f) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); f(); return t; };
-    this.glyphs ||= new Glyphs(); this.sprites ||= new Sprites(this.dpr); this.labels ||= new Labels(this.glyphs, this.sprites);
+    this.glyphs ||= new Glyphs(); this.sprites ||= new Sprites(this.dpr); this.labels ||= new Labels(this.glyphs, this.sprites); this.labels.sheet = B;
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); this.texG = tex(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, this.glyphs.W, this.glyphs.H, 0, gl.RED, gl.UNSIGNED_BYTE, this.glyphs.data)); this.texS = tex(() => gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, this.sprites.W, this.sprites.H, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)); this.sprites.dirty = true;
     const dyn = () => { const v = gl.createVertexArray(), b = gl.createBuffer(); gl.bindVertexArray(v); gl.bindBuffer(gl.ARRAY_BUFFER, b); [[4, 0], [4, 16], [4, 32], [3, 48]].forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 60, o); gl.vertexAttribDivisor(i, 1); }); gl.bindVertexArray(null); return { v, b }; }; this.dynT = dyn(); this.dynI = dyn();
     // sheet: water base, paper mask outside coverage, neatline
@@ -162,7 +162,7 @@ export class AtlasMap {
     const M = this._m ||= new Float32Array(16), ALL = [-1e9, -1e9, 1e9, 1e9]; let cur;
     const use = k => { cur = this.prog[k]; gl.useProgram(cur.p); const u = cur.u; if (u.uFog) { gl.uniform4f(u.uFog, sky[0], sky[1], sky[2], fogD); gl.uniform1f(u.uFogK, fk); } if (u.uFade) gl.uniform1f(u.uFade, 1); if (u.uClip) gl.uniform4fv(u.uClip, ALL); return u; };
     const count = tri => { S.drawCalls++; S.triangles += tri; };
-    const setTile = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E; gl.uniformMatrix4fv(u.uM, false, c.matrix(t.x / 2 ** t.z, t.y / 2 ** t.z, un, M)); const e = .04 / (un * c.ws) ; let cl = [-e, -e, t.E + e, t.E + e]; if (q.clip) { const f = 2 ** t.z * t.E, ox = t.x * t.E, oy = t.y * t.E; cl = [q.clip[0] * f - ox - e, q.clip[1] * f - oy - e, q.clip[2] * f - ox + e, q.clip[3] * f - oy + e]; } gl.uniform4fv(u.uClip, cl); gl.uniform1f(u.uFade, q.f); return un * c.ws; };
+    const setTile = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E; gl.uniformMatrix4fv(u.uM, false, c.matrix(t.x / 2 ** t.z, t.y / 2 ** t.z, un, M)); const e = (c.pitch ? 1 : .3) / (un * c.ws); let cl = [-e, -e, t.E + e, t.E + e]; if (q.clip) { const f = 2 ** t.z * t.E, ox = t.x * t.E, oy = t.y * t.E; cl = [q.clip[0] * f - ox - e, q.clip[1] * f - oy - e, q.clip[2] * f - ox + e, q.clip[3] * f - oy + e]; } gl.uniform4fv(u.uClip, cl); gl.uniform1f(u.uFade, q.f); return un * c.ws; };
     lineParams(zoom, this.lw); const ovPx = 1 / (OVU * c.ws); const ovM = u => gl.uniformMatrix4fv(u.uM, false, c.matrix(OVX, OVY, OVU, M));
     const lineU = u => { gl.uniform4fv(u.uC, pal.line); gl.uniform4fv(u.uW, this.lw); gl.uniform1f(u.uDm, .1 * c.ppm); gl.uniform1f(u.uOff, 0); gl.uniform1f(u.uAlpha, 1); gl.uniform2f(u.uProg, 0, 0); gl.uniform1f(u.uDpr, dpr); };
     let u = use('FILL'); gl.uniform4fv(u.uC, pal.fill); ovM(u); gl.bindVertexArray(this.base.v); gl.drawArrays(gl.TRIANGLES, 0, 6); count(2);
@@ -175,7 +175,7 @@ export class AtlasMap {
     // ---- buildings
     const rise = ease(lin(zoom, 14, 15.2)), doB = this.opt.buildings && zoom > 13; const bset = doB ? main : [], sun = this.sun(th);
     const bUni = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E; t.b0 ??= now; const r = ease((now - t.b0) / 600); if (r < 1) this.need = true; gl.uniformMatrix4fv(u.uM, false, c.matrix(t.x / 2 ** t.z, t.y / 2 ** t.z, un, M)); gl.uniform1f(u.uRise, rise * r); if (u.uM2) gl.uniform1f(u.uM2, un * c.ws / c.ppm); gl.uniform1f(u.uFade, q.f); return un; };
-    const bCom = (u, col) => { gl.uniform3fv(u.uSun, sun); gl.uniform1f(u.uCap, c.D * c.cp / c.ppm * .55); gl.uniform1f(u.uAmb, th.ambient); gl.uniform3fv(u.uWarm, hex(th.warm || '#ffffff').slice(0, 3)); gl.uniform3fv(u.uCool, hex(th.cool || '#5a5570').slice(0, 3)); gl.uniform3fv(u.uCol, hex(col).slice(0, 3)); gl.uniform4f(u.uShadow, 0, 0, 0, 0); gl.uniform4f(u.uShade, 0, 0, 0, 0); };
+    const bCom = (u, col) => { gl.uniform3fv(u.uSun, sun); gl.uniform1f(u.uCap, c.D * c.cp / c.ppm * .32); gl.uniform1f(u.uAmb, th.ambient); gl.uniform3fv(u.uWarm, hex(th.warm || '#ffffff').slice(0, 3)); gl.uniform3fv(u.uCool, hex(th.cool || '#5a5570').slice(0, 3)); gl.uniform3fv(u.uCol, hex(col).slice(0, 3)); gl.uniform4f(u.uShadow, 0, 0, 0, 0); gl.uniform4f(u.uShade, 0, 0, 0, 0); };
     if (bset.length && th.shadow && rise > .01) {
       gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); const sh = hex(th.shadow), hl = Math.hypot(sun[0], sun[1]), len = Math.min(3.2, hl / sun[2]);
       for (const k of ['WALL', 'ROOF']) { u = use(k); bCom(u, th.wall); gl.uniform4f(u.uShade, sh[0], sh[1], sh[2], .3 * rise); if (k === 'WALL') { gl.uniform1f(u.uEdge, 0); gl.uniform4f(u.uEdgeC, 0, 0, 0, 0); } for (const q of bset) { const g = q.t.gpu; if (!g.wall) continue; const un = bUni(u, q); gl.uniform4f(u.uShadow, 0, 0, 1, len * c.ppm / c.ws / un); gl.bindVertexArray(k === 'WALL' ? g.wall : g.roof); if (k === 'WALL') { gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.wn); count(g.wn * 2); } else { gl.drawElements(gl.TRIANGLES, g.rn, g.rt, 0); count(g.rn / 3); } } }
@@ -195,23 +195,28 @@ export class AtlasMap {
     gl.bindVertexArray(null); if (main.length && !this.firstPaint) { this.firstPaint = now; this.emit('first'); } if (!this.pending && !this.inflight.size && !this.uploads.length && !this.need) this.emit('settled');
   }
   drawLabels(now, dt, under, main) {
-    const gl = this.gl, c = this.cam, S = this.stats, lb = this.labels; c.still = !this.animators.size && c.pitch === 0 && c.bearing === 0; const sig = [c.x, c.y, c.zoom, c.bearing, c.pitch, main.length, this.theme, c.w, c.h].join(), due = this.placeNow || now - this.lastPlace > 180 && (sig !== this.sig || this.labDirty);
+    const gl = this.gl, c = this.cam, S = this.stats, lb = this.labels; c.still = !this.animators.size && c.pitch === 0 && c.bearing === 0; const sig = [c.x, c.y, c.zoom, c.bearing, c.pitch, main.length, this.theme, c.w, c.h].join(), due = !this.job && this.placeNow || !this.job && now - this.lastPlace > 180 && (sig !== this.sig || this.labDirty);
     const nTiles = main.reduce((s, q) => s + q.t.x * 31 + q.t.y * 17 + q.t.z, main.length); if (nTiles !== this.nT) { this.nT = nTiles; this.labDirty = true; }
     if (due) {
       this.placeNow = this.labDirty = false; this.lastPlace = now; this.sig = sig; const T = []; for (const q of main) { q.t.clip = null; T.push(q.t); }
       const have = new Set(main.map(q => q.t.k)); for (const q of under) if (!have.has(q.t.k)) { if (!q.kid && !main.some(m => m.t.z >= q.t.z && m.f >= 0 && inside(q.clip, m.t))) { T.push(Object.assign(Object.create(q.t), { clip: q.clip })); if (!q.t.prepared) lb.prepare(q.t); } }
-      push(S.labelMs, lb.place(c, T, now), 600); this.emit('labels');
-    } else if (sig !== this.sig || this.labDirty) this.need = true;
+      this.job = lb.job(c, T); this.jobT = 0;
+    } else if (sig !== this.sig || this.labDirty || this.placeNow) this.need = true;
+    if (this.job) { const j0 = performance.now(); let r; do r = this.job.next(); while (!r.done && performance.now() - j0 < this.opt.labelBudget); push(this.stats.labelSliceMs, performance.now() - j0); this.need = true; if (r.done) { this.job = null; push(S.labelMs, lb.placeMs, 600); this.emit('labels'); } }
     if (lb.frame(c, dt, this.theme, this.dpr)) this.need = true; const G = this.glyphs, P = this.sprites;
     if (G.reset) { G.reset = false; G.dirty = [0, G.H]; this.placeNow = this.need = true; }
     if (G.dirty) { const [a, b] = G.dirty; gl.bindTexture(gl.TEXTURE_2D, this.texG); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, a, G.W, Math.min(b, G.H) - a, gl.RED, gl.UNSIGNED_BYTE, G.data, a * G.W); G.dirty = null; }
+    if (P.fresh.length && !P.dirty) { // only the new sprites, not the whole sheet
+      const t = P.tmp ||= document.createElement('canvas'), g = P.tg ||= t.getContext('2d', { willReadFrequently: true }); gl.bindTexture(gl.TEXTURE_2D, this.texS); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+      for (const s of P.fresh) { t.width = s.w; t.height = s.h; g.drawImage(P.c, s.x, s.y, s.w, s.h, 0, 0, s.w, s.h); gl.texSubImage2D(gl.TEXTURE_2D, 0, s.x, s.y, gl.RGBA, gl.UNSIGNED_BYTE, t); } gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); }
+    P.fresh.length = 0;
     if (P.dirty) { gl.bindTexture(gl.TEXTURE_2D, this.texS); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, P.c); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); P.dirty = false; }
     const pr = this.prog.TEXT, u = pr.u; gl.useProgram(pr.p); gl.uniform2f(u.uView, this.canvas.width, this.canvas.height); gl.uniform1i(u.uS, 0); if (this.colT !== this.theme) { this.colT = this.theme; this.col = lb.colors(this.theme); } gl.uniform4fv(u.uT, this.col);
     const send = (d, arr, n) => { gl.bindVertexArray(d.v); gl.bindBuffer(gl.ARRAY_BUFFER, d.b); gl.bufferData(gl.ARRAY_BUFFER, arr.subarray(0, n * 15), gl.STREAM_DRAW); };
     if (lb.n) { send(this.dynT, lb.out, lb.n); gl.bindTexture(gl.TEXTURE_2D, this.texG); gl.uniform2f(u.uTex, G.W, G.H); gl.uniform1i(u.uMode, 0); gl.uniform1f(u.uHalo, 1.5 * this.dpr); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lb.n); gl.uniform1f(u.uHalo, 0); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lb.n); S.drawCalls += 2; S.triangles += lb.n * 4; }
     if (lb.ni) { send(this.dynI, lb.icons, lb.ni); gl.bindTexture(gl.TEXTURE_2D, this.texS); gl.uniform2f(u.uTex, P.W, P.H); gl.uniform1i(u.uMode, 1); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lb.ni); S.drawCalls++; S.triangles += lb.ni * 2; }
   }
-  get settled() { return !!this.has && !this.need && !this.pending && !this.inflight.size && !this.uploads.length && !this.animators.size; }
+  get settled() { return !!this.has && !this.need && !this.pending && !this.inflight.size && !this.uploads.length && !this.animators.size && !this.job; }
 }
 const inside = (c, t) => { const s = 1 / 2 ** t.z, x = (t.x + .5) * s, y = (t.y + .5) * s; return x > c[0] && x < c[2] && y > c[1] && y < c[3]; };
 function push(a, v, max = 1000) { a.push(v); if (a.length > max) a.splice(0, a.length - max); }

@@ -7,6 +7,7 @@ export const ACTIONS = {
   attack: ['Attack (also left mouse)', ['KeyJ']], aim: ['Aim (also right mouse)', ['KeyK']], reload: ['Reload', ['KeyR']],
   wheel: ['Weapon wheel (hold)', ['Tab']], horn: ['Horn', ['KeyH']], radio: ['Next radio station', ['KeyQ']],
   switchChar: ['Switch between Marisol and Dex', ['KeyT']], camera: ['Change camera', ['KeyV']], lookBack: ['Look back (hold)', ['KeyB']],
+  greet: ['Greet someone', ['KeyG']], antagonize: ['Provoke someone', ['KeyZ']], mask: ['Mask on or off', ['KeyN']], surrender: ['Give yourself up', ['KeyU']],
   phone: ['Phone', ['KeyP']], map: ['Map', ['KeyM']], focus: ['Slow time (hold)', ['KeyX']],
 };
 const DEF = {

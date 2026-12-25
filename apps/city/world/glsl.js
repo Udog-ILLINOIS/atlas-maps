@@ -52,11 +52,11 @@ float shadow(vec3 P,vec3 N){
   q=(uShM1*vec4(P+N*.35,1.)).xyz; a=abs(q.xy-.5); float m=max(a.x,a.y); if(m>.5||q.z>1.) return 1.;
   return mix(shTap(uShadow1,q,uShPar.y*1.3,rot),1.,smoothstep(.42,.5,m));
 }
-float cloudShade(vec3 P){ vec2 c=(P.xz+uSunDir.xz/max(uSunDir.y,.15)*900.)*.00016+uWind*uTime*.00022; float d=nz(c).r*.65+nz(c*2.7+.3).a*.35; return mix(1.,.38,smoothstep(.62-uCover*.32,.80-uCover*.25,d)*(1.-uOvercast)); }
-vec3 localLight(vec3 P){ vec2 q=(P.xz-uLightX.xy)*uLightX.z+.5; vec2 e=smoothstep(vec2(0.),vec2(.06),q)*smoothstep(vec2(1.),vec2(.94),q); return textureLod(uLight,q,0.).rgb*e.x*e.y*exp(-max(P.y-4.5,0.)*.22); }
+float cloudShade(vec3 P){ vec2 c=(P.xz+uSunDir.xz/max(uSunDir.y,.15)*900.)*.00016+uWind*uTime*.00022; float d=nz(c).r*.65+nz(c*2.7+.3).a*.35; return mix(1.,.55,smoothstep(.62-uCover*.32,.80-uCover*.25,d)*(1.-uOvercast)); }
+vec3 localLight(vec3 P){ vec2 q=(P.xz-uLightX.xy)*uLightX.z+.5; vec2 e=smoothstep(vec2(0.),vec2(.06),q)*smoothstep(vec2(1.),vec2(.94),q); return textureLod(uLight,q,0.).rgb*uLightX.w*e.x*e.y*exp(-max(P.y-4.5,0.)*.22); }
 vec3 envR(vec3 R,float rough){ // sky, plus a dark town line below the horizon so mirrors have something to mirror
   vec3 s=skyL(vec3(R.x,max(R.y,.015),R.z)); float az=atan(R.z,R.x)*9.; float sil=.05+.13*h11(floor(az))*step(.35,h11(floor(az)+7.)); 
-  vec3 town=uAmbHor*.30+uAmbGnd*.25+uNight*vec3(.05,.035,.03)*step(.6,h21(floor(vec2(az*9.,R.y*90.))));
+  vec3 town=uAmbHor*.30+uAmbGnd*.25+uNight*vec3(.05,.035,.03)*(.15+.5*step(.80,h21(floor(vec2(az*34.,R.y*210.)))))*(1.-rough);
   float k=smoothstep(sil+.02+rough*.2,sil-.02-rough*.2,R.y); return mix(s,mix(town,uAmbGnd*.55,smoothstep(.0,-.12,R.y)),k);
 }
 vec3 fogIt(vec3 c,vec3 P){
@@ -72,7 +72,7 @@ float ggx(vec3 N,vec3 H,float r){ float a=r*r,n=max(dot(N,H),0.),d=n*n*(a*a-1.)+
 // Direct sun/moon + hemisphere + street-light map. ao darkens only the ambient part.
 vec3 lit(vec3 alb,vec3 N,vec3 P,float rough,float spec,float ao,float sh){
   vec3 V=normalize(uEye-P); float nl=max(dot(N,uSunDir),0.); vec3 sun=uSunCol*nl*sh;
-  vec3 amb=mix(uAmbGnd,uAmbSky,N.y*.5+.5); vec2 sh2=normalize(uTrueSun.xz+1e-4); amb+=uAmbHor*.35*max(0.,dot(N.xz,sh2));
+  vec3 amb=mix(uAmbGnd,uAmbSky,N.y*.5+.5); amb=mix(vec3(dot(amb,vec3(.3,.55,.15))),amb,.72)*1.30; vec2 sh2=normalize(uTrueSun.xz+1e-4); amb+=uAmbHor*.35*max(0.,dot(N.xz,sh2));
   vec3 loc=localLight(P)*(.72+.28*N.y);
   vec3 c=alb*(sun+amb*ao+loc+uFlash*vec3(.8,.9,1.2)*(.4+.6*max(N.y,0.)));
   if(spec>0.){ vec3 H=normalize(V+uSunDir); float F=spec+(1.-spec)*pow(1.-max(dot(V,H),0.),5.); c+=uSunCol*nl*sh*min(ggx(N,H,max(rough,.08)),30.)*F*.8; }
@@ -85,8 +85,8 @@ export function material(name, vs, fs, { defines = {}, uniforms = {}, ...o } = {
   return new THREE.RawShaderMaterial({ name, glslVersion: THREE.GLSL3, vertexShader: COMMON + 'uniform mat4 projectionMatrix,viewMatrix,modelMatrix;\n' + vs, fragmentShader: LIT + fs, uniforms: Object.assign({}, U, uniforms), defines: { SH_TAPS: 4, ...defines }, ...o });
 }
 /** Depth-only twin for the shadow pass. */
-export function depthMaterial(name, vs, { fs = 'void main(){}', defines = {}, uniforms = {}, side = THREE.FrontSide } = {}) {
-  return new THREE.RawShaderMaterial({ name: name + '-shadow', glslVersion: THREE.GLSL3, vertexShader: COMMON + 'uniform mat4 projectionMatrix,viewMatrix,modelMatrix;\n' + vs, fragmentShader: 'precision highp float;uniform highp sampler2D uNoise;\n' + fs, uniforms: Object.assign({}, U, uniforms), defines: { SHADOW: 1, SH_TAPS: 1, ...defines }, side });
+export function depthMaterial(name, vs, { fs = 'void main(){o=vec4(1.);}', defines = {}, uniforms = {}, side = THREE.FrontSide } = {}) {
+  return new THREE.RawShaderMaterial({ name: name + '-shadow', glslVersion: THREE.GLSL3, vertexShader: COMMON + 'uniform mat4 projectionMatrix,viewMatrix,modelMatrix;\n' + vs, fragmentShader: 'precision highp float;out vec4 o;uniform highp sampler2D uNoise;\n' + fs, uniforms: Object.assign({}, U, uniforms), defines: { SHADOW: 1, SH_TAPS: 1, ...defines }, side });
 }
 
 /** Tiling noise: R fbm, G fine grain, B cellular edges, A second fbm. Made once at start-up. */

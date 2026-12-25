@@ -1,9 +1,9 @@
 // NDJSON tile features -> .bin tiles + index.json, using the same encoder the clients decode with.
-import { createReadStream, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, writeFileSync, rmSync, renameSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { encodeTile } from '../core/mvt.js';
 import { BBOX } from '../core/geo.js';
-const out = new URL('../data/out/tiles', import.meta.url).pathname, tmp = out + '.new';
+const out = process.env.ATLAS_OUT ? process.env.ATLAS_OUT.replace(/\/?$/, '/tiles') : new URL('../data/out/tiles', import.meta.url).pathname, tmp = out + '.new';
 const T = new Map(); // tile -> layer -> features
 for await (const line of createInterface({ input: createReadStream(process.argv[2]) })) {
   const [z, x, y, layer, type, id, props, geom] = JSON.parse(line), k = `${z}/${x}/${y}`;
@@ -21,5 +21,5 @@ for (const k of keys) {
   if (process.env.LAYERS) for (const l in t) byLayer[z + ' ' + l] = (byLayer[z + ' ' + l] || 0) + encodeTile({ [l]: t[l] }).length;
 }
 writeFileSync(`${tmp}/index.json`, JSON.stringify({ minzoom: 10, maxzoom: 14, bbox: BBOX, tiles: keys, bytes }));
-rmSync(out, { recursive: true, force: true }); renameSync(tmp, out);
+const old = out + '.old'; rmSync(old, { recursive: true, force: true }); if (existsSync(out)) renameSync(out, old); renameSync(tmp, out); rmSync(old, { recursive: true, force: true });   // swap, so the gap is one rename
 console.table(sizes); if (process.env.LAYERS) console.log(byLayer); console.log('tiles', keys.length, 'bytes', bytes);

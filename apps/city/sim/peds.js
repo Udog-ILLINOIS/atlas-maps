@@ -97,7 +97,7 @@ export class Peds {
     if (p._wit) sim.police.stopWitness(p);
     if (p.health <= 0) { p._st = 'dead'; p._dead = sim.t; p.anim = 'dead'; p.vx = ix; p.vz = iz; p._road = false; if (by === 'player') { sim.stat('kills'); if (p.kind !== 'cop') sim.police.crime('kill', p.x, p.z, 1, p); } sim.emit('scream', { x: p.x, y: p.y + 1, z: p.z }); if (p.kind === 'civ' && !p._keep && sim.rng.chance(0.55)) sim.drop('cash', p.x + 0.4, p.z, sim.rng.int(38) + 6); sim.onPedDead(p, by); }
     else if (down) { p._st = 'down'; p._tm = sim.rng.range(2.2, 4); p.anim = 'fall'; p.vx = ix; p.vz = iz; if (by === 'player' && p.kind === 'civ') sim.police.crime('assault', p.x, p.z, 1, p); }
-    else if (p.kind === 'civ') { if (by === 'player') sim.police.crime('assault', p.x, p.z, 1, p); if (!p._keep) { if (how === 'melee' && p._brave > 0.72) { p._st = 'fight'; p._tm = 12; p.anim = 'run'; this.say(p, 'mad'); } else { p._st = 'walk'; this.alarm(p, p.x - ix, p.z - iz, 'hurt'); } } }
+    else if (p.kind === 'civ') { if (by === 'player' && how !== 'car') sim.police.crime('assault', p.x, p.z, 1, p); if (!p._keep) { if (how === 'melee' && p._brave > 0.72) { p._st = 'fight'; p._tm = 12; p.anim = 'run'; this.say(p, 'mad'); } else { p._st = 'walk'; this.alarm(p, p.x - ix, p.z - iz, 'hurt'); } } }
   }
   driverOut(v, how) {
     const h = v.heading, L = v._t.width / 2 + 0.6, side = -1; let x = v.x + Math.cos(h) * L * side, z = v.z + Math.sin(h) * L * side; if (this.sim.env.inside(x, z)) { x = v.x - Math.cos(h) * L * side; z = v.z - Math.sin(h) * L * side; } const p = this.create(x, z, v.y); p.heading = h; p._aware = true; p._own = v;

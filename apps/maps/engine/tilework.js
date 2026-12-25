@@ -65,11 +65,12 @@ export function buildTile(buf, z, x, y) {
   const named = new Map(), refs = new Map();
   each('roads', q => {
     const p = q.props, c = CLASS[p.kind]; if (c === undefined) { unknown['road:' + p.kind] = 1; return; }
-    const lv = p.tunnel ? -1 : Math.max(0, Math.min(6, p.bridge | 0)), base = lv < 0 ? 10 : 100 + lv * 100, cls = CLASSN[c], w = Math.round((p.w || 0) * 10);
+    const sub = p.sub || ''; const lv = p.tunnel ? -1 : Math.max(0, Math.min(6, p.bridge | 0)), base = lv < 0 ? 10 : 100 + lv * 100, cls = CLASSN[c], w = Math.round((p.w || 0) * 10);
     for (const l of q.geom) {
       if (l.length < 4) continue;
       if (lv < 0) { if (c > 6) continue; seg(base, l, L.tunnelC, 0, 0); seg(base + 1, l, c < 3 ? L.tunnelBig : L.tunnel, 0, 0); }
       else if (c === 8) seg(base + 8, l, L.cycleway, 0, 0); else if (c === 9) seg(base + 8, l, L.steps, 0, 0);
+      else if (sub === 'sidewalk' || sub === 'crosswalk') seg(base + 8, l, L.sidewalk, 0, 0);
       else if (c === 7) { seg(base + 7, l, L.footwayC, 0, 0); seg(base + 8, l, L.footway, 0, 0); }
       else if (c === 10) { seg(base + 40, l, L.railC, 0, 0); seg(base + 41, l, L.rail, 0, 0); }
       else {
@@ -103,14 +104,15 @@ export function buildTile(buf, z, x, y) {
   const pts = (l, f) => each(l, q => { for (const g of q.geom) for (let i = 0; i < g.length; i += 2) if (g[i] >= 0 && g[i + 1] >= 0 && g[i] < E && g[i + 1] < E) f(q.props, g[i], g[i + 1]); });
   pts('places', (p, a, b) => lab.push({ k: 'place', t: p.name, kind: p.kind, rank: p.rank ?? 500, x: a, y: b }));
   pts('pois', (p, a, b) => lab.push({ k: 'poi', t: p.name, cat: p.cat, icon: p.icon, rank: p.rank ?? 900, id: p.id, x: a, y: b }));
-  pts('housenumbers', (p, a, b) => lab.push({ k: 'num', t: String(p.n), rank: 0, x: a, y: b }));
+  // house numbers travel packed: thousands of small objects would cost milliseconds of main-thread cloning
+  const nxy = [], ns = []; pts('housenumbers', (p, a, b) => { nxy.push(a, b); ns.push(p.n); }); lab.sort((a, b) => (a.k === 'poi') - (b.k === 'poi') || (a.k === 'poi' ? a.rank - b.rank : 0));
   const tr = []; pts('trees', (p, a, b) => tr.push(a, b));
   // flatten lines
   const keys = [...buckets.keys()].sort((a, b) => a - b); let total = 0, coast = 0; for (const k of keys) total += buckets.get(k).n;
   const lines = new Int16Array(total); let o = 0; for (const k of keys) { const b = buckets.get(k); lines.set(b.a.subarray(0, b.n), o); o += b.n; if (k < 2) coast = o / 8; }
   const nv = fv.n >> 2, nr = rv.n >> 2;
-  const out = { z, x, y, E, fv: fv.done(), fi: nv < 65536 ? Uint16Array.from(fi) : Uint32Array.from(fi), lines, coast, walls: wl.done(), rv: rv.done(), ri: nr < 65536 ? Uint16Array.from(ri) : Uint32Array.from(ri), trees: Int16Array.from(tr), lab, nb, og, unknown, decodeMs: t1 - t0, buildMs: performance.now() - t1 };
-  out.transfer = [out.fv.buffer, out.fi.buffer, out.lines.buffer, out.walls.buffer, out.rv.buffer, out.ri.buffer, out.trees.buffer, ...(og ? [og.buffer] : []), ...lab.filter(l => l.p).map(l => l.p.buffer)];
+  const out = { z, x, y, E, fv: fv.done(), fi: nv < 65536 ? Uint16Array.from(fi) : Uint32Array.from(fi), lines, coast, walls: wl.done(), rv: rv.done(), ri: nr < 65536 ? Uint16Array.from(ri) : Uint32Array.from(ri), trees: Int16Array.from(tr), lab, nums: ns.length ? { xy: Int16Array.from(nxy), s: ns.join('\n') } : null, nb, og, unknown, decodeMs: t1 - t0, buildMs: performance.now() - t1 };
+  out.transfer = [out.fv.buffer, out.fi.buffer, out.lines.buffer, out.walls.buffer, out.rv.buffer, out.ri.buffer, out.trees.buffer, ...(og ? [og.buffer] : []), ...(out.nums ? [out.nums.xy.buffer] : []), ...lab.filter(l => l.p).map(l => l.p.buffer)];
   return out;
 }
 // centroid, or the middle of the widest horizontal span through it when the centroid falls outside

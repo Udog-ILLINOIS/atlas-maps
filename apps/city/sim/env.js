@@ -24,8 +24,37 @@ export class Env {
   cell(ix, iz) {
     const k = ix * 65536 + iz; let c = this._cells.get(k); if (c && !this.uncached) return c;
     const raw = this.col.query(ix * 32 + 16, iz * 32 + 16, 23), list = [];
-    for (const p of raw) { let q = p._bb ? p : null; if (!q) { let a = 1e9, b = -1e9, d = 1e9, e = -1e9; const s = p.poly; for (let i = 0; i < s.length; i += 2) { if (s[i] < a) a = s[i]; if (s[i] > b) b = s[i]; if (s[i + 1] < d) d = s[i + 1]; if (s[i + 1] > e) e = s[i + 1]; } q = p; try { p._bb = [a, d, b, e]; } catch { q = { poly: s, h: p.h, mh: p.mh, _bb: [a, d, b, e] }; } } if ((q.mh || 0) < 16) list.push(q); }
+    for (const p of raw) { let q = p._bb ? p : null; if (!q) { let a = 1e9, b = -1e9, d = 1e9, e = -1e9; const s = p.poly; for (let i = 0; i < s.length; i += 2) { if (s[i] < a) a = s[i]; if (s[i] > b) b = s[i]; if (s[i + 1] < d) d = s[i + 1]; if (s[i + 1] > e) e = s[i + 1]; } q = p; try { p._bb = [a, d, b, e]; } catch { q = { poly: s, h: p.h, mh: p.mh, _bb: [a, d, b, e] }; } } if ((q.mh || 0) < 16 && !this.spans(q)) list.push(q); }
     if (this._cells.size > 3000) this._cells.clear(); if (this.ready(ix * 32, iz * 32) && this.ready(ix * 32 + 32, iz * 32 + 32)) this._cells.set(k, list); return list;
+  }
+  /** Map data has a few buildings over streets and parapets across ramps. Whatever a driving lane passes through is no obstacle. */
+  spans(q) {
+    if (q._span !== undefined) return q._span; const net = this.sim.net, b = q._bb, C = net?.icell; if (!C) return false; q._span = false; const p = q.poly, g = net.g; if (q.kind === 'parapet') return (q._span = this.pinch(q, net));
+    for (let iz = Math.floor((b[1] - net.iz0) / C); iz <= Math.floor((b[3] - net.iz0) / C); iz++) for (let ix = Math.floor((b[0] - net.ix0) / C); ix <= Math.floor((b[2] - net.ix0) / C); ix++) {
+      const c = iz * net.iw + ix; for (let j = net.cellStart[c]; j < net.cellStart[c + 1]; j++) {
+        const e = net.segE[j]; if (net.cls[e] > 4) continue; const ax = net.segA[j * 4], az = net.segA[j * 4 + 1], bx = net.segA[j * 4 + 2], bz = net.segA[j * 4 + 3]; if (Math.max(ax, bx) < b[0] || Math.min(ax, bx) > b[2] || Math.max(az, bz) < b[1] || Math.min(az, bz) > b[3]) continue;
+        let h = -1; for (let m = 0, k = p.length - 2; m < p.length && h < 0; k = m, m += 2) h = segHit(ax, az, bx, bz, p[k], p[k + 1], p[m], p[m + 1]); if (h < 0) continue; const y = this.height(ax + (bx - ax) * h, az + (bz - az) * h, g.edgeLevel[e]); if (y + 1.5 > (q.mh || 0) && y + 0.3 < q.h) return (q._span = true);
+      }
+    }
+    return false;
+  }
+  /** Does this parapet stand within a car's half width of a lane at its own height (merging ramps, doubled carriageways)? */
+  pinch(q, net) {
+    const p = q.poly, C = net.icell, g = net.g, ax = (p[0] + p[6]) / 2, az = (p[1] + p[7]) / 2, bx = (p[2] + p[4]) / 2, bz = (p[3] + p[5]) / 2, seen = [];
+    for (let iz = Math.floor((q._bb[1] - 12 - net.iz0) / C); iz <= Math.floor((q._bb[3] + 12 - net.iz0) / C); iz++) for (let ix = Math.floor((q._bb[0] - 12 - net.ix0) / C); ix <= Math.floor((q._bb[2] + 12 - net.ix0) / C); ix++) {
+      const c = iz * net.iw + ix; for (let j = net.cellStart[c]; j < net.cellStart[c + 1]; j++) {
+        const e = net.segE[j]; if (net.cls[e] > 6 || seen.includes(e)) continue; seen.push(e);
+        for (const nd of [g.edgeFrom[e], g.edgeTo[e]]) { // long vehicles need the corner of a raised junction clear
+          const x = net.nx[nd], z = net.nz[nd], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1); if (Math.hypot(ax + dx * t - x, az + dz * t - z) > 12) continue; const nb = new Set(); for (let i = g.firstOut[nd]; i < g.firstOut[nd + 1]; i++) if (net.cls[g.outEdges[i]] <= 6) nb.add(g.edgeTo[g.outEdges[i]]); for (let i = net.firstIn[nd]; i < net.firstIn[nd + 1]; i++) if (net.cls[net.inEdges[i]] <= 6) nb.add(g.edgeFrom[net.inEdges[i]]); if (nb.size < 3) continue; const y = this.height(x, z, g.edgeLevel[e]); if (y + 1.5 > (q.mh || 0) && y + 0.3 < q.h) return true;
+        }
+        for (let l = 0, n = net.lanes(e); l < n; l++) { const P = net.lane(e, l); if (this.along(q, P, ax, az, bx, bz, 2.4)) return true; if (net.g.edgeLen[e] > 0) for (const c of net.connectors(P)) if (this.along(q, c, ax, az, bx, bz, c.turn ? 5.5 : 2.6)) return true; }
+      }
+    }
+    return false;
+  }
+  along(q, P, ax, az, bx, bz, r2) {
+    for (let k = 0; k <= 6; k++) { const x = ax + ((bx - ax) * k) / 6, z = az + ((bz - az) * k) / 6; for (let i = 0; i < P.n - 1; i++) { const dx = P.x[i + 1] - P.x[i], dz = P.z[i + 1] - P.z[i], L = dx * dx + dz * dz || 1, t = clamp(((x - P.x[i]) * dx + (z - P.z[i]) * dz) / L, 0, 1), ex = P.x[i] + dx * t - x, ez = P.z[i] + dz * t - z; if (ex * ex + ez * ez > r2) continue; const y = this.height(x + ex, z + ez, P.level); if (y + 1.5 > (q.mh || 0) && y + 0.3 < q.h) return true; } }
+    return false;
   }
   /** Candidate polygons for an entity with x,z; result cached on the entity until it moves 3 m. */
   polysNear(o, r) {

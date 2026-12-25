@@ -43,22 +43,44 @@ export function createNavigator(route, { R = null, offDistance = 40, offFixes = 
   return { update, reroute, setRoute, get route() { return rt; }, get state() { return state; } };
 }
 
-/** Free-drive map matching (no route): Viterbi over candidate edges (Newson & Krumm 2009 style) for a whole trace of
- *  [{lonlat, time?, heading?}]. Returns one {edge, t, lonlat, dist} (or null) per point. */
-export function matchTrace(R, trace, { sigma = 6, radius = 45, k = 8, beta = 6 } = {}) {
-  const g = R.car, T = g.turns, back = [], cands = []; let prev = null;
-  // network distance from (edge,t) to (edge,t), bounded: small forward search over edges
-  const reach = (e, t, lim) => { const D2 = new Map(), q = [[(1 - t) * g.edgeLen[e], e]]; const out = new Map(); while (q.length) { let b = 0; for (let i = 1; i < q.length; i++) if (q[i][0] < q[b][0]) b = i; const [d, x] = q.splice(b, 1)[0]; if (d > lim) continue; for (let i = T.first[x]; i < T.first[x + 1]; i++) { const f = g.stateEdge[T.to[i]]; if (D2.has(f) && D2.get(f) <= d) continue; D2.set(f, d); out.set(f, d); q.push([d + g.edgeLen[f], f]); } } return out; };
-  trace.forEach((p, i) => {
-    const c = []; for (const h of R.snapAll(p.lonlat, { maxDist: radius, k })) for (const d of h.dirs) { let e = h.dist * h.dist / (2 * sigma * sigma); if (p.heading != null) { const b = (h.brg / D + (g.edgeLink[d.edge] & 1 ? 180 : 0) + 720) % 360, t = Math.abs((b - p.heading + 540) % 360 - 180); e += (t / 35) ** 2 / 2; } c.push({ edge: d.edge, t: d.t, lonlat: h.lonlat, dist: h.dist, e, cost: e, from: -1 }); }
-    if (prev && c.length) {
-      const pl = toLocal(...trace[prev.i].lonlat), ql = toLocal(...p.lonlat), air = Math.hypot(pl[0] - ql[0], pl[1] - ql[1]), lim = air * 2 + 80, best = c.map(() => [Infinity, -1]);
-      prev.c.forEach((a, ai) => { if (!(a.cost < Infinity)) return; const r = reach(a.edge, a.t, lim); c.forEach((b, bi) => { let d = Infinity; if (a.edge === b.edge && b.t >= a.t - 12 / g.edgeLen[a.edge]) d = Math.max(0, b.t - a.t) * g.edgeLen[a.edge]; const q = r.get(b.edge); if (q !== undefined) d = Math.min(d, q + b.t * g.edgeLen[b.edge]); if (d > lim) return; const w = a.cost + Math.abs(d - air) / beta; if (w < best[bi][0]) best[bi] = [w, ai]; }); });
-      if (best.some(b => b[0] < Infinity)) c.forEach((b, bi) => { b.cost = best[bi][0] + b.e; b.from = best[bi][1]; }); else c.forEach(b => { b.from = -2; });     // broken chain: restart here
-    }
-    cands.push(c); back.push(prev ? prev.i : -1); if (c.length) prev = { i, c };
+/** Free-drive map matching (no route) for a trace of [{lonlat, time? ms, heading? deg, speed? m/s}].
+ *  Hidden Markov model over positions every ~2 m on the directed road graph (Newson & Krumm 2009, but with positions instead of one projection
+ *  per road): a fix says how far away you are (sigma), the driven speed says how far you moved since the last one. Forward-backward gives the
+ *  probability of every road at every fix, so a fix next to a junction is decided by its neighbours in time, not by its own noise.
+ *  `lag` = later fixes used per fix (Infinity: whole trace; 0: live, no look-ahead).
+ *  Returns one {edge, t, lonlat, dist, p} (or null: no road near) per point; dist = metres from fix to matched position, p = probability of the edge. */
+export function matchTrace(R, trace, { sigma = 5, radius = 45, k = 16, lag = Infinity, step = 2 } = {}) {
+  const g = R.car, T = g.turns, n = trace.length, xy = trace.map(p => toLocal(p.lonlat[0], p.lonlat[1])), bins = new Map(), trees = new Map(), res = new Array(n).fill(null);
+  const tm = trace.map((p, i) => p.time != null ? p.time / 1000 : i);
+  const own = trace.every(p => Number.isFinite(p.speed)), speed = trace.map((p, i) => { if (own) return p.speed; const a = Math.max(0, i - 2), b = Math.min(n - 1, i + 2); return b > a ? Math.hypot(xy[b][0] - xy[a][0], xy[b][1] - xy[a][1]) / Math.max(.1, tm[b] - tm[a]) : 0; });
+  // sample points of an edge: [s, x, y, bearing]
+  const binsOf = e => { let b = bins.get(e); if (b) return b; const G = R.graph.geom(e), cum = [0]; for (let v = 2; v < G.length; v += 2) cum.push(cum.at(-1) + Math.hypot(G[v] - G[v - 2], G[v + 1] - G[v - 1])); const L = cum.at(-1), m = Math.max(1, Math.round(L / step)), len = g.edgeLen[e]; b = []; for (let q = 0, v = 1; q < m; q++) { const f = (q + .5) / m, s = f * L; while (v < cum.length - 1 && cum[v] < s) v++; const h = (s - cum[v - 1]) / (cum[v] - cum[v - 1] || 1), dx = G[2 * v] - G[2 * v - 2], dy = G[2 * v + 1] - G[2 * v - 1]; b.push([f * len, G[2 * v - 2] + dx * h, G[2 * v - 1] + dy * h, Math.atan2(dx, dy) / D]); } bins.set(e, b); return b; };
+  // metres from the end of an edge to the start of every edge ahead, bounded
+  const tree = (e, lim) => { const c = trees.get(e); if (c && c.lim >= lim) return c.out; const q = [[0, e]], out = new Map(); while (q.length) { let b = 0; for (let i = 1; i < q.length; i++) if (q[i][0] < q[b][0]) b = i; const [d, x] = q.splice(b, 1)[0]; if (d > lim) continue; for (let i = T.first[x]; i < T.first[x + 1]; i++) { const f = g.stateEdge[T.to[i]], o = out.get(f); if (o !== undefined && o <= d) continue; out.set(f, d); q.push([d + g.edgeLen[f], f]); } } trees.set(e, { lim, out }); return out; };
+  // per fix: candidate edges, each a run of positions with their likelihood
+  const F = trace.map((p, i) => {
+    const seen = new Set(), E = [], pos = [], w = []; const hits = R.snapAll(p.lonlat, { maxDist: radius, k }); if (!hits.length) return null; const reach = Math.max(4 * sigma, hits[0].dist + 2 * sigma), useH = p.heading != null && !(speed[i] < 1.5);
+    for (const h of hits) if (h.dist <= reach) for (const { edge } of h.dirs) { if (seen.has(edge)) continue; seen.add(edge); const from = pos.length; for (const b of binsOf(edge)) { const d2 = (b[1] - xy[i][0]) ** 2 + (b[2] - xy[i][1]) ** 2; if (d2 > (reach + step) ** 2) continue; let e = d2 / (2 * sigma * sigma); if (useH) { const t = Math.abs(((b[3] - p.heading) % 360 + 540) % 360 - 180); e += Math.min(8, (t / 30) ** 2 / 2); } pos.push(b); w.push(Math.exp(-e)); } if (pos.length > from) E.push({ edge, from, to: pos.length }); }
+    if (!E.length) return null; return { i, E, pos, w, alpha: null, next: null };
   });
-  const res = new Array(trace.length).fill(null); let i = prev ? prev.i : -1, j = -1;
-  while (i >= 0) { const c = cands[i]; if (j < 0) { j = 0; for (let q = 1; q < c.length; q++) if (c[q].cost < c[j].cost) j = q; } const { edge, t, lonlat, dist, from } = c[j]; res[i] = { edge, t, lonlat, dist }; j = from; i = back[i]; }
+  let prev = null; const norm = a => { let s = 0; for (const x of a) s += x; if (!(s > 0)) return false; for (let q = 0; q < a.length; q++) a[q] /= s; return true; };
+  for (const f of F) {
+    if (!f) continue; let ok = false;
+    if (prev) {
+      const gap = tm[f.i] - tm[prev.i], u = (speed[prev.i] + speed[f.i]) / 2 * gap, sd = Math.hypot(1, (own ? .5 : 2) * gap, .3 * (speed[f.i] - speed[prev.i]) * gap), wide = u + 4 * sd + 30, a = new Float64Array(f.w.length), arcs = [];
+      if (gap <= 60) for (const A of prev.E) { const len = g.edgeLen[A.edge], ahead = tree(A.edge, wide); for (const B of f.E) for (const base of [B.edge === A.edge ? -len : null, ahead.get(B.edge)]) { if (base == null) continue; for (let x = A.from; x < A.to; x++) { const c = len - prev.pos[x][0] + base; for (let y = B.from; y < B.to; y++) { const d = c + f.pos[y][0]; if (d < 0) continue; const z = (d - u) / sd, pr = Math.exp(-z * z / 2) + 1e-4 * Math.exp(-Math.abs(d - u) / 15); if (pr < 1e-7) continue; a[y] += prev.alpha[x] * pr; arcs.push(x, y, pr); } } } }
+      for (let q = 0; q < a.length; q++) a[q] *= f.w[q]; ok = norm(a); if (ok) { f.alpha = a; prev.next = { f, arcs }; }
+    }
+    if (!ok) { f.alpha = Float64Array.from(f.w); if (!norm(f.alpha)) f.alpha.fill(1 / f.w.length); }      // first fix, or no way to have driven here: start afresh
+    prev = f;
+  }
+  const backward = (f, beta) => { const { f: q, arcs } = f.next, b = new Float64Array(f.w.length); for (let i = 0; i < arcs.length; i += 3) b[arcs[i]] += arcs[i + 2] * q.w[arcs[i + 1]] * beta[arcs[i + 1]]; norm(b); return b; };
+  const L = F.filter(Boolean); let run = null;
+  for (let q = L.length - 1; q >= 0; q--) {
+    const f = L[q]; let beta; if (lag === Infinity) beta = run = f.next ? backward(f, run) : new Float64Array(f.w.length).fill(1); else { let e = q; while (e - q < lag && L[e].next) e++; beta = new Float64Array(L[e].w.length).fill(1); for (let z = e - 1; z >= q; z--) beta = backward(L[z], beta); }
+    let best = null, all = 0; for (const c of f.E) { let m = 0, s = 0; for (let x = c.from; x < c.to; x++) { const p = f.alpha[x] * beta[x]; m += p; s += p * f.pos[x][0]; } all += m; if (!best || m > best.m) best = { m, s: s / (m || 1), c }; }
+    const P = f.pos; let y = best.c.from; for (let x = y; x < best.c.to; x++) if (Math.abs(P[x][0] - best.s) < Math.abs(P[y][0] - best.s)) y = x;
+    res[f.i] = { edge: best.c.edge, t: Math.min(1, best.s / g.edgeLen[best.c.edge]), lonlat: fromLocal(P[y][1], P[y][2]), dist: Math.hypot(P[y][1] - xy[f.i][0], P[y][2] - xy[f.i][1]), p: all ? best.m / all : 0 };
+  }
   return res;
 }

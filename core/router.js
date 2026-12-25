@@ -1,7 +1,7 @@
 // Routing engine. Car: edge-based Customizable Contraction Hierarchy (turn restrictions + turn costs are exact, live traffic is
 // a re-customization). Walk/bike: node-based CCH over one shared topology. Runs in Node, on the main thread or in a worker.
 import { loadBin, loadJSON } from './load.js';
-import { toLocal, fromLocal } from './geo.js';
+import { toLocal, fromLocal, haversine } from './geo.js';
 import { encode } from './polyline.js';
 import { CCH, INF } from './cch.js';
 import { CLASSES, C, FLAG, readPack, buildCar, buildFoot, footArcs, footWeights, stateArcs, lon, lat, QX, QY, Q } from './roadgraph.js';
@@ -185,7 +185,10 @@ export class Router {
     const ctx = { mode, depart, trafficModel, mult: m?.mult, stops, hits };
     const routes = [this._build(legs, ctx), ...alts.map(a => this._build([a], ctx))];
     summarize(routes);
-    return { routes, ms: now() - t0, simulated: car && !!depart };
+    // where each stop really met the network; a far one (water, an island without a road link) is said aloud instead of silently moved
+    const snaps = hits.map((h, i) => ({ lonlat: h.lonlat, distance_m: haversine(stops[i], h.lonlat) })), what = i => i === 0 ? 'The start' : i === stops.length - 1 ? 'The destination' : `Stop ${i}`;
+    const warnings = snaps.flatMap((s, i) => s.distance_m > 200 ? [{ code: 'FAR_FROM_ROAD', stop: i, distance_m: s.distance_m, text: `${what(i)} is ${Math.round(s.distance_m / 10) * 10} m from the nearest reachable ${car ? 'road' : 'path'}` }] : []);
+    return { routes, ms: now() - t0, simulated: car && !!depart, snaps, warnings };
   }
   // cost only: used by benchmarks, tests and the game when no geometry is needed
   cost(from, to, { mode = 'car' } = {}) { const a = this.snapAll(from, { mode })[0], b = this.snapAll(to, { mode })[0]; if (!a || !b) return Infinity; const r = mode === 'car' ? this._carQuery(this.metric('live'), a.dirs, b.dirs) : this._footQuery(mode, a.dirs, b.dirs); return r ? r.best.cost : Infinity; }

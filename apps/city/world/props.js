@@ -67,7 +67,7 @@ const PROPS = {
   [P.SHELTER]: k => { k.paint(0x6c7174, F.METAL); for (const x of [-1.7, 1.7]) for (const z of [-.6, .6]) k.box(x, 1.25, z, .08, 2.5, .08); k.box(0, 2.55, 0, 3.9, .1, 1.6); k.paint(0x9ed2d4, F.GLASS).box(0, 1.35, .62, 3.3, 1.7, .03); k.paint(0xfff0d0, F.GLOW).box(1.72, 1.35, 0, .06, 1.6, 1.0); k.paint(0x9b6b43).box(-.3, .48, .3, 2.2, .06, .4); },
   [P.CAFE]: k => { PROPS[P.UMBRELLA](k); }, [P.NEWS]: k => { k.paint(0xd04a3a, F.TINT).box(0, .62, 0, .48, .85, .42); k.paint(0x3a3d3f).box(0, .1, 0, .1, .2, .1); k.paint(0x1d2a33, F.GLASS).box(0, .78, -.22, .38, .4, .02); },
   [P.POLE]: k => { k.paint(0x75604a, F.BARK).tube([[0, 0, 0, .17], [0, 11.5, 0, .12]], 7); k.paint(0x6b5642).box(0, 10.7, 0, 2.4, .12, .12); k.paint(0x8d9194, F.METAL).cyl(.32, 8.6, 9.6, 0, .22, .22, 8); k.paint(0x9fb0a8); for (const x of [-1.1, -.4, .5, 1.1]) k.cyl(x, 10.76, 10.98, 0, .05, .04, 5); },
-  [P.BOX]: k => { const C = [[0xb5452f, 0], [0x2a5f8f, 1], [0x3a7d57, 2]]; for (const [c, i] of C) k.paint(c, F.TINT).box(i % 2 * .1, 1.3 + i * 2.62, 0, 2.44, 2.59, 12.2); },
+  [P.BOX]: k => { const C = [[0xffffff, 12], [0xfeffff, 12], [0xfdffff, 12]]; C.forEach(([c, f], i) => { k.paint(c, f).box(0, 1.3 + i * 2.62, 0, 2.44, 2.56, 12.2); k.paint(0x2b2d2f).box(0, 1.3 + i * 2.62, 6.11, .06, 2.4, .04); }); },
   [P.CRANE]: k => { k.paint(0xd9d5cc).box(0, 20, 0, 2, 40, 2); },
   [P.PLANTER]: k => { k.paint(0xcfc9bc).cyl(0, 0, .6, 0, .42, .55, 10); k.paint(0x4f7a35, F.LEAF); rs = 5; for (let i = 0; i < 14; i++) { const a = rnd() * 6.28, r = rnd() * .35, x = Math.cos(a) * r, z = Math.sin(a) * r, h = .45 + rnd() * .5, w = .28, b = k.p.length / 3, c = Math.cos(a), s = Math.sin(a); k.v(x - s * w, .55, z + c * w, c, 1, s, 0, i); k.v(x + s * w, .55, z - c * w, c, 1, s, 1, i); k.v(x + s * w + c * .3, .55 + h, z - c * w + s * .3, c, 1, s, 1, i + 1); k.v(x - s * w + c * .3, .55 + h, z + c * w + s * .3, c, 1, s, 0, i + 1); k.i.push(b, b + 1, b + 2, b, b + 2, b + 3); } },
 };
@@ -85,7 +85,7 @@ void main(){
   float sw=max(aN.w,0.); if(sw>0.){ float g=length(uWind); vec2 wd=uWind/max(g,.01); float ph=iA.x*.11+iA.z*.13; float gu=sin(uTime*1.1+ph)*.5+sin(uTime*2.3+ph*1.7)*.25+.55; float b=sw*sw*g*gu*.16*(1.+p.y*.10); w.xz+=wd*b; int f=int(aC.a+.5); if(f==3||f==4){ float fl=sin(uTime*(3.2+g*2.)+position.x*3.+position.z*4.+ph*5.)*.045*g*sw; w.y+=fl; w.x+=fl*.6; } }
   vP=w; vUV=aUV; vFl=int(aC.a+.5); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);
 #ifndef SHADOW
-  vN=m; vC=aC.rgb/255.; vSt=iB.w; vSd=iB.y; if(vFl==1){ const vec3 T[8]=vec3[8](${TINTS.map(h => `vec3(${[16, 8, 0].map(b => ((h >> b & 255) / 255).toFixed(3))})`).join(',')}); vC=T[int(floor(iB.y*7.99))]; } vC*=vC; if(vFl==3||vFl==4) vC*=.85+.35*fract(iB.y*13.7);
+  vN=m; vC=aC.rgb/255.; vSt=iB.w; vSd=iB.y; if(vFl==1||vFl==12){ const vec3 T[8]=vec3[8](${TINTS.map(h => `vec3(${[16, 8, 0].map(b => ((h >> b & 255) / 255).toFixed(3))})`).join(',')}); int ti=int(floor(iB.y*7.99)); float mu=.82; if(vFl==12){ int L=int(255.5-aC.r); ti=(ti+L*3+int(iA.x*.07+iA.z*.31*float(L)))&7; mu=.55; } vC=mix(vec3(.6),T[ti],vFl==12?.75:1.)*mu; } vC*=vC; if(vFl==3||vFl==4){ vC*=.78+.35*fract(iB.y*13.7); vC=mix(vec3(dot(vC,vec3(.3,.6,.1))),vC,.80)*vec3(1.04,.95,.95); }
 #endif
 }`;
 const CUT = /* glsl */`
@@ -98,16 +98,16 @@ void main(){
   if(vFl==2){ put(fogIt(c*(mix(.35,5.5,on))*mix(1.,iE,on)+c*uAmbSky*.4,P),1.); return; }
   if(vFl>=5&&vFl<=7){ bool a=int(vSt+.5)==vFl-5; float r=smoothstep(1.,.4,length(vUV-.5)); put(fogIt(a?c*c*iE*7.:c*.035*uAmbSky,P),1.); return; }
   float sh=shadow(P,leaf?uSunDir*2.:N)*cloudShade(P);
-  if(leaf){ float sss=pow(clamp(dot(-V,uSunDir)*.5+.5,0.,1.),3.)*.9; if(vFl==3) c*=mix(.72,1.15,vUV.y)*(1.-.35*smoothstep(.06,.0,abs(vUV.x-.5))); float nl=dot(N,uSunDir); vec3 k=c*(uSunCol*sh*(max(nl*.6+.4,0.)*.80+sss*vec3(1.,1.05,.35))+mix(uAmbGnd,uAmbSky,N.y*.5+.5)*(.55+.45*N.y)+localLight(P)*.9); k+=uSunCol*sh*.035*pow(max(dot(N,normalize(V+uSunDir)),0.),18.); if(uWet>.1) k*=.82; put(fogIt(k,P),1.); return; }
-  float rough=.75,spec=.04; vec3 em=vec3(0.); if(vFl==11) c*=.62+.55*nz(vec2(vUV.x*.6,vUV.y*.9+P.y*.35)).r; if(vFl==9) c*=.9; if(vFl==8){ rough=.4; spec=.3; em=mirror(N,P,.35,.25,.6); } if(vFl==10){ c=vec3(.03,.045,.05); em=mirror(N,P,.05,.10,1.); }
+  if(leaf){ float sss=pow(clamp(dot(-V,uSunDir)*.5+.5,0.,1.),3.)*.9; if(vFl==3) c*=mix(.72,1.15,vUV.y)*(1.-.35*smoothstep(.06,.0,abs(vUV.x-.5))); float nl=dot(N,uSunDir); vec3 k=c*(uSunCol*sh*(max(nl*.6+.4,0.)*.80+sss*vec3(.72,.70,.26))+mix(uAmbGnd,uAmbSky,N.y*.5+.5)*(.55+.45*N.y)+localLight(P)*.9); k+=uSunCol*sh*.035*pow(max(dot(N,normalize(V+uSunDir)),0.),18.); if(uWet>.1) k*=.82; put(fogIt(k,P),1.); return; }
+  float rough=.75,spec=.04; vec3 em=vec3(0.); if(vFl==11) c*=.62+.55*nz(vec2(vUV.x*.6,vUV.y*.9+P.y*.35)).r; if(vFl==9) c*=.9; if(vFl==12){ float u=vUV.x*22.,wu=fwidth(u); c*=mix(.86,.72+.28*smoothstep(.2,.45,abs(fract(u)-.5)),smoothstep(1.,.3,wu)); c*=.85+.3*nz(P.xz*.21+P.y*.3).r; } if(vFl==8){ rough=.4; spec=.3; em=mirror(N,P,.35,.25,.6); } if(vFl==10){ c=vec3(.03,.045,.05); em=mirror(N,P,.05,.10,1.); }
   if(uWet>.01&&N.y>.4){ c*=1.-.35*uWet; em+=mirror(N,P,.3,.03,uWet*.6); }
   put(fogIt(lit(c,N,P,rough,spec,1.,sh)+em,P),1.);
 }`;
 /** Draws all props and trees of the loaded cells: per type and LOD one instanced mesh whose list is rebuilt when the view moves. */
 export class PropField {
-  constructor(scene, q) {
-    this.q = q; this.mat = material('prop', VS, FS, { side: THREE.DoubleSide, defines: { SH_TAPS: Math.min(q.taps, 4) } }); this.dep = depthMaterial('prop', VS, { fs: CUT + 'in vec2 vUV;flat in int vFl;void main(){if(leafCut(vFl,vUV,0.))discard;}', side: THREE.DoubleSide });
-    this.group = new THREE.Group(); scene.add(this.group); this.types = []; const add = (kind, tree, build, dist, cast) => { const g = build(new Kit()).geometry(), cap = 64, t = { kind, tree, dist, cast, cap: 0, n: 0, g }; this.grow(t, cap); t.mesh = new THREE.Mesh(g, this.mat); t.mesh.frustumCulled = false; t.mesh.matrixAutoUpdate = false; t.mesh.userData = { cast, depth: this.dep }; t.mesh.visible = false; this.group.add(t.mesh); this.types.push(t); return t; };
+  constructor(scene, q, shadowScene) {
+    this.shadowScene = shadowScene; this.q = q; this.mat = material('prop', VS, FS, { side: THREE.DoubleSide, defines: { SH_TAPS: Math.min(q.taps, 4) } }); this.dep = depthMaterial('prop', VS, { fs: CUT + 'in vec2 vUV;flat in int vFl;void main(){if(leafCut(vFl,vUV,0.))discard;o=vec4(1.);}', side: THREE.DoubleSide });
+    this.group = new THREE.Group(); scene.add(this.group); this.types = []; const add = (kind, tree, build, dist, cast) => { const g = build(new Kit()).geometry(), cap = 64, t = { kind, tree, dist, cast, cap: 0, n: 0, g }; this.grow(t, cap); t.mesh = new THREE.Mesh(g, this.mat); t.mesh.frustumCulled = false; t.mesh.matrixAutoUpdate = false; t.mesh.userData = { cast, depth: this.dep }; t.mesh.visible = false; this.group.add(t.mesh); this.types.push(t); if (cast && shadowScene) { t.sh = new THREE.Mesh(g, this.dep); t.sh.frustumCulled = false; t.sh.matrixAutoUpdate = false; t.sh.visible = false; shadowScene.add(t.sh); } return t; };
     this.tree = TREES.map((l, k) => l.map((f, i) => add(k, true, f, 0, i < 2))); this.prop = {}; for (const k in PROPS) this.prop[k] = add(+k, false, kit => { PROPS[k](kit); return kit; }, 0, ![P.BOLLARD].includes(+k)); this.cells = new Set(); this.sig = new Map();
   }
   grow(t, cap) { t.cap = cap; t.a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); t.b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); t.a.setUsage(THREE.DynamicDrawUsage); t.b.setUsage(THREE.DynamicDrawUsage); t.g.setAttribute('iA', t.a); t.g.setAttribute('iB', t.b); }
@@ -123,7 +123,12 @@ export class PropField {
     }
     let n = 0; for (const t of types) { t.mesh.visible = t.k > 0; t.g.instanceCount = t.k; if (t.k) { t.a.clearUpdateRanges(); t.b.clearUpdateRanges(); t.a.addUpdateRange(0, t.k * 4); t.b.addUpdateRange(0, t.k * 4); t.a.needsUpdate = t.b.needsUpdate = true; } n += t.k; } return n;
   }
-  signal() { return 0; }
+  shadowPass(_, i) { for (const t of this.types) if (t.sh) t.sh.visible = t.k > 0 && (i === 0 || t.tree || t.kind === P.SIGNAL || t.kind === P.BOX || t.kind === P.SHELTER || t.kind === P.UMBRELLA); }
+  signal(x, z, h) { // state of the simulated signal this mast belongs to, or a plausible cycle far from the player
+    let b = null, bd = 1225; for (const s of this.sigs || []) { const d = (s.x - x) ** 2 + (s.z - z) ** 2; if (d < bd && Math.cos(s.heading - h) > .87) { bd = d; b = s; } } if (b) return b.state === 'g' ? 2 : b.state === 'y' ? 1 : 0;
+    const t = ((this.clock || 0) + (Math.cos(2 * h) > 0 ? 0 : 18) + (Math.floor(x / 90) * 7 + Math.floor(z / 90) * 3) % 5) % 36; return t < 14 ? 2 : t < 17 ? 1 : 0;
+  }
+  updateSignals(sigs, clock) { this.sigs = sigs; this.clock = clock; const t = this.prop[P.SIGNAL]; if (!t.k || clock - (this.ls ?? -1) < .1) return; this.ls = clock; const A = t.a.array, B = t.b.array; let ch = false; for (let i = 0; i < t.k; i++) { const s = this.signal(A[i * 4], A[i * 4 + 2], A[i * 4 + 3]); if (B[i * 4 + 3] !== s) { B[i * 4 + 3] = s; ch = true; } } if (ch) t.b.needsUpdate = true; }
 }
 
 // ---------------------------------------------------------------- sign atlas (invented names only)

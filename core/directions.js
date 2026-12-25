@@ -8,10 +8,10 @@ const brg = (p, q) => Math.atan2((q[0] - p[0]) * Math.cos(p[1] / D), q[1] - p[1]
 const modifier = a => { const x = Math.abs(a), s = a > 0 ? 'right' : 'left'; return x < 25 ? 'straight' : x < 55 ? 'slight ' + s : x <= 125 ? s : x < 170 ? 'sharp ' + s : 'uturn'; };
 const TURN = { 'slight left': 'Turn slightly left', 'slight right': 'Turn slightly right', left: 'Turn left', right: 'Turn right', 'sharp left': 'Make a sharp left', 'sharp right': 'Make a sharp right', straight: 'Continue straight', uturn: 'Make a U-turn' };
 
-// cardinal suffix for signed highways, from the direction actually driven
+// cardinal suffix for signed highways, from the direction actually driven (Florida: odd = north-south, even = east-west; 3-digit interstates go by bearing)
 function cardinal(ref, b) {
   const m = /^(?:I|US|FL)-(\d+)/.exec(ref); if (!m) return ''; const n = +m[1], ns = Math.cos(b) >= 0 ? 'N' : 'S', ew = Math.sin(b) >= 0 ? 'E' : 'W';
-  return ' ' + (n < 100 ? (n % 2 ? ns : ew) : Math.abs(Math.cos(b)) > Math.abs(Math.sin(b)) ? ns : ew);
+  return ' ' + (n < 100 || ref[0] === 'F' ? (n % 2 ? ns : ew) : Math.abs(Math.cos(b)) > Math.abs(Math.sin(b)) ? ns : ew);
 }
 export function roadLabel(R, e, b = R.car.bearOut[e]) {
   const g = R.car, n = R.names[g.edgeNameIdx[e]], r = R.names[g.edgeRefIdx[e]];
@@ -54,9 +54,11 @@ export function carSteps(R, p) {
     }
     if (isRound(e)) { cur = key(f) || cur; i++; continue; }
     const o = others(e, f), x = Math.abs(a), st = same(R, e, f), rel = K[f] >= C.service ? o : o.filter(q => K[q] < C.service), straighter = rel.some(q => Math.abs(ang(e, q)) < x - 5 && Math.abs(ang(e, q)) < 50);
+    // still the same road. A motorway name that starts under the same number is held back until the number ends ("I-395" -> "MacArthur Causeway")
+    const onward = () => { if (K[e] !== C.motorway || !g.edgeRefIdx[e]) cur = key(f) || cur; else if (g.edgeRefIdx[f] !== g.edgeRefIdx[e] && key(f) && key(f) !== cur) add(i, 'new name', 'straight', i); };
     if (g.edgeReverse[e] === f || x > 168) add(i, 'uturn', 'uturn', i, {});
-    else if (!o.length || !rel.length && x < 60) { if (st) cur = key(f) || cur; else if (key(f) && key(f) !== cur) add(i, 'new name', 'straight', i); }
-    else if (st) { if (K[f] === C.motorway) cur = key(f) || cur; else if (x >= 50 && (straighter || x > 75) || x > 25 && straighter && key(f) && K[f] > C.motorway && x > 40) add(i, 'turn', modifier(a), i, { stay: !!key(f) }); }
+    else if (!o.length || !rel.length && x < 60) { if (st) onward(); else if (key(f) && key(f) !== cur) add(i, 'new name', 'straight', i); }
+    else if (st) { if (K[f] === C.motorway) onward(); else if (K[e] === C.motorway && key(f) && key(f) !== cur && x < 50) add(i, 'new name', 'straight', i); else if (x >= 50 && (straighter || x > 75) || x > 25 && straighter && key(f) && K[f] > C.motorway && x > 40) add(i, 'turn', modifier(a), i, { stay: !!key(f) }); }
     else if (x < 28 || x < 48 && !straighter) {
       if (K[e] === C.motorway && K[f] === C.motorway) { const h = o.filter(q => K[q] === C.motorway && !isLink(q) && Math.abs(ang(e, q)) < 50); if (h.length && key(f) !== cur) { const s = a > ang(e, h[0]) ? 'right' : 'left'; add(i, 'fork', 'slight ' + s, i, { side: s }); } else if (key(f) && key(f) !== cur) add(i, 'new name', 'straight', i); }
       else if (key(f) && key(f) !== cur) add(i, 'new name', 'straight', i);
@@ -79,13 +81,25 @@ export function carSteps(R, p) {
       if (L < 22 && Math.abs(tot) < 30) { const nm = nameOf(t); ev.splice(k, 2, ...(nm && nm !== before(s) ? [{ ...t, i: s.i, type: 'new name', modifier: 'straight', stay: false }] : [])); k = Math.max(0, k - 1); continue; }
     }
     if (turnish(s) && t.type === 'new name' && L < 45) { const tot = wrap(g.bearOut[E[t.i]] - g.bearIn[E[s.i - 1]]) * D, u = Math.abs(tot) > 150 && nameOf(t) === before(s); ev.splice(k, 2, { ...s, li: t.li, type: u ? 'uturn' : 'turn', modifier: u ? 'uturn' : s.modifier, stay: !u && nameOf(t) === before(s) }); continue; }
+    if (s.type === 'uturn' && !nameOf(s) && t.type === 'new name' && L < 400) { ev.splice(k, 2, { ...s, li: t.li }); continue; }
     if (s.type === 'merge' && t.type === 'new name' && L < 120) { ev.splice(k, 2, { ...s, li: t.li }); continue; }
-    if (s.type === 'fork' && t.type === 'fork' && s.side === t.side && L < 120) { ev.splice(k + 1, 1); continue; }
+    if (s.type === 'fork' && t.type === 'fork' && s.side === t.side && (L < 120 || L < 600 && nameOf(s) && nameOf(s) === nameOf(t))) { ev.splice(k + 1, 1); continue; }
+    // into a side street or driveway, round, and out again: one maneuver for the driver
+    const w = ev[k + 2];
+    if (turnish(s) && t.type === 'uturn' && w && turnish(w) && (!nameOf(s) || gap(s, w) < 150) && gap(s, w) < 600) {
+      const tot = wrap(g.bearOut[E[w.i]] - g.bearIn[E[s.i - 1]]) * D, back = nameOf(w) === before(s) || !nameOf(w);
+      if (Math.abs(tot) > 150 && back) { ev.splice(k, 3, { ...w, i: s.i, type: 'uturn', modifier: 'uturn', stay: false }); continue; }
+      if (Math.abs(tot) > 30 && Math.abs(tot) < 150) { ev.splice(k, 3, { ...w, i: s.i, type: 'turn', modifier: modifier(tot), stay: false }); continue; }
+    }
     if (s.type === 'fork' && t.type === 'merge' && L < 60) { ev.splice(k, 2, { ...s, li: t.li }); continue; }
     k++;
   }
+  for (const s of ev) {   // doubling back onto a road with another name is a sharp turn, not a U-turn
+    const nm = nameOf(s), was = before(s); if (s.type !== 'uturn' || !nm || !was || nm === was || alike(nm, was) || g.edgeReverse[E[s.i - 1]] === E[s.i]) continue;
+    const a = ang(E[s.i - 1], E[s.i]), t = wrap(g.bearOut[E[s.li]] - g.bearIn[E[s.i - 1]]) * D; s.type = 'turn'; s.modifier = 'sharp ' + ((Math.abs(a) > 10 && Math.abs(a) < 170 ? a : t) > 0 ? 'right' : 'left');
+  }
   while (ev.length > 0 && ev.at(-1).type !== 'uturn') { let L = 0; for (let k = ev.at(-1).i; k < n; k++) L += p.segLen[k]; if (L < 12) ev.pop(); else break; }   // no turn announced for the last few metres
-  let head0 = 0; if (ev.length && ev[0].type !== 'uturn' && (() => { let L = 0; for (let k = 0; k < ev[0].i; k++) L += p.segLen[k]; return L < 8; })()) { head0 = ev[0].i; ev.shift(); }   // starting at a corner: just head along the first street
+  let head0 = 0; if (ev.length && ev[0].type !== 'uturn' && (() => { let L = 0; for (let k = 0; k < ev[0].i; k++) L += p.segLen[k]; return L < (ev[0].type === 'new name' ? 30 : 8); })()) { head0 = ev[0].i; ev.shift(); }   // starting at a corner: just head along the first street
   // same road as the step before: "to stay on", or nothing to say at all
   for (let k = 0, road = key(E[head0]) || 0; k < ev.length; k++) { const s = ev[k], nm = nameOf(s); if (nm && nm === road && s.type === 'new name') { ev.splice(k--, 1); continue; } if (nm && nm === road && s.type === 'turn') s.stay = true; if (s.li == null || s.type === 'off ramp' && !nm) { let L = 0; for (let q = s.i; q < n && L < 1500 && s.type === 'off ramp'; L += p.segLen[q++]) if (key(E[q])) { s.li = q; break; } } road = s.type === 'on ramp' || s.type === 'off ramp' || s.type === 'fork' ? 0 : nm || road; }
   // ---- text ----
@@ -97,7 +111,7 @@ export function carSteps(R, p) {
   mk(0, 0, N ? ev[0].i : n, { type: p.leg ? 'continue' : 'depart', modifier: compass(b0), name: l0, ref: refOf(first), text: `${p.leg ? 'Continue' : 'Head'} ${compass(b0)}${l0 ? ' on ' + l0 : ''}${nx && nx !== l0 ? ' toward ' + nx : ''}` });
   ev.forEach((s, k) => {
     const nm = lab(s), on = nm ? ' onto ' + nm : '', to = k + 1 < N ? ev[k + 1].i : n; let text;
-    if (s.type === 'roundabout') text = !s.exit ? 'Enter the roundabout' : `At the roundabout, take the ${ord(s.exit)} exit${s.stay ? ` and stay on ${nm}` : on}`;
+    if (s.type === 'roundabout') text = !s.exit ? 'Enter the roundabout' : `At the ${ev[k - 1]?.type === 'roundabout' && steps.at(-1).distance_m < 1000 ? 'next ' : ''}roundabout, take the ${ord(s.exit)} exit${s.stay ? ` and stay on ${nm}` : on}`;
     else if (s.type === 'off ramp') text = `Take the exit${s.side === 'left' ? ' on the left' : ''}${nm ? ' toward ' + nm : ''}`;
     else if (s.type === 'on ramp') text = `Take the ramp${s.side === 'left' && s.modifier === 'slight left' ? ' on the left' : ''}${on}`;
     else if (s.type === 'fork') text = `Keep ${s.side}${s.li != null && !isLink(E[s.i]) ? ` to continue on ${nm}` : ` at the fork${nm ? ' toward ' + nm : ''}`}`;
@@ -105,6 +119,7 @@ export function carSteps(R, p) {
     else if (s.type === 'new name') text = `Continue${on}`;
     else if (s.type === 'uturn') text = `Make a U-turn${nm ? (nameOf(s) === before(s) ? ' to stay on ' : ' onto ') + nm : ''}`;
     else text = TURN[s.modifier] + (s.stay && nm ? ` to stay on ${nm}` : on);
+    if (s.type === 'fork' && text === steps.at(-1).instruction) text = text.replace(/ at the fork/, ' again at the next fork');   // two real decisions with the same answer
     mk(k + 1, s.i, to, { ...s, name: nm, ref: refOf(s.li), text });
   });
   arrive(p, steps, n); return steps;

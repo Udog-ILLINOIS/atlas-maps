@@ -23,8 +23,8 @@ export class Hud {
         $.pur = h('div', { class: 'pursuit', hidden: true, role: 'status' }, h('div', { class: 'lamps' }, this.lamps), $.pst = h('div', { class: 'pstate shade' }), $.ptm = h('div', { class: 'ptime', hidden: true }, $.pti = h('i')), $.kn = h('div', { class: 'known' }, this.flagEls))),
       $.chart = h('div', { class: 'chart' },
         $.guide = h('div', { class: 'guide', hidden: true }, $.gI = h('span'), h('div', {}, $.gD = h('b'), $.gN = h('span'))),
-        h('div', { class: 'mm' }, this.mm), $.vit = h('div', { class: 'vit' }, h('div', { class: 'hp', role: 'meter', 'aria-label': 'Health' }, $.hp = h('i')), $.arB = h('div', { class: 'ar', role: 'meter', 'aria-label': 'Armor' }, $.ar = h('i'))),
-        $.place = h('div', { class: 'place shade' }, $.st = h('div', { class: 'st' }), $.hd = h('div', { class: 'hd' }))),
+        h('div', { class: 'mm' }, this.mm, $.place = h('div', { class: 'place' }, $.st = h('div', { class: 'st' }), $.hd = h('div', { class: 'hd' }))), $.vit = h('div', { class: 'vit' }, h('div', { class: 'hp', role: 'meter', 'aria-label': 'Health' }, $.hp = h('i')), $.arB = h('div', { class: 'ar', role: 'meter', 'aria-label': 'Armor' }, $.ar = h('i'))),
+        ),
       $.speed = h('div', { class: 'speed shade', hidden: true }, h('div', {}, $.sv = h('span', { class: 'v num' }), $.su = h('span', { class: 'u' })), $.tach = h('div', { class: 'tach' }, $.ti = h('i')), $.sn = h('div', { class: 'n' })),
       $.low = h('div', { class: 'low' }, $.prompt = h('div', { class: 'prompt', hidden: true }), $.sub = h('div', { class: 'sub', hidden: true })),
       $.cross = h('div', { class: 'cross', hidden: true }, h('i'), h('i'), h('i'), h('i'), h('span', { class: 'hit' }, icon('close'))),
@@ -37,7 +37,7 @@ export class Hud {
   show(e, on) { this.set('v_' + e, on, v => { this.e[e].hidden = !v; }); }
   text(e, t) { this.set('t_' + e, t, v => { this.e[e].textContent = v; }); }
   scaleX(e, v) { v = Math.round(Math.max(0, Math.min(1, v)) * 200) / 200; this.set('s_' + e, v, x => { this.e[e].style.transform = `scaleX(${x})`; }); }
-  key(act, dev) { return dev === 'pad' ? PAD[act] || act : KEY((settings.keys[act] || ['?'])[0]); }
+  key(act, dev) { return dev === 'pad' ? PAD[act] || act : act === 'aim' ? 'Right mouse' : KEY((settings.keys[act] || ['?'])[0]); }
   toast(t, ms = 3200) { if (this.toasts.at(-1)?.t === t) return; this.toasts.push({ t, ms }); if (this.toasts.length > 4) this.toasts.splice(1, 1); }
   say(who, text, dur) { this.subs.push({ who, text, dur: dur || Math.max(1.8, 0.9 + text.length * 0.055) }); if (this.subs.length > 6) this.subs.shift(); }
   clearSay() { this.subs.length = 0; }
@@ -64,14 +64,14 @@ export class Hud {
     // car
     this.show('speed', v.inCar); if (v.inCar) { this.text('sv', Math.round(Math.abs(v.speed) * (settings.units === 'kmh' ? 3.6 : 2.23694))); this.text('su', settings.units === 'kmh' ? 'km/h' : 'mph'); this.scaleX('ti', v.rpm); this.set('red', v.rpm > 0.9, on => e.tach.classList.toggle('red', on)); this.text('sn', v.carLine || ''); }
     // place
-    this.text('st', shortStreet(v.street)); this.text('hd', v.hood || '');
+    this.text('st', shortStreet(v.street) || v.hood || ''); this.text('hd', v.street ? v.hood || '' : ''); this.show('place', !!(v.street || v.hood));
     // next turn
-    const g = settings.turnHints && v.nav, n = g?.next; this.show('guide', !!g);
+    const g = settings.turnHints && v.nav && v.nav.left > (v.inCar ? 25 : 60) ? v.nav : null, n = g?.next; this.show('guide', !!g);
     if (g) { this.set('gi', n ? turnIcon(n) : 't_straight', x => e.gI.replaceChildren(icon(x))); this.text('gD', fmtDist(n ? n.in : g.left, settings.units)); this.text('gN', n ? (n.type?.includes('arrive') ? 'Your stop' : shortStreet(n.name || n.ref) || 'Turn') : 'To your stop'); }
     this.set('nog', !g, on => e.obj.classList.toggle('nog', on));
     // objective, prompt, subtitle, toast
     const o = v.objective; this.show('obj', !!o); if (o) { this.text('objT', o.title || ''); this.text('objP', o.text || ''); this.text('objM', o.timer || ''); }
-    this.set('pr', v.prompt ? v.prompt.act + '|' + v.prompt.text + '|' + v.dev : '', s => { e.prompt.hidden = !s; if (s) e.prompt.replaceChildren(v.dev === 'touch' ? icon(v.prompt.act === 'enter' ? 'enter' : 'hand') : h('kbd', {}, this.key(v.prompt.act, v.dev)), v.prompt.text); });
+    this.set('pr', v.prompt ? v.prompt.act + '|' + v.prompt.text + '|' + v.dev : '', s => { e.prompt.hidden = !s; if (s) e.prompt.replaceChildren(v.dev === 'touch' ? icon(v.prompt.act === 'enter' ? 'enter' : v.prompt.act === 'aim' ? 'aim' : 'hand') : h('kbd', {}, this.key(v.prompt.act, v.dev)), v.prompt.text); });
     const s = this.subs[0]; if (s) { s.dur -= dt; if (s.dur <= 0) this.subs.shift(); }
     this.set('sb', settings.subtitles && this.subs[0] || null, q => { e.sub.hidden = !q; if (q) e.sub.replaceChildren(...(q.who ? [h('b', {}, q.who), ' '] : []), q.text); });
     const t = this.toasts[0]; if (t) { if (!t.on) { t.on = 1; e.toast.textContent = t.t; e.toast.style.opacity = 1; } t.ms -= dt * 1000; if (t.ms <= 0) { this.toasts.shift(); if (!this.toasts.length) e.toast.style.opacity = 0; } }

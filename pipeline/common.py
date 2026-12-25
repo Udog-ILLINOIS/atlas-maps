@@ -90,6 +90,37 @@ def key(s):
     n=norm(s); k=re.sub(r"\s+"," ",CORP.sub(" ",n)).strip(); return k or n
 OSMCAT={"international_airport":"airport","regional_airport":"airport","airport":"airport","seaplane_airport":"airport","hotel":"hotel","hospital":"hospital","school":"school","university":"university","college":"university","stadium":"stadium","park":"park","golf_course":"sports","marina":"marina","nature_reserve":"park","library":"library","church":"worship","cathedral":"worship","synagogue":"worship","temple":"worship","religious":"worship","retail":"shop","theme_park":"attraction","cemetery":"attraction","fire_station":"fire","post_office":"post","government":"government","train_station":"transit","playground":"park","dog_park":"park","beach":"beach","plaza":"attraction","railway_station":"transit","subway_station":"transit","ferry_terminal":"transit","bus_station":"transit","museum":"museum"}
 
+# Leaf types whose parent category would mislead ("gym" -> fishing charter, "attraction" -> condominium listed as a historic site)
+SUBCAT={"fishing_charter":"sports","fishing_area":"sports","miniature_golf_course":"sports","swimming_pool":"sports","tennis_court":"sports","golf_course":"sports","soccer_field":"sports","race_track":"sports","tobacco_shop":"shop","vitamin_and_supplement_store":"shop","money_transfer_service":"finance",
+ "heliport":"travel","limo_service":"travel","taxi_service":"travel","truck_stop":"travel","car_sharing":"carrental","psychic_advising":"office","ticket_office_or_booth":"office","garbage_collection_service":"home",
+ "social_or_community_service":"office","charity_organization":"office","youth_organization":"office","senior_citizen_service":"office","labor_union":"office","social_and_human_service":"office"}
+SIGHT=re.compile(r"\b(museum|monument|memorial|historic|lighthouse|fort|statue|ruins?|walls?|mural|landmark|sign|villa|castle|mansion|garden|gardens|bridge|causeway|tower museum|freedom tower|plaza|park|district|market|theat(er|re)|house museum|barnacle|observatory|cemetery|church|temple|station|pier|island|stadium)\b")
+HOMEY=re.compile(r"\b(condos?|condominiums?|apartments?|lofts?|residences?|association|towers?|villas|suites|homes|assoc|hoa|rentals?)\b")
+SHOREPLACE=re.compile(r"\b(miami beach|south beach|sobe|mid beach|north beach)\b")
+STATIONY=re.compile(r"\b(station|terminal|stop|metromover|metrorail|tri rail|trirail|port|ferry|bus|central|depot)\b")
+def refine(p,osm=False):
+    """Second opinion on category from the leaf type and the name; returns None to drop the listing."""
+    n=norm(p["name"]); cat=p["cat"]; sub=p["sub"] or ""
+    if sub=="money_transfer_service" and not re.search(r"western union|money|envios|cash|remit|transfer|exchange|ria\b|moneygram",n): sub=""   # supermarkets with a counter
+    if re.search(r"\bde c ?v\b|\bs de r ?l\b",n): return None                                   # foreign companies geocoded to a mail address
+    cat=SUBCAT.get(sub,cat) if cat not in("pharmacy","coffee") or sub in("fishing_charter",) else cat
+    if cat=="attraction" and sub=="historic_site" and (HOMEY.search(n) or not SIGHT.search(n)): cat="realestate"
+    if cat=="attraction" and HOMEY.search(n) and re.search(r"\b(condo|condos|condominiums?|apartments?|association|hoa)\b",n): cat="realestate"
+    if sub=="zoo" and not osm and not re.search(r"zoo|jungle|aquarium|wildlife|animal|safari|parrot|monkey|bird",n): cat="office"; p["sub"]="corporate_or_business_office"
+    if cat=="airport" and not osm:
+        other=re.search(r"lauderdale|laguardia|heathrow|\bjfk\b|toronto|cancun|punta cana|sangster|montego|orlando|flight",n)
+        if other: return None
+        if sub=="airport": cat="travel"                                                         # airlines, lounges, gates and duplicates tagged "airport"
+        elif sub=="airport_terminal" and not re.search(r"terminal|concourse",n): cat="travel"
+    if cat in("hotel","beach","attraction") and not osm and not (p.get("addr") or "").strip() and SHOREPLACE.search(n) and p["x"]<-80.155: return None   # says Miami Beach, pinned on the mainland
+    return cat
+OSMSUB=[("entertainment",r"museum","museum"),("entertainment",r"casino","nightlife"),("entertainment",r"theat|perform|concert|opera","theatre"),("entertainment",r"","attraction"),("civic",r"police","police"),("civic",r"fire","fire"),("civic",r"city hall|court","government"),("office",r"city hall","government"),("garden",r"","park"),("charging_station",r"","charging"),("medical",r"medical center|hospital","hospital"),("clinic",r"medical center|cancer center","hospital")]
+def osm_cat(o):
+    if o["cls"] in OSMCAT: return OSMCAT[o["cls"]]
+    if o["cls"] is None: return "theatre" if re.search(r"convention center",norm(o["name"])) else None
+    for c,rx,k in OSMSUB:
+        if o["cls"]==c and re.search(rx,norm(o["name"])): return k
+
 def osm_named():
     """Named OSM features: their presence is the best open signal for 'people consider this a place'."""
     out=[]
@@ -98,6 +129,26 @@ def osm_named():
             g=shapely.from_wkb(bytes(r["wkb"])); p=shapely.point_on_surface(g) if not g.is_empty else g
             if p.is_empty: continue
             out.append(dict(id=r["id"],name=r["name"],cls=r["class"] or r["subtype"],geom=g,x=p.x,y=p.y,area=g.area*1.11e5*1e5))
+    return out
+
+# is_under_construction on a road that OSM keeps open (construction=widening etc., see 04_construction.py) is not a closure
+OPEN={}
+for v in json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)),"construction_open.json")))["ways"].values():
+    for i,a,b in v["where"]: OPEN.setdefault(i,[]).append((a,b))
+def reopen(i,flags):
+    for f in flags or []:
+        a,b=f.get('between') or (0,1); probe=[a+(b-a)*k/20 for k in range(1,20)]     # the whole span must be open
+        if 'is_under_construction' in (f['values'] or []) and all(any(p<=m<=q for p,q in OPEN.get(i,())) for m in probe): f['values']=[v for v in f['values'] if v!='is_under_construction']
+    return flags
+
+NOTPLACE=re.compile(r"Mobile Home|Trailer|^(HMS Bounty|Torch of Friendship|The Rock)$")   # GNIS lists these as populated places; nobody calls them neighbourhoods
+
+def place_points():
+    """Neighbourhood label points. Overture's division point for Coconut Grove sits 2.5 km away inside Coral Gables; the median of places whose own address says so is used instead when it is > 1 km off."""
+    out={}
+    for r in rows("select name,x,y from {division} where subtype='neighborhood' and name is not null"):
+        q=rows(f"select median(x) x,median(y) y,count(*) n from (select x,y,unnest(addresses) a from {{place}}) where lower(a.locality)='{r['name'].lower().replace(chr(39),chr(39)*2)}'")[0]
+        if q["n"]>=30 and math.hypot((q["x"]-r["x"])*100200,(q["y"]-r["y"])*111200)>1000: out[r["name"]]=(q["x"],q["y"])
     return out
 
 def load_pois():
@@ -128,14 +179,25 @@ def load_pois():
     for a,b in zip(pi,oi):
         if like(P[a]["key"],ok[b]): best[b].append(a)
     for b,L in best.items():
-        o=O[b]; want=OSMCAT.get(o["cls"])
+        o=O[b]; want=osm_cat(o)
         a=max(L,key=lambda a:(P[a]["key"]==ok[b],P[a]["cat"]==want,P[a]["conf"]))
         if P[a]["cat"]=="beach" and want not in("beach","park"): continue
         P[a]["osm"]=max(P[a]["osm"],o["area"],1); used.add(b)
         if want and P[a]["cat"] in ("office","attraction","travel","realestate"): P[a]["cat"]=want
     for b,o in enumerate(O):
-        if b in used or o["cls"] not in OSMCAT or not(W<=o["x"]<=E and S<=o["y"]<=N) or len(norm(o["name"]))<3: continue
-        P.append(dict(id=hid(o["id"]),name=o["name"],cat=OSMCAT[o["cls"]],sub=o["cls"],conf=.9,web=None,tel=None,addr=None,city=None,x=o["x"],y=o["y"],osm=max(1,o["area"]),key=ok[b]))
+        if b in used or osm_cat(o) is None or not(W<=o["x"]<=E and S<=o["y"]<=N) or len(norm(o["name"]))<3: continue
+        P.append(dict(id=hid(o["id"]),name=o["name"],cat=osm_cat(o),sub=o["cls"] or "convention_center",conf=.9,web=None,tel=None,addr=None,city=None,x=o["x"],y=o["y"],osm=max(1,o["area"]),key=ok[b]))
+    # category second opinion; beaches must be at a mapped beach; stations say so ("Bayfront Park" the park, "Bayfront Park Station" the stop)
+    sand=STRtree([shapely.from_wkb(bytes(r["wkb"])) for t in("land_use","land") for r in rows(f"select wkb from {{{t}}} where class in('beach','sand')")])
+    Q=[]
+    for p in P:
+        p["cat"]=refine(p,bool(p["osm"]))
+        if p["cat"] is None: continue
+        if p["cat"]=="beach":
+            if not len(sand.query(shapely.Point(p["x"],p["y"]),predicate="dwithin",distance=.0025)) or re.search(r"real estate|media|movers|swimwear|condo|apartment|vacation|rental|flyboard|\bclub\b|\blady\b",norm(p["name"])): p["cat"]="travel" if not p["osm"] else "park"
+        if p["cat"]=="transit" and (p["sub"] or "") in("train_station","railway_station","subway_station","bus_station","metro_station","light_rail_and_subway_station") and not STATIONY.search(norm(p["name"])): p["name"]+=" Station"; p["key"]=key(p["name"])
+        Q.append(p)
+    P=Q
     # base score
     stack=Counter((round(p["x"],5),round(p["y"],5)) for p in P)
     chain=Counter(p["key"] for p in P)
@@ -167,6 +229,11 @@ def load_pois():
         k=(p["key"],p["cat"])
         if p["cat"] in("airport","stadium","museum","mall","hospital","marina","park") and k in first and " " in p["key"]: p["drop"]=1
         elif p["osm"]: first.setdefault(k,p)
+        # a listing without address whose name matches an addressed or mapped one of the same kind a few km away is that place, pinned badly
+        elif p["cat"] in("hotel","airport","hospital","museum","stadium") and not p["osm"] and not (p["addr"] or "").strip() and len(p["key"].split())>1:
+            for q in keep:
+                if q is p or q["cat"]!=p["cat"] or q.get("drop") or not(q["osm"] or (q["addr"] or "").strip()) or not like(p["key"],q["key"]): continue
+                if 150<math.hypot((p["x"]-q["x"])*100200,(p["y"]-q["y"])*111200)<8000: p["drop"]=1; break
     keep=[p for p in keep if not p.get("drop")]
     # landmark signal: how many OTHER nearby places carry this name inside theirs ("loanDepot park Sales HQ")
     g2=defaultdict(list)
@@ -187,7 +254,8 @@ def load_pois():
     for p in sorted(keep,key=lambda p:p["rank"]):
         while p["id"] in seen: p["id"]=(p["id"]+1)&0xffffffff
         seen.add(p["id"]); res.append(p)
-    json.dump(res,open(cache,"w")); return res
+    with open(cache+".tmp","w") as f: json.dump(res,f)
+    os.replace(cache+".tmp",cache); return res
 if __name__=="__main__":
     P=load_pois(); print(len(P)); print(Counter(p["cat"] for p in P).most_common())
     for p in P[:90]: print(p["rank"],p["cat"],p["name"],p.get("men"),int(p["osm"]))

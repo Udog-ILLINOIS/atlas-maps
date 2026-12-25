@@ -30,7 +30,7 @@ export class Traffic {
   /** rail → rigid body */
   knock(v) { const n = v._npc; v._mode = LOOSE; if (!n || n.state !== 'rail') return; this.leave(n); this.release(n); n.state = 'loose'; n.stun = this.sim.rng.range(0.8, 2.2); n.drv = null; n.stuck = 0; v._sleep = 0; v._surfT = 0; v.w = 0; v._cx = 1e9; v._gy = v.y; }
 
-  w(c) { return EDGE_WEIGHT[this.net.cls[c.to.edge]] * (c.turn === 0 ? 2.2 : c.turn === 2 ? 0.05 : 1) * (this.net.next(c.to.edge).length ? 1 : 0.02); }
+  w(c) { return (c.step ? 0.004 : 1) * EDGE_WEIGHT[this.net.cls[c.to.edge]] * (c.turn === 0 ? 2.2 : c.turn === 2 ? 0.05 : 1) * (this.net.next(c.to.edge).length ? 1 : 0.02); }
   extend(n) { // keep a planned chain of connectors covering the braking distance
     let last = n.q.length ? n.q[n.q.length - 1].to : n.path.kind === 1 ? n.path.to : n.path, len = n.path.len - n.s; for (let i = 0; i < n.q.length; i++) len += n.q[i].len + n.q[i].to.len;
     while (n.q.length < 6 && len < 90) {
@@ -51,6 +51,7 @@ export class Traffic {
     let p = n.path, d = -n.s, i = 0, k = p.cars.indexOf(n) + 1, best = 1e9; _lead.npc = null;
     if (p.kind === 1) best = this.fork(n, p, d, n.s, best);
     else if (n.old && Math.abs(n.lat) > 0.9 && n.old.edge === p.edge) { const L = n.old.cars; for (let j = 0; j < L.length; j++) if (L[j].s > n.s) { const o = L[j], g = d + o.s - (o.len - o.ov) - n.ov; best = g; this.setLead(n, o, d); break; } } // still half in the lane we are leaving
+    if (p.kind === 0) { const A = this.net._lanes[p.edge]; for (let l = p.lane - 1; l <= p.lane + 1; l += 2) { const q = A[l]; if (q) for (let j = 0; j < q.cars.length; j++) { const o = q.cars[j]; if (o.old !== p || o.s <= n.s || Math.abs(o.lat) < 0.8) continue; const g = d + o.s - (o.len - o.ov) - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } } } // someone still pulling out of our lane
     for (;;) {
       if (k < p.cars.length) { const o = p.cars[k]; if (d + o.s - (o.len - o.ov) - n.ov < best) this.setLead(n, o, d); return true; }
       if (best < 1e9) return true; if (p.kind === 0 && n.q[i] && p.next) best = this.fork(n, n.q[i], d + p.len, -1, best);
@@ -148,7 +149,7 @@ export class Traffic {
       else if (s < 40 && this.feeding(q)) continue;
       if (mine < -2.5) continue; const gain = mine - cur + 0.15 * Math.min(0, theirs); if (gain > best) { best = gain; bl = q; bf = theirs; }
     }
-    if (!bl) return; this.stats.laneChanges++; this.stats.maxFollowerBrake = Math.max(this.stats.maxFollowerBrake, -bf); const d = bl.lane - p.lane, s = (n.s / p.len) * bl.len; this.leave(n); n.old = p; n.path = bl; n.s = s; n.seg = 0; n.lat = -d * LANE_W; n.latT = 0; n.q.length = 0; this.insert(n); this.extend(n); n.v.indicator = d; n.laneT = 2.5;
+    if (!bl) return; this.stats.laneChanges++; this.stats.maxFollowerBrake = Math.max(this.stats.maxFollowerBrake, -bf); const d = bl.lane - p.lane, s = (n.s / p.len) * bl.len; this.leave(n); n.old = p; n.path = bl; n.s = s; n.seg = 0; n.lat = this.net.laneOffset(p.edge, p.lane) - this.net.laneOffset(p.edge, bl.lane); n.latT = 0; n.q.length = 0; this.insert(n); this.extend(n); n.v.indicator = d; n.laneT = 2.5;
   }
   feeding(q) { // is a car on a connector that ends in lane q?
     const net = this.net, u = net.g.edgeFrom[q.edge]; for (let i = net.firstIn[u]; i < net.firstIn[u + 1]; i++) { const ls = net._lanes[net.inEdges[i]]; if (ls) for (let l = 0; l < ls.length; l++) { const nx = ls[l]?.next; if (nx) for (let k = 0; k < nx.length; k++) if (nx[k].to === q && nx[k].resv > 0) return true; } } return false;
@@ -182,9 +183,9 @@ export class Traffic {
   looseThink(n, dt) {
     const v = n.v, sim = this.sim, net = this.net; if (n.stun > 0) { n.stun -= dt; v._thr = 0; v._brk = Math.abs(v.speed) > 0.4 ? 0.8 : 0; v._str = 0; v._stay = true; return; } v._stay = false;
     if (v._limp && v.health < v.maxHealth * 0.12) { this.bail(n, 'flee'); return; }
-    if (!n.drv) { if (!net.nearest(v.x, v.z, 40, _n, v.heading, 5)) { v._brk = 1; v._stay = true; n.stuck += dt; return; } n.plan.length = 0; n.plan.push(_n.edge); for (let i = 0; i < 4; i++) { const nx = net.next(n.plan[n.plan.length - 1]); if (nx.length) n.plan.push(nx[sim.rng.int(nx.length)]); } n.drv = resetDrive(null); net.lanePoints(n.plan, n.drv.pts); }
+    if (!n.drv) { if (!net.nearest(v.x, v.z, 40, _n, v.heading, 5, null, v.y)) { v._brk = 1; v._stay = true; n.stuck += dt; return; } n.plan.length = 0; n.plan.push(_n.edge); for (let i = 0; i < 4; i++) { const nx = net.next(n.plan[n.plan.length - 1]); if (nx.length) n.plan.push(nx[sim.rng.int(nx.length)]); } n.drv = resetDrive(null); net.lanePoints(n.plan, n.drv.pts); }
     const left = drivePath(sim, v, n.drv, 9, dt); if (Math.abs(v.speed) < 0.6) n.stuck += dt; else n.stuck = Math.max(0, n.stuck - dt * 0.5); if (left < 6) n.drv = null;
-    if ((n.rjT -= dt) < 0) { n.rjT = 0.25; if (v.speed > 1.5 && net.nearest(v.x, v.z, 14, _n, v.heading, 6)) { const e = _n.edge; for (let l = 0; l < net.lanes(e); l++) if (this.rejoin(n, net.lane(e, l))) break; } }
+    if ((n.rjT -= dt) < 0) { n.rjT = 0.25; if (v.speed > 1.5 && net.nearest(v.x, v.z, 14, _n, v.heading, 6, null, v.y)) { const e = _n.edge; for (let l = 0; l < net.lanes(e); l++) if (this.rejoin(n, net.lane(e, l))) break; } }
   }
   rejoin(n, p) {
     const v = n.v, sh = Math.sin(v.heading), ch = Math.cos(v.heading), hx = v.x + sh * v._t.a, hz = v.z - ch * v._t.a; let bs = -1, bd = 1.1; _p.seg = 0; for (let s = 0; s < p.len; s += 1) { p.at(s, _p); const d = dist(_p.px, _p.pz, hx, hz); if (d < bd) { bd = d; bs = s; } } if (bs < 0) return false; p.at(bs, _p); if (Math.abs(wrap(_p.ph - v.heading)) > 0.3) return false; for (const m of p.cars) if (Math.abs(m.s - bs) < (m.len + n.len) / 2 + 3) return false;
@@ -194,7 +195,7 @@ export class Traffic {
   rage(n) { this.stats.rage++; n.mood = 'rage'; this.sim.emit('roadRage', { x: n.v.x, y: n.v.y, z: n.v.z, vehicle: n.id }); if (n.state === 'rail') this.knock(n.v); return this.bail(n, 'rage'); }
   /** The player hit an NPC car with velocity change dv. */
   bumped(v, by, dv) {
-    const n = v._npc, sim = this.sim; if (!n || n.reacted > sim.t - 6) return; n.reacted = sim.t; const r = sim.rng.next(); if (dv > 3) sim.police.crime('hitrun', v.x, v.z, dv);
+    const n = v._npc, sim = this.sim; if (!n || n.reacted > sim.t - 6) return; n.reacted = sim.t; const r = sim.rng.next(); if (dv > 5) sim.police.crime('hitrun', v.x, v.z, dv);
     if (dv > 7) this.bail(n, 'flee'); else if (n.temper > 0.6 && r < 0.75) this.rage(n); else if (r < 0.5) { n.stun = 0.4; this.panic(n); }
   }
   panic(n) { n.mood = 'panic'; n.moodT = 14; }

@@ -1,0 +1,47 @@
+{
+"source": "OpenStreetMap contributors, ODbL",
+"ways": {
+"1255043262": {
+"highway": "motorway",
+"construction": "widening",
+"ref": "I 395",
+"name": null,
+"edited": "2026-08-02",
+"where": [
+[
+"97603a89-8564-4220-a472-112a23a6dca7",
+0.356529537,
+0.666895291
+]
+]
+},
+"38840372": {
+"highway": "motorway",
+"construction": "widening",
+"ref": "I 395",
+"name": null,
+"edited": "2026-08-02",
+"where": [
+[
+"97603a89-8564-4220-a472-112a23a6dca7",
+0.194608798,
+0.253930262
+]
+]
+},
+"424087163": {
+"highway": "motorway",
+"construction": "widening",
+"ref": "I 395",
+"name": null,
+"edited": "2026-08-02",
+"where": [
+[
+"97603a89-8564-4220-a472-112a23a6dca7",
+0.0,
+0.194608798
+]
+]
+}
+}
+}

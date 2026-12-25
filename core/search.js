@@ -28,22 +28,35 @@ export function streetTokens(input) {
     if (DIR[o[i]] && (i === 0 || i === o.length - 1) && o.length > 1) o[i] = DIR[o[i]];
     else if (i > 0 && TYPE[o[i]]) o[i] = TYPE[o[i]];
   }
+  for (let i = o.length - 1; i > 0; i--) if (o[i] === o[i - 1] && TYPE[o[i]] === o[i]) o.splice(i, 1);      // "Biscayne Blvd Blvd" in the address file
   // "8th st sw" -> "sw 8th st" (numbered grid only; "Lago Dr W" keeps its suffix)
   if (o.length > 2 && /^(nw|ne|sw|se|n|s|e|w)$/.test(o[o.length - 1]) && /^\d+(st|nd|rd|th)$/.test(o[0])) o.unshift(o.pop());
   return o;
 }
 const isDir = w => w.length < 3 && DIR[w] === w, isType = w => TYPE[w] === w, isOrd = w => /^\d+(st|nd|rd|th)$/.test(w);
 const UP = new Set(['nw', 'ne', 'sw', 'se', 'n', 's', 'e', 'w', 'us', 'i', 'fl', 'a1a', 'jfk']);
-export const streetTitle = toks => toks.map(w => UP.has(w) ? w.toUpperCase() : /^\d/.test(w) ? w : w === 'cswy' ? 'Causeway' : w === 'conc' ? 'Concourse' : w[0].toUpperCase() + w.slice(1)).join(' ').replace(/^(I|US|FL) (\d)/, '$1-$2');
+export const streetTitle = toks => toks.map(w => UP.has(w) ? w.toUpperCase() : /^\d/.test(w) ? w : w === 'cswy' ? 'Causeway' : w === 'conc' ? 'Concourse' : w === 'macarthur' ? 'MacArthur' : w === 'mccullar' ? 'McCullar' : w[0].toUpperCase() + w.slice(1)).join(' ').replace(/^(I|US|FL) (\d)/, '$1-$2');
 
 // ---------- categories people type ----------
-const ALIAS = { airport: 'airports', stadium: 'stadiums arena sports arena', hospital: 'hospitals emergency room er', university: 'college universities colleges campus', museum: 'museums', beach: 'beaches', marina: 'marinas boat dock', transit: 'train station|metro|metrorail|metromover|bus station|train|subway|station|public transit', theatre: 'theater|theaters|theatre|concert hall|live music|venue|music venue', cinema: 'movies|movie theater|cinemas|movie theatre', gallery: 'art gallery|galleries|art', nightlife: 'nightclub|club|clubs|night club|nightclubs|dance club', bar: 'bars|drinks|pub|cocktails|lounge', coffee: 'coffee|cafe|cafes|coffee shop|coffee shops|espresso', dessert: 'bakery|ice cream|dessert|desserts|donuts|bakeries', fastfood: 'fast food|quick bite', restaurant: 'restaurants|food|dinner|lunch|places to eat|eat|dining', hotel: 'hotels|motel|motels|lodging|places to stay|hostel', mall: 'malls|shopping mall|shopping center|department store', pharmacy: 'pharmacies|drugstore|drug store|chemist', grocery: 'groceries|grocery store|supermarket|supermarkets|convenience store|market|grocery stores', gas: 'gas station|gas stations|fuel|petrol|petrol station', charging: 'ev charging|ev charger|charging station|car charger|electric car charging', parking: 'parking lot|parking garage|car park|garage', carrental: 'rental car|car rental|rent a car|car hire|rental cars', carcare: 'mechanic|car repair|auto repair|car wash|tires|oil change|car dealer', library: 'libraries', school: 'schools|elementary school|high school', police: 'police station|cops', fire: 'fire station|fire department', post: 'post office|usps|mail', government: 'city hall|government office|dmv', worship: 'church|churches|synagogue|mosque|temple', park: 'parks|playground|green space|dog park', gym: 'gyms|fitness|fitness center|workout', sports: 'sports|recreation', attraction: 'attractions|things to do|tourist attractions|sights|sightseeing|landmarks', bank: 'banks|credit union', atm: 'atms|cash machine|cash', dentist: 'dentists', vet: 'veterinarian|vets|animal hospital|pet store', doctor: 'doctors|clinic|urgent care|medical clinic', beauty: 'hair salon|salon|spa|nail salon|barber|barbershop|beauty salon|massage', laundry: 'laundromat|dry cleaner|dry cleaning|dry cleaners', clothing: 'clothes|clothing store|fashion|shoes|clothes store', electronics: 'electronics store|phone store|computer store', shop: 'shops|store|stores|shopping' };
+const ALIAS = { airport: 'airports', stadium: 'stadiums arena sports arena', hospital: 'hospitals emergency room er', university: 'college universities colleges campus', museum: 'museums', beach: 'beaches', marina: 'marinas boat dock', transit: 'metro|metrorail|metromover|train|trains|subway|station|public transit', theatre: 'theater|theaters|theatre|concert hall|live music|venue|music venue', cinema: 'movies|movie theater|cinemas|movie theatre', gallery: 'art gallery|galleries|art', nightlife: 'nightclub|club|clubs|night club|nightclubs|dance club', bar: 'bars|drinks|pub|cocktails|lounge', coffee: 'coffee|cafe|cafes|coffee shop|coffee shops|espresso', dessert: 'bakery|ice cream|dessert|desserts|donuts|bakeries', fastfood: 'fast food|quick bite', restaurant: 'restaurants|food|dinner|lunch|places to eat|eat|dining', hotel: 'hotels|motel|motels|lodging|places to stay|hostel', mall: 'malls|shopping mall|shopping center|department store', pharmacy: 'pharmacies|drugstore|drug store|chemist', grocery: 'groceries|grocery store|supermarket|supermarkets|convenience store|market|grocery stores', gas: 'gas station|gas stations|fuel|petrol|petrol station', charging: 'ev charging|ev charger|charging station|car charger|electric car charging', parking: 'parking lot|parking garage|car park|garage', carrental: 'rental car|car rental|rent a car|car hire|rental cars', carcare: 'mechanic|car repair|auto repair|car wash|tires|oil change|car dealer', library: 'libraries', school: 'schools|elementary school|high school', police: 'police station|cops', fire: 'fire station|fire department', post: 'post office|post offices|usps|mail', government: 'government office|government offices', worship: 'church|churches|temple', park: 'parks|playground|green space|dog park', gym: 'gyms|fitness|fitness center|workout', sports: 'sports|recreation', attraction: 'attractions|things to do|tourist attractions|sights|sightseeing|landmarks', bank: 'banks|credit union', atm: 'atms|cash machine|cash', dentist: 'dentists', vet: 'veterinarian|vets|animal hospital|pet store', doctor: 'doctors|clinic|urgent care|medical clinic', beauty: 'hair salon|salon|spa|nail salon|barber|barbershop|beauty salon|massage', laundry: 'laundromat|dry cleaner|dry cleaning|dry cleaners', clothing: 'clothes|clothing store|fashion|shoes|clothes store', electronics: 'electronics store|phone store|computer store', shop: 'shops|store|stores|shopping' };
 for (const k of ['airport', 'stadium', 'hospital', 'university', 'museum', 'beach', 'marina']) ALIAS[k] = { stadium: 'stadiums|arena|sports arena', hospital: 'hospitals|emergency room|er', university: 'college|universities|colleges|campus', marina: 'marinas|boat dock' }[k] || ALIAS[k];
-const SUBALIAS = { pizza: 'pizza_restaurant', 'pizza place': 'pizza_restaurant', pizzeria: 'pizza_restaurant', sushi: 'sushi_restaurant', burgers: 'burger_restaurant', burger: 'burger_restaurant', tacos: 'taco_restaurant', steak: 'steakhouse', seafood: 'seafood_restaurant', 'ice cream': 'ice_cream_shop', donuts: 'donut_shop', bagels: 'bagel_shop', 'juice bar': 'smoothie_juice_bar', smoothies: 'smoothie_juice_bar', brunch: 'breakfast_and_brunch_restaurant', breakfast: 'breakfast_and_brunch_restaurant', bbq: 'barbecue_restaurant', vegan: 'vegan_restaurant', 'urgent care': 'emergency_or_urgent_care_facility', 'car wash': 'car_wash', barber: 'barber', barbershop: 'barber', 'nail salon': 'nail_salon', nails: 'nail_salon', 'hair salon': 'hair_salon', spa: 'spa', massage: 'massage_therapy', 'dry cleaning': 'dry_cleaning', 'dry cleaner': 'dry_cleaning', laundromat: 'laundromat', bookstore: 'bookstore', 'liquor store': 'liquor_store', florist: 'florist', plumber: 'plumbing', electrician: 'electrician', locksmith: 'key_and_locksmith', lawyer: 'attorney_or_law_firm', 'dog park': 'dog_park', 'golf course': 'golf_course', tattoo: 'tattoo', yoga: 'yoga_studio', 'bike rental': 'bike_rental', embassy: 'embassy', consulate: 'embassy', playground: 'playground', 'elementary school': 'elementary_school', 'high school': 'high_school', 'hardware store': 'hardware_store', 'pet store': 'pet_store', bakery: 'bakery', 'art gallery': 'art_gallery', shoes: 'shoe_store', 'furniture store': 'furniture_store', 'movie theater': 'movie_theater' };
+const SUBALIAS = { pizza: 'pizza_restaurant', 'pizza place': 'pizza_restaurant', pizzeria: 'pizza_restaurant', sushi: 'sushi_restaurant', burgers: 'burger_restaurant', burger: 'burger_restaurant', tacos: 'taco_restaurant', steak: 'steakhouse', seafood: 'seafood_restaurant', 'ice cream': 'ice_cream_shop', donuts: 'donut_shop', bagels: 'bagel_shop', 'juice bar': 'smoothie_juice_bar', smoothies: 'smoothie_juice_bar', brunch: 'breakfast_and_brunch_restaurant', breakfast: 'breakfast_and_brunch_restaurant', bbq: 'barbecue_restaurant', vegan: 'vegan_restaurant', 'urgent care': 'emergency_or_urgent_care_facility', 'car wash': 'car_wash', barber: 'barber', barbershop: 'barber', 'nail salon': 'nail_salon', nails: 'nail_salon', 'hair salon': 'hair_salon', spa: 'spa', massage: 'massage_therapy', 'dry cleaning': 'dry_cleaning', 'dry cleaner': 'dry_cleaning', laundromat: 'laundromat', bookstore: 'bookstore', 'liquor store': 'liquor_store', florist: 'florist', plumber: 'plumbing', electrician: 'electrician', locksmith: 'key_and_locksmith', lawyer: 'attorney_or_law_firm', 'dog park': 'dog_park', 'golf course': 'golf_course', tattoo: 'tattoo', yoga: 'yoga_studio', 'bike rental': 'bike_rental', embassy: 'embassy', consulate: 'embassy', playground: 'playground', 'elementary school': 'elementary_school', 'high school': 'high_school', 'hardware store': 'hardware_store', 'pet store': 'pet_store', bakery: 'bakery', 'art gallery': 'art_gallery', shoes: 'shoe_store', 'furniture store': 'furniture_store', 'movie theater': 'movie_theater', synagogue: 'jewish_place_of_worship', synagogues: 'jewish_place_of_worship', mosque: 'muslim_place_of_worship', mosques: 'muslim_place_of_worship', courthouse: 'courthouse', dmv: 'department_of_motor_vehicles', 'bus station': 'bus_station', 'train station': 'train_station', heliport: 'heliport', 'community center': 'community_center' };
 const PLACEALIAS = { sobe: 'south beach', 'the grove': 'coconut grove', 'the gables': 'coral gables', downtown: 'downtown miami', 'midtown miami': 'midtown', 'the beach': 'miami beach' };
-const STREETALIAS = { 's sr 5 hwy': 's dixie hwy', 's us 1 hwy': 's dixie hwy', 's us highway 1 hwy': 's dixie hwy', 'sr 934 cswy': 'john f kennedy cswy', 'kennedy cswy': 'john f kennedy cswy', 'grand conc': 'grand concourse', 'calle ocho': 'sw 8th st', 'calle 8': 'sw 8th st', tamiami: 'sw 8th st', 'us 41': 'sw 8th st', 'us1': 'us 1', 'i95': 'i 95', 'i195': 'i 195', 'i395': 'i 395', 'dolphin expressway': 'dolphin expy' };
-const POIALIAS = { mia: 'miami international airport', 'miami airport': 'miami international airport', pamm: 'perez art museum', fiu: 'florida international university', mdc: 'miami dade college', 'american airlines arena': 'kaseya center', 'marlins park': 'loandepot park', 'marlins stadium': 'loandepot park', 'heat arena': 'kaseya center', 'port of miami': 'portmiami' };
+const STREETALIAS = { 's sr 5 hwy': 's dixie hwy', 's us 1 hwy': 's dixie hwy', 's us highway 1 hwy': 's dixie hwy', 'sr 934 cswy': 'john f kennedy cswy', 'kennedy cswy': 'john f kennedy cswy', 'grand conc': 'grand concourse', 'calle ocho': 'sw 8th st', 'calle 8': 'sw 8th st', tamiami: 'sw 8th st', 'us 41': 'sw 8th st', 'us1': 'us 1', 'i95': 'i 95', 'i195': 'i 195', 'i395': 'i 395', 'dolphin expressway': 'dolphin expy', 'sr 836': 'dolphin expy', 'fl 836': 'dolphin expy', '836': 'dolphin expy', 'state road 836': 'dolphin expy', 'sr 112': 'airport expy', 'fl 112': 'airport expy', 'state road 112': 'airport expy' };
+const POIALIAS = { mia: 'miami international airport', 'miami airport': 'miami international airport', pamm: 'perez art museum', fiu: 'florida international university', mdc: 'miami dade college', 'american airlines arena': 'kaseya center', 'marlins park': 'loandepot park', 'marlins stadium': 'loandepot park', 'heat arena': 'kaseya center', 'port of miami': 'portmiami', bayside: 'bayside marketplace', 'miami int airport': 'miami international airport' };
 const STOP = new Set(['the', 'a', 'of', 'in', 'at', 'on', 'and', 'by', 'near', 'to', 'for', 'miami', 'fl', 'florida', 'usa']);
+
+const FAR = { airport: 40000, stadium: 5000, hospital: 6000, university: 6000, beach: 2500, museum: 1500, marina: 1500 };   // metres people happily travel for these; 700 for a coffee
+const NEARME = /\b(near me|nearby|closest|nearest|near here|around here|open now|around me|close by)\b/g;
+/** Decimal or degree-minute-second coordinates in either order, with or without N/S/E/W -> [lon, lat] or null. Bare pairs are lat, lon unless only the other order lies in the map area. */
+export function parseCoord(q) {
+  const s = q.toUpperCase().replace(/[\u2032\u2019]/g, "'").replace(/[\u2033\u201d]|''/g, '"').trim(), num = String.raw`([NSEW]?)\s*([-+]?\d{1,3}(?:\.\d+)?)\s*(?:°\s*(?:(\d{1,2}(?:\.\d+)?)\s*'\s*(?:(\d{1,2}(?:\.\d+)?)\s*"\s*)?)?)?([NSEW]?)`;
+  const m = new RegExp(`^${num}\\s*[,; ]\\s*${num}$`).exec(s); if (!m) return null; if (!/[.°]/.test(s)) return null;
+  const one = k => { const [h1, d, mi, se, h2] = m.slice(k, k + 5), v = Math.abs(+d) + (+mi || 0) / 60 + (+se || 0) / 3600, h = h1 || h2; return { v: d[0] === '-' || h === 'S' || h === 'W' ? -v : v, h, frac: /[.°]/.test(d) || s.includes('°') }; }, a = one(1), b = one(6);
+  if (!a.frac || !b.frac) return null; const ew = h => h === 'E' || h === 'W', ns = h => h === 'N' || h === 'S'; if (a.h && b.h && ew(a.h) === ew(b.h)) return null;
+  const inB = p => p[0] >= BBOX[0] - 1 && p[0] <= BBOX[2] + 1 && p[1] >= BBOX[1] - 1 && p[1] <= BBOX[3] + 1; let ll = ew(a.h) || ns(b.h) ? [a.v, b.v] : [b.v, a.v];
+  if (!a.h && !b.h && (Math.abs(a.v) > 90 || !inB(ll) && inB([a.v, b.v]))) ll = [a.v, b.v]; return Math.abs(ll[1]) <= 90 && Math.abs(ll[0]) <= 180 ? ll : null;
+}
 
 // ---------- fuzzy matching ----------
 /** Optimal string alignment distance, capped: returns k+1 when above k. With prefix=true, distance from q to the best prefix of t. */
@@ -296,12 +309,12 @@ export class Search {
     return top.sort((a, b) => b[1] - a[1]).slice(0, limit);
   }
   intent(q) {
-    const s = q.replace(/\b(near me|nearby|closest|nearest|near here|around here|open now|around me|close by)\b/g, ' ').replace(/^\s*(best|good|cheap|find|find me|show me|where is|where are|the)\s+/, '').replace(/\s+/g, ' ').trim(), asked = s !== q.trim();
+    const t = q.replace(NEARME, ' ').replace(/^\s*(best|good|cheap|find me|find|show me|where is|where are)\s+/, '').replace(/\s+/g, ' ').trim(), asked = t !== q.trim(), s = t.replace(/^the\s+/, '');
     const get = (s, loose) => {
       let v = this.intents.get(s); if (v) return { ...v, q: 1 };
       if (!loose || s.length < 3) return null;
       const K = this.intentKeys; let a = 0, b = K.length; while (a < b) { const m = a + b >> 1; if (K[m] < s) a = m + 1; else b = m; }
-      let bi = null; for (let i = a; i < K.length && K[i].startsWith(s); i++) { const t = this.intents.get(K[i]), n = (t.cat !== undefined ? this.byCat[t.cat] : this.bySub[t.sub]).length; if (!bi || (t.cat !== undefined && bi.sub !== undefined) || n > bi.n && !(bi.cat !== undefined && t.sub !== undefined)) bi = { ...t, q: .75, n }; }
+      let bi = null; for (let i = a; i < K.length && K[i].startsWith(s); i++) { if (s.length < K[i].length * .45) continue; const t = this.intents.get(K[i]), n = (t.cat !== undefined ? this.byCat[t.cat] : this.bySub[t.sub]).length; if (!bi || (t.cat !== undefined && bi.sub !== undefined) || n > bi.n && !(bi.cat !== undefined && t.sub !== undefined)) bi = { ...t, q: .75, n }; }
       if (bi) return bi;
       if (s.length >= 4) { const k = s.length >= 8 ? 2 : 1; let bd = k + 1; const m = maskOf(s); for (let i = 0; i < K.length; i++) { const key = K[i]; if (Math.abs(key.length - s.length) > k || pop(m & ~this.intentMask[i]) > k || key[0] !== s[0] && key.length < 6) continue; const d = editDistance(s, key, k); if (d < bd) { bd = d; bi = { ...this.intents.get(key), q: .85 - .1 * d }; } } }
       return bi;
@@ -316,17 +329,17 @@ export class Search {
     return whole ? { ...whole, asked } : null;
   }
   findPlace(s, loose) {
-    s = PLACEALIAS[s] || s; let b = null; for (const p of this.places) if (p.key === s && (!b || p.w > b.w)) b = p; if (b) return b;
+    s = PLACEALIAS[s] || s; let b = null; for (const p of this.places) if (p.key === s && (!b || p.w > b.w)) b = p; if (b) return b; const al = POIALIAS[s];
     if (s.length >= 4) for (const p of this.places) if ((p.key.startsWith(s) || s.length > 5 && editDistance(s, p.key, 1) <= 1) && (!b || p.w > b.w)) b = p; if (b || !loose) return b;
-    const m = this.matchPois(words(s), true, null, null, 1, false)[0]; return m ? { title: this.pname[m[0]], ll: [qlon(this.px[m[0]]), qlat(this.py[m[0]])] } : null;
+    const m = this.matchPois(words(al || s), !al, null, null, 1, false)[0]; return m ? { title: this.pname[m[0]], ll: [qlon(this.px[m[0]]), qlat(this.py[m[0]])] } : null;
   }
 
   /** opts: near [lon,lat] biases; restrict [w,s,e,n] excludes everything outside; limit (default 5); kinds filter. */
   search(q, { near = null, restrict = null, limit = 5, kinds = null } = {}) {
     if (typeof q !== 'string') return []; q = q.slice(0, 120);
-    const coord = q.match(/^\s*(-?\d{1,3}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)\s*$/);
-    if (coord) { let a = +coord[1], b = +coord[2]; const ll = Math.abs(a) <= 90 ? [b, a] : [a, b]; return inside(ll, restrict) && Math.abs(ll[1]) <= 90 ? [{ kind: 'place', title: `${ll[1].toFixed(5)}, ${ll[0].toFixed(5)}`, subtitle: 'Coordinates', cat: 'coordinate', icon: 'place', lonlat: ll, score: 9, id: 'c' + ll, precision: 'ROOFTOP', details: {}, highlights: [] }] : []; }
-    const nq = norm(q); if (!nq) return [];
+    const cc = parseCoord(q);
+    if (cc) return inside(cc, restrict) ? [{ kind: 'place', title: `${cc[1].toFixed(5)}, ${cc[0].toFixed(5)}`, subtitle: 'Coordinates', cat: 'coordinate', icon: 'place', lonlat: cc, score: 9, id: 'c' + cc, precision: 'ROOFTOP', details: {}, highlights: [] }] : [];
+    const full = norm(q), nq = full.replace(NEARME, ' ').replace(/\s+/g, ' ').trim().replace(/^(\d{2,5})(?!(?:st|nd|rd|th)\b)([a-z]{4,})/, '$1 $2'); if (!nq) return [];   // "publix near me", "1200brickell ave"
     const out = [], open = !/\s$/.test(q), push = r => { if (inside(r.lonlat, restrict) && (!kinds || kinds.includes(r.kind))) out.push(r); };
     let body = nq, zip = null; const lead = q.split(',')[0];
     // trailing locality: ", Miami Beach, FL 33139", unit numbers
@@ -352,7 +365,7 @@ export class Search {
     }
     // 2. address
     let hasAddr = false;
-    if (/^\d{1,5}$/.test(w[0]) && w.length > 1) {
+    if (/^\d{1,5}$/.test(w[0]) && w.length > 1 && !(w.length === 2 && TYPE[w[1]] && +w[0] < 200)) {
       const rest = w.slice(1).join(' '), st = this.matchStreets(streetTokens(STREETALIAS[rest] || w.slice(1)), open && !zip && !ctx, near, 40);
       if (st.length) {
         const full = st.filter(s => s[1] > .97); let L = this.findAddress(+w[0], full, near, restrict); const best = Math.max(...st.map(s => s[1]));
@@ -363,7 +376,7 @@ export class Search {
       }
     }
     // 3. streets
-    if (!xs) { const al = STREETALIAS[body], t = streetTokens(al || w); if (!/^\d{1,5}$/.test(w[0]) || w.length === 1 || isOrd(t[0])) for (const [s, quality, sc] of this.matchStreets(t, open, near, limit + 2)) if (!hasAddr || quality > .8) push(this.street(s, .25 + sc * (al ? 1.35 : 1) + (t.some(isType) ? .3 : 0) + (quality > .97 ? .2 : 0), near)); }
+    if (!xs) { const al = STREETALIAS[body], t = streetTokens(al || w); if (!/^\d{1,5}$/.test(w[0]) || w.length <= 2 && TYPE[w.at(-1)] || w.length === 1 || isOrd(t[0])) for (const [s, quality, sc] of this.matchStreets(t, open, near, limit + 2)) if (!hasAddr || quality > .8) push(this.street(s, .25 + sc * (al ? 1.35 : 1) + (t.some(isType) ? .3 : 0) + (quality > .97 ? .2 : 0), near)); }
     // 4. places
     const pq = PLACEALIAS[body] || body;
     for (const p of this.places) {
@@ -371,12 +384,23 @@ export class Search {
       if (s) push(this.place(p, s + .45 * p.w + .1 * this.prox(p.ll, near)));
     }
     // 5. category
-    const it = this.intent(nq);
+    const it = this.intent(full === nq ? nq : full);
     if (it && (!kinds || kinds.includes('poi'))) {
-      const list = it.cat !== undefined ? this.byCat[it.cat] : this.bySub[it.sub], c = it.at ? it.at.ll : near, top = []; const strong = it.asked || it.q === 1;
-      for (const i of list) { const ll = [BBOX[0] + this.px[i] * QX, BBOX[1] + this.py[i] * QY]; if (restrict && !inside(ll, restrict)) continue; top.push([i, (strong ? 1.55 : .8 + .35 * it.q) + .8 * (1 - this.prank[i] / 1000) + (c ? .95 / (1 + dist(ll, c) / 700) : 0)]); }
+      const list = it.cat !== undefined ? this.byCat[it.cat] : this.bySub[it.sub], c = it.at ? it.at.ll : near, top = []; const strong = it.asked || it.q === 1, reach = FAR[this.cats[it.cat]] || 700;
+      for (const i of list) { const ll = [BBOX[0] + this.px[i] * QX, BBOX[1] + this.py[i] * QY]; if (restrict && !inside(ll, restrict)) continue; top.push([i, (strong ? 1.55 : .8 + .35 * it.q) + .8 * (1 - this.prank[i] / 1000) + (c ? .95 / (1 + dist(ll, c) / reach) : 0)]); }
       top.sort((a, b) => b[1] - a[1]); for (const [i, s] of top.slice(0, limit)) push(this.poi(i, s));
       if (it.at || it.asked) { out.sort((a, b) => b.score - a.score); if (out.length >= limit && it.asked) return this.finish(out, q, limit); }
+    }
+    // 5b. "walgreens near brickell", "starbucks brickell": a name plus a place, when the words are not a name by themselves
+    if (!it || !it.at) {
+      const m = /^(.+?) (near|in|at|around|by) (.+)$/.exec(nq); let head = m && m[1], tail = m && m[3], whole = false;
+      if (!m) for (let k = w.length - 1; k > 0 && !head; k--) { const p = PLACEALIAS[w.slice(k).join(' ')] || w.slice(k).join(' '); if (this.places.some(x => x.key === p)) { head = w.slice(0, k).join(' '); tail = p; } }
+      if (head) { const e = this.matchPois(nq.split(' '), open, null, null, 1, false)[0]; whole = !!e && norm(this.pname[e[0]]).startsWith(nq); }
+      const at = head && !whole && this.findPlace(tail, !!m);
+      if (at) {
+        const N = this.matchPois(head.split(' '), false, at.ll, restrict, 60, false).filter(([i]) => (norm(this.pname[i]) + ' ').startsWith(head + ' ')).map(([i]) => [i, dist([qlon(this.px[i]), qlat(this.py[i])], at.ll)]).filter(x => x[1] < 6000).sort((a, b) => a[1] - b[1]);
+        for (const [i, d] of N.slice(0, limit)) push(this.poi(i, 3.2 + .3 / (1 + d / 500)));
+      }
     }
     // 6. named POIs, falling back to more typo tolerance only when strict matching is thin
     const alias = POIALIAS[nq], pt = alias ? alias.split(' ') : nq.split(' ');

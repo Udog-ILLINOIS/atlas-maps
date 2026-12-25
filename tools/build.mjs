@@ -15,6 +15,10 @@ const fix = u => posix.join(`apps/${app}`, u);
 let h = html.replace(/\b(src|href)=(["'])(?!https?:|data:|#|mailto:|\/)([^"']+)\2/g, (_, a, q, u) => { visit(fix(u)); return `${a}=${q}${fix(u)}${q}`; })
   .replace(/(["'])(\.{1,2}\/[^"']+\.(?:m?js|css))\1/g, (_, q, u) => { visit(fix(u)); return `${q}./${fix(u)}${q}`; });
 for (const [k, v] of Object.entries(links)) h = h.replace(new RegExp(`(<a[^>]*id="${k}"[^>]*href=")[^"]*`), `$1${v}`).replace(new RegExp(`(<a[^>]*href=")[^"]*("[^>]*id="${k}")`), `$1${v}$2`);
+// Hosted pages carry a search description right after <title>; font licences must travel with the fonts they cover.
+const about = { maps: 'Atlas Maps, an interactive street map of Miami built from OpenStreetMap and Overture data. Search places and addresses, get driving, walking or cycling directions, follow turn-by-turn navigation, tilt to 3D buildings and switch between light, dark and relief looks. Similar to other web map and directions apps.' }[app];
+if (about && !h.includes('claude:search')) h = h.replace('</title>', `</title>\n<meta name="claude:search" content="${about}">`);
+for (const d of new Set([...seen].map(r => posix.dirname(r)).filter(d => d.startsWith('apps/')))) for (const f of readdirSync(root + d)) if (/LICENSE/i.test(f)) seen.add(`${d}/${f}`);
 writeFileSync(out + 'index.html', h); for (const r of seen) put(root + r, r);
 const D = root + 'data/out/', skip = app === 'city' ? new Set((process.env.SKIP_DATA || '').split(',').filter(Boolean)) : new Set(); let raw = 0;
 for (const f of walk(D)) { const rel = 'data/out/' + f.slice(D.length); if ([...skip].some(s => rel.includes(s)) || f.endsWith('manifest.json')) continue;

@@ -195,6 +195,7 @@ for r in rows("select * from {segment}"):
             b=a["between"]
             if b is None or b[1]-b[0]>.5: one=1 if w["heading"]=="backward" else -1
     cuts={0.,1.}
+    reopen(r["id"],r["road_flags"])   # construction=widening is not a closure; everything else flagged stays off the map, motorways included
     for f in (r["road_flags"] or [])+(r["level_rules"] or []):
         if f["between"]: cuts|=set(f["between"])
     src=srcs.get(r["id"],[])
@@ -209,7 +210,7 @@ for r in rows("select * from {segment}"):
         t=(a+b)/2; fl=set(); lv=0; p=dict(base)
         for f in r["road_flags"] or []:
             if cover(f["between"],t): fl|=set(f["values"])
-        if "is_abandoned" in fl or "is_under_construction" in fl and kind!="motorway" or "is_indoor" in fl and kind in("footway","steps"): continue
+        if "is_abandoned" in fl or "is_under_construction" in fl or "is_indoor" in fl and kind in("footway","steps"): continue
         for f in r["level_rules"] or []:
             if cover(f["between"],t): lv=f["value"]
         if "is_link" in fl: p["link"]=True
@@ -344,14 +345,15 @@ for z in ZOOMS:
             w=world(np.array([[p["x"],p["y"]]]))[0]*2**z*512; best.setdefault((int(w[0]//cell),int(w[1]//cell)),p)
         S=[p for p in best.values() if p["rank"]<{10:200,11:260,12:420,13:620}[z]]
     put_points("pois",[({"name":p["name"],"cat":p["cat"],"icon":p["cat"],"rank":p["rank"]},p["x"],p["y"],p["id"]) for p in S],z,True)
-pl=[]; BAD={"HMS Bounty","Torch of Friendship","The Rock"}
+pl=[]; FIXPT=place_points()
 for r in rows("select name,class,subtype,population p,x,y from {division}"):
-    if r["name"] in BAD or r["subtype"]=="microhood": continue
+    if NOTPLACE.search(r["name"]) or r["subtype"]=="microhood": continue
+    r["x"],r["y"]=FIXPT.get(r["name"],(r["x"],r["y"]))
     c=r["class"]
     if c in("city","town","village"): k,rk="city",1 if r["name"]=="Miami" else 3 if (r["p"] or 0)>40000 else 8
     else:
         big=r["name"] in("Brickell","Wynwood","Little Havana","Coconut Grove","Downtown Miami","South Beach","Little Haiti","Design District","Liberty City","Overtown","Allapattah","Edgewater","Midtown")
-        k,rk="neighborhood",20 if big else 60 if re.search("Mobile|Trailer|Village",r["name"]) else 40
+        k,rk="neighborhood",20 if big else 60 if re.search("Village",r["name"]) else 40
     pl.append(({"name":r["name"],"kind":k,"rank":rk},r["x"],r["y"]))
 isl={}; AREA=shapely.box(W,25.70,E,25.87)
 for r in rows("select name,class,wkb from {land} where class in('island','islet') and name is not null"):

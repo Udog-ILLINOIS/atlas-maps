@@ -17,7 +17,7 @@ void main(){vec2 v=u;vec3 c=samp(v);
 #endif
  c=c*ex+texture(b,v).rgb*bl; vec2 q=u-.5;q.x*=rs.x/rs.y*.8;c*=1.-.42*smoothstep(.25,1.05,length(q)); 
  c=aces(c*1.02); float l=dot(c,vec3(.25,.6,.15)); 
- vec3 sh=mix(mix(vec3(.985,1.,1.02),vec3(.94,.98,1.10),dusk),vec3(.93,.97,1.12),night),hl=mix(vec3(1.02,1.,.975),mix(vec3(1.05,.995,.93),vec3(1.03,.99,1.0),night),max(dusk,night)); c*=mix(sh,hl,smoothstep(.05,.75,l)); c=mix(vec3(dot(c,vec3(.25,.6,.15))),c,1.10); c=c+(c*c*(3.-2.*c)-c)*.22;
+ vec3 sh=mix(mix(vec3(.985,1.,1.02),vec3(.94,.98,1.10),dusk),vec3(.93,.97,1.12),night),hl=mix(vec3(1.02,1.,.975),mix(vec3(1.05,.995,.93),vec3(1.03,.99,1.0),night),max(dusk,night)); c*=mix(sh,hl,smoothstep(.05,.75,l)); c=mix(vec3(dot(c,vec3(.25,.6,.15))),c,1.10); c=c+(c*c*(3.-2.*c)-c)*.10;
  c=srgb(clamp(c,0.,1.)); c+=(n21(gl_FragCoord.xy+fract(tm)*97.)-.5)*(.012+.010*night); o=vec4(c,1.);}`, { b: { value: null }, ex: U.uExposure, bl: { value: .5 }, night: U.uNight, dusk: { value: 0 }, tm: U.uTime, rain: U.uRain, rs: U.uRes }, { defines: q.sharp ? { SHARP: 1 } : {} });
     this.w = this.h = 0;
   }

@@ -74,13 +74,16 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
     flat(c, mat, lay, pier ? .25 : 0, hash1(ringBox(p.rings[0])[0] * 7 | 0) * 255);
     if (pier) for (const r of c) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); if (l > .1) wall(r[i], r[i + 1], r[j], r[j + 1], .25, .25, -.35, -.35, (r[j + 1] - r[i + 1]) / l, -(r[j] - r[i]) / l, M.DECK, 60); }
   }
-  for (const p of cell.wat) { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3); }
+  for (const p of cell.wat.slice(0, cell.nw)) { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3); }
+  const zeb = [];
   // paths and rail (the elevated people mover gets its own concrete guideway)
   for (const r of paths) {
     const rail = r.kind === 'rail'; if (r.tunnel || r.bridge && !rail) continue; const w = (rail ? 3 : r.kind === 'cycleway' ? 2.6 : r.kind === 'pedestrian' ? Math.max(4, r.w) : Math.max(1.8, r.w || 0)) / 2, L = offsetLine(r.pts, -w), R = offsetLine(r.pts, w), el = r.bridge ? 6.4 * r.bridge : 0, p1 = r.kind === 'cycleway' ? 1 : 0; let s = 0;
     for (let i = 0; i + 3 < r.pts.length; i += 2) {
       const l = Math.hypot(r.pts[i + 2] - r.pts[i], r.pts[i + 3] - r.pts[i + 1]);
-      for (const c of clipLine([r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3]], box)) {
+      const A = r.pts.slice(i, i + 4), vx = A[2] - A[0], vz = A[3] - A[1], cut = rail || r.kind === 'pedestrian' && r.w > 6 ? [[0, 1]] : outside(...A, 0, near((A[0] + A[2]) / 2, (A[1] + A[3]) / 2).filter(q => !q.lev), null, .1), segs = []; for (const [t0, t1] of cut) segs.push([A[0] + vx * t0, A[1] + vz * t0, A[0] + vx * t1, A[1] + vz * t1]);
+      if (!rail && cut.length < 4 && l > 3) { let t = 0; for (const [t0, t1] of [...cut, [1, 1]]) { const g = (t0 - t) * l, m0 = (t0 + t) / 2, cxx = A[0] + vx * m0, czz = A[1] + vz * m0; if (t > 0 && t0 < 1 && g > 4.5 && g < 24 && own(cxx, czz) && near(cxx, czz).some(q => !minor(q) && !q.lev && q.kind !== 'motorway' && !q.link)) { zeb.push(cxx, czz); const q = strip(A[0] + vx * t, A[1] + vz * t, A[0] + vx * t0, A[1] + vz * t0, 1.5); quad(q, [0, 0, 0, 0], M.ZEBRA, 8, 0, 0, [-1.5, 0, 1.5, 0, 1.5, g, -1.5, g]); } t = t1; } }
+      for (const sg of segs) for (const c of clipLine(sg, box)) {
         const m = Math.hypot(c[2] - c[0], c[3] - c[1]); if (m < .01) continue;
         if (cell.hf && !el) { const n = Math.max(1, Math.ceil(m / 4)); for (let k = 0; k < n; k++) { const q = strip(c[0] + (c[2] - c[0]) * k / n, c[1] + (c[3] - c[1]) * k / n, c[0] + (c[2] - c[0]) * (k + 1) / n, c[1] + (c[3] - c[1]) * (k + 1) / n, w), y = [0, 1, 2, 3].map(v => hfAt(q[2 * v], q[2 * v + 1]) + .04); if (Math.min(...y) > WATER_Y) quad(q, y, rail ? M.RAIL : M.PATH, 2, p1, 0, [0, -w, 0, w, 1, w, 1, -w]); } continue; }
         const whole = Math.abs(m - l) < 1e-6, q = whole ? [L[i], L[i + 1], R[i], R[i + 1], R[i + 2], R[i + 3], L[i + 2], L[i + 3]] : strip(c[0], c[1], c[2], c[3], w); quad(q, [el, el, el, el], rail ? M.RAIL : M.PATH, 2, p1, 0, [s, -w, s, w, s + m, w, s + m, -w]);
@@ -140,7 +143,7 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
       const p = r.pts, n = p.length / 2, kn = clamp(k + dir * 2, 0, n - 1); let dx = p[2 * kn] - J.x, dz = p[2 * kn + 1] - J.z; const l = Math.hypot(dx, dz); if (l < 9 || r.y[k] > .3) continue; dx /= l; dz /= l;
       let c = 1.5; for (const [o, ok, od] of J.arms) { if (o === r && od === dir) continue; const kk = clamp(ok + od, 0, o.pts.length / 2 - 1), ex = o.pts[2 * kk] - J.x, ez = o.pts[2 * kk + 1] - J.z, s = Math.abs(ex * dz - ez * dx) / (Math.hypot(ex, ez) || 1); if (s > .35) c = Math.max(c, o.w / 2 / s); } c = Math.min(c, 22); if (remaining(p, k, dir) < c + 9) continue;
       const nx = -dz, nz = dx, w = r.w / 2 - .25, band = (s0, s1, mat, wa, wb) => quad([J.x + dx * s0 + nx * wa, J.z + dz * s0 + nz * wa, J.x + dx * s0 + nx * wb, J.z + dz * s0 + nz * wb, J.x + dx * s1 + nx * wb, J.z + dz * s1 + nz * wb, J.x + dx * s1 + nx * wa, J.z + dz * s1 + nz * wa], [0, 0, 0, 0], mat, 8, 0, 0, [s0, wa, s0, wb, s1, wb, s1, wa]);
-      band(c + 1.1, c + 4.1, M.ZEBRA, -w, w); if (!lit || r.oneway && r.oneway * dir > 0) continue;
+      { const zx = J.x + dx * (c + 2.6), zz = J.z + dz * (c + 2.6); let dup = false; for (let q = 0; q < zeb.length; q += 2) if (Math.hypot(zeb[q] - zx, zeb[q + 1] - zz) < 9) dup = true; if (!dup) band(c + 1.1, c + 4.1, M.ZEBRA, -w, w); } if (!lit || r.oneway && r.oneway * dir > 0) continue;
       band(c + 5, c + 5.45, M.WHITE, -w, r.oneway ? w : -.1); // traffic arrives travelling (-dx,-dz); its right-hand side is (dz,-dx) = -n
       const reach = clamp(r.w * (r.oneway ? .8 : .45) + 1.3, 3.5, 12), px = J.x - dx * (c + 1.4) - nx * (r.w / 2 + 1.3), pz = J.z - dz * (c + 1.4) - nz * (r.w / 2 + 1.3), hd = Math.atan2(-dx, dz); sigs.push(px, pz, hd, reach, J.x + dx * (c + 5), J.z + dz * (c + 5)); props.push(px, 0, pz, hd, reach / 6, P.SIGNAL, 0);
     }
@@ -180,7 +183,7 @@ export function buildCellMesh(cell, T, { detail = true } = {}) {
     for (let j = 0; j < 26; j++) for (let i = 0; i < 26; i++) { const x = x0 + W * (i + .2 + .6 * rnd()) / 26, z = z0 + H * (j + .2 + .6 * rnd()) / 26; if (at(x, z) !== 6) continue; const y = hfAt(x, z); if (y > -.75 && y < .45 && rnd() < .42) props.push(x, y, z, Math.PI / 2 + (rnd() - .5) * .5, 1, P.UMBRELLA, rnd() * 255 | 0); }
     const zt = Math.ceil(z0 / 330) * 330; if (zt < z1) for (let i = 1; i < 120; i++) { const x = x1 - W * i / 120; if (at(x, zt) === 6 && hfAt(x, zt) > -.35) { props.push(x, hfAt(x, zt), zt, Math.PI / 2, 1, P.TOWER, hash1(zt | 0) * 255 | 0); break; } }
   }
-  if (dist === D.PORT) for (let j = 0; j < 14; j++) for (let i = 0; i < 9; i++) { const x = x0 + W * (i + .5) / 9, z = z0 + H * (j + .5) / 14; let ok = rnd() < .8; for (const [a, e] of [[-7, 0], [7, 0], [0, -4], [0, 4], [-7, -3], [7, 3]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, rnd() * 255 | 0); }
+  if (dist === D.PORT) for (let j = 0; j < 80; j++) for (let i = 0; i < 16; i++) { const gz = Math.floor(z0 / 3.1) + j, gx = Math.floor(x0 / 13.4) + i, x = (gx + .5) * 13.4, z = (gz + .5) * 3.1; if (x < x0 || x >= x1 || z < z0 || z >= z1 || gz % 9 === 0 || gz % 9 === 1 || gx % 6 === 0 || hash1((gz / 9 | 0) * 31 + (gx / 6 | 0) * 7) < .38) continue; let ok = hash1(gx * 97 + gz) < .93; for (const [a, e] of [[-6.5, 0], [6.5, 0], [0, -1.5], [0, 1.5], [0, 0]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, hash1(gx * 13 + gz * 57) * 255 | 0); }
   return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), lamps: Float32Array.from(lamps), sigs: Float32Array.from(sigs) };
 }
 
@@ -189,7 +192,7 @@ export function buildFar(tiles, box) {
   const g = new Geo(8000), b = new Geo(16000), own = [], FL = { park: M.PARK, grass: M.PARK, golf: M.FAIR, beach: M.SAND, sand: M.SAND, wood: M.WOOD, forest: M.WOOD, scrub: M.WOOD, cemetery: M.PARK, airport: M.PARK };
   const put = (rings, mat, lay, y) => { const f = [], hs = []; for (const r of rings) { if (f.length) hs.push(f.length / 2); for (const v of r) f.push(v); } const t = earcut(f, hs.length ? hs : null), s = g.n; for (let i = 0; i < f.length; i += 2) g.v(f[i], y, f[i + 1], 0, 1, 0, f[i], f[i + 1], mat, lay, 110, 0); for (let i = 0; i < t.length; i += 3) { const a = t[i], e = t[i + 1], k = t[i + 2]; if ((f[2 * e] - f[2 * a]) * (f[2 * k + 1] - f[2 * a + 1]) - (f[2 * e + 1] - f[2 * a + 1]) * (f[2 * k] - f[2 * a]) > 0) g.t[lay].push(s + a, s + k, s + e); else g.t[lay].push(s + a, s + e, s + k); } };
   for (const t of tiles) {
-    for (const p of t.earth) put(p.rings, M.LAND, 0, -.06); for (const p of t.water) if (Math.abs(ringArea(p.rings[0])) > 3000) put(p.rings, M.CANAL, 3, -.05);
+    for (const p of t.earth) put(p.rings, M.LAND, 0, -.06); for (const p of t.water) if (p.kind !== 'ocean' && Math.abs(ringArea(p.rings[0])) > 3000) put(p.rings, M.CANAL, 3, -.05);
     for (const p of t.landuse) if (FL[p.kind] !== undefined && Math.abs(ringArea(p.rings[0])) > 9000) put(p.rings, FL[p.kind], 1, -.05);
     for (const r of t.roads) { if (!/motorway|trunk|primary|secondary|tertiary/.test(r.kind) || r.tunnel) continue; const w = Math.max(r.w / 2, 4), L = offsetLine(r.pts, -w), R = offsetLine(r.pts, w), y = r.bridge ? 5 * r.bridge : 0; for (let i = 0; i + 3 < r.pts.length; i += 2) { const s = g.n, q = [L[i], L[i + 1], R[i], R[i + 1], R[i + 2], R[i + 3], L[i + 2], L[i + 3]]; for (let k = 0; k < 4; k++) g.v(q[2 * k], y, q[2 * k + 1], 0, 1, 0, q[2 * k], q[2 * k + 1], M.ASPHALT, 5, 2, 1); g.t[5].push(s, s + 2, s + 1, s, s + 3, s + 2); } }
     for (const q of t.buildings) { const s = b.n; building(q, b, null, { dist: district(q.cx, q.cz) }); own.push(s, b.n, q.cx, q.cz); }

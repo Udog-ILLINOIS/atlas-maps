@@ -9,6 +9,7 @@ import { Hud, Wheel } from './ui/hud.js';
 import { Touch } from './ui/touch.js';
 import { Title, Panel } from './ui/menu.js';
 import { Phone } from './ui/phone.js';
+import { Shop } from './ui/shop.js';
 import { PauseMap } from './ui/pausemap.js';
 import { Nav } from './ui/nav.js';
 import { initMap, getPlaces, mapStats } from './ui/basemap.js';
@@ -45,6 +46,8 @@ const panel = new Panel(ui, {
   summary: () => { const s = S(), q = s.stats || {}; return [['Money', '$' + Math.round(s.player.money).toLocaleString('en-US')], ['Jobs finished', q.missions ?? 0], ['Distance', settings.units === 'kmh' ? `${((q.distance || 0) / 1000).toFixed(1)} km` : `${((q.distance || 0) / 1609.34).toFixed(1)} mi`], ['Found items', `${q.collectibles ?? 0} of ${q.collectiblesTotal ?? 0}`], ['Times arrested', q.busted ?? 0]]; },
 });
 
+const shop = new Shop(ui, { state: S, buy: id => { const r = G.sim.buy(id); events(); return r; }, close: () => overlay(null), sound: k => audio.uiSound(k) });
+
 // ------------------------------------------------------------------ boot
 const renderer = (() => { try { return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { return null; } })();
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 9000), rig = new CameraRig(camera);
@@ -62,12 +65,13 @@ async function boot() {
   G.world = await createWorld({ renderer, scene, camera, quality: qualityOf() }); mark('world', 0.2, 'Filling the bay');
   resize(); makeSim(null); mark('sim', 0.1, 'Opening the causeways');
   G.mode = 'title'; requestAnimationFrame(tick);
-  await Promise.all([mapReady, G.world.whenReady?.(S().player.x, S().player.z, 250) ?? G.world.ready]); mark('ground', 0.2);
+  await Promise.all([mapReady, Promise.race([G.world.whenReady(S().player.x, S().player.z, 250), new Promise(q => setTimeout(q, 15000))])]); mark('ground', 0.2);
   nav.R = r; getPlaces().then(a => { G.places = a.filter(q => !/city|town|state|county/.test(q.kind)); });
   title.ready(); stats.boot.ready = Math.round(performance.now() - T0);
 }
 function makeSim(save) {
   const w = G.world; G.sim = createSimSafe(w); if (save) try { if (!G.sim.restore(save)) hud.toast('That save could not be read. Starting a new game.'); } catch (e) { console.warn('restore', e); }
+  G.sim.step(STEP, {}); // the first step fills the streets and is slow, so it belongs to loading
   G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); rig.snap(S().player); G.acc = 0; G.done = false;
 }
 const createSimSafe = w => G.createSim({ graph: G.roads.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol' });
@@ -90,10 +94,10 @@ function closePanel() { panel.hide(); if (G.mode === 'title') { title.show(true)
 // ------------------------------------------------------------------ overlays: pause | map | photo
 function overlay(name) {
   if (G.mode !== 'play' && name) return; if (name === G.overlay) name = null; const was = G.overlay; G.overlay = name;
-  panel.hide(); if (map.open) map.show(false); if (was === 'photo') photoUi.hidden = true;
+  panel.hide(); if (map.open) map.show(false); if (shop.open) shop.show(false); if (was === 'photo') photoUi.hidden = true;
   if (wheel.isOpen) wheel.close();
   if (name) { input.release(); input.unlock(); input.enabled = false; phone.show(false); } else { input.enabled = G.mode === 'play'; if (was && G.mode === 'play') { canvas.focus({ preventScroll: true }); if (input.device === 'keys' && was !== 'photo') input.lock(); } }
-  if (name === 'pause') { save(); panel.show(); } if (name === 'map') map.show(true); if (name === 'photo') photoUi.hidden = false;
+  if (name === 'pause') { save(); panel.show(); } if (name === 'map') map.show(true); if (name === 'shop') shop.show(true); if (name === 'photo') photoUi.hidden = false;
   hud.el.classList.toggle('off', !!name); touch.hide(!!name || G.mode !== 'play'); audio.setDuck(name ? 0.15 : 1);
   if (name) audio.uiSound('ok'); else if (was) audio.uiSound('back');
 }
@@ -133,8 +137,8 @@ function pickWheel() { const tap = performance.now() - G.wheelT < 170; wheel.clo
 wheel.onmove = () => audio.uiSound('move');
 input.on('wheelAim', v => { if (Math.hypot(v.x, v.y) > 0.5) wheel.aim(v.x, v.y); });
 input.on('digit', n => { if (wheel.isOpen) wheel.pick(n - 1); else if (G.mode === 'play' && S().player.weapons[n - 1]) G.slot = n - 1; });
-const focusables = () => [...(panel.open ? panel.el : title.el).querySelectorAll('button:not(:disabled),select,input')].filter(e => e.offsetParent);
-input.on('padA', () => { if (panel.open || G.mode === 'title' || phone.open) document.activeElement?.click?.(); }); input.on('padB', () => { if (phone.open) phone.show(false); else if (G.overlay) overlay(null); else if (G.mode === 'title' && panel.open) closePanel(); });
+const focusables = () => [...(shop.open ? shop.el : panel.open ? panel.el : title.el).querySelectorAll('button:not(:disabled),select,input')].filter(e => e.offsetParent);
+input.on('padA', () => { if (panel.open || shop.open || G.mode === 'title' || phone.open) document.activeElement?.click?.(); }); input.on('padB', () => { if (phone.open) phone.show(false); else if (G.overlay) overlay(null); else if (G.mode === 'title' && panel.open) closePanel(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { input.release(); if (G.mode === 'play' && !G.overlay) overlay('pause'); audio.suspend(true); } else audio.suspend(false); });
 addEventListener('pagehide', () => save());
 canvas.addEventListener('pointerdown', () => { audio.start(); if (G.mode === 'play' && phone.open && input.device === 'keys') phone.show(false); });
@@ -169,9 +173,9 @@ function model(v, dt) {
   return {
     health: p.health / (p.maxHealth || 100), armor: (p.armor || 0) / 100, money: p.money, weapon: wp && { name: wp.kind === 'melee' && !/bat|knife/i.test(wp.id) ? 'Hands' : wp.name, icon: iconOf(wp), mag: wp.magSize ? wp.mag : null, ammo: wp.ammo },
     inCar, speed: car?.speed || 0, rpm: car?.rpm || 0, carLine: car ? G.names?.[car.type] || '' : '', dev: input.device, street: pl.st, hood: pl.hd, nav: nav.dest ? nav.info : null,
-    wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
+    wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: w.state === 'grey' && Object.values(w.known).some(Boolean) ? 'Police called. They have a description.' : st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
     objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : null,
-    prompt: s.prompt && !rig.busy ? { act: s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || (inCar && input.held('aim')), spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
+    prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || (inCar && input.held('aim')), spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
     map: { x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) },
   };
 }
@@ -201,11 +205,18 @@ function events() {
     case 'stars': if (e.to > e.from) audio.uiSound('star'); break; case 'wantedClear': hud.toast('The police gave up.'); audio.uiSound('ok'); save(); break; case 'recognised': hud.toast('They recognised you.'); audio.uiSound('star'); break;
     case 'busted': card('bad', 'Booked', `Bail and fines: $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'wasted': card('bad', 'Lights out', `The clinic took $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'respawn': rig.snap(p); break;
     case 'money': phone.money(e.amount, e.why); if (e.amount > 0) audio.uiSound('cash'); break; case 'pickup': hud.toast(e.name ? `Picked up: ${e.name}` : 'Picked up', 1600); audio.uiSound('ok'); break; case 'alarm': if (e.on) audio.alarm(near(e)); G.alarm = e.on ? e : null; break; case 'till': audio.uiSound('cash'); break;
-    case 'mission': if (e.phase === 'start') { hud.toast(e.name); audio.uiSound('ok'); } else if (e.phase === 'step') audio.uiSound('move'); else if (e.phase === 'passed') { card('good', 'Settled', `${e.name}${e.reward ? `. You earned $${Math.round(e.reward).toLocaleString('en-US')}` : ''}.`, 4.2); audio.uiSound('pass'); setTimeout(save, 500); } else if (e.phase === 'failed') { card('bad', 'Fell through', e.text || e.name, 3.6); audio.uiSound('fail'); } break;
+    case 'mission': if (e.phase === 'start') G.retry = null; if (e.phase === 'start') audio.uiSound('ok'); else if (e.phase === 'step') audio.uiSound('move'); else if (e.phase === 'passed') { card('good', 'Settled', `${e.name}${e.reward ? `. You earned $${Math.round(e.reward).toLocaleString('en-US')}` : ''}.`, 4.2); audio.uiSound('pass'); setTimeout(save, 500); } else if (e.phase === 'failed') { G.retry = e.id ? { id: e.id, name: e.name, until: s.t + 45 } : null; card('bad', 'Fell through', e.text || e.name, 3.6); audio.uiSound('fail'); } break;
     case 'checkpoint': audio.uiSound('ok'); break; case 'switch': { const q = s.player; rig.flyTo(q); hud.toast(q.name, 1500); break; }
     case 'respray': hud.toast('New paint. Nobody is looking for this car now.'); break; case 'mask': hud.toast(e.on ? 'Mask on' : 'Mask off', 1200); break; case 'message': phone.message(e.who, e.text); hud.toast(`Message from ${e.who}`); break; case 'toast': hud.toast(e.text); break; case 'jump': break;
   }
 }
+// After a failed job: one key brings you back to where it began.
+function retryJob() {
+  const r = G.retry, j = r && S().jobs.find(q => q.id === r.id); G.retry = null; if (!j || S().mission) return; if (S().wanted.stars) return hud.toast('Lose the police first.');
+  fade.style.transition = 'opacity .35s'; fade.style.opacity = 1; G.hold = true;
+  setTimeout(async () => { G.sim.teleport(j.x, j.z, 0); G.sim.startJob(r.id); rig.snap(S().player); await Promise.race([G.world.whenReady?.(j.x, j.z, 200), new Promise(q => setTimeout(q, 4000))]); G.hold = false; G.fadeV = null; fade.style.opacity = 0; setTimeout(() => { fade.style.transition = ''; }, 400); }, 370);
+}
+const retryOn = s => G.retry && !s.mission && !s.wanted.stars && s.t < G.retry.until && s.fade < 0.1 && s.player.mode === 'foot' && s.jobs.some(j => j.id === G.retry.id);
 function card(kind, t, text, secs) { hud.result(kind, t, text); G.cardT = secs; }
 
 // aim: what is under the crosshair
@@ -225,9 +236,11 @@ function advance(dt, scale = 1) { // fixed steps; returns number of steps
   while (G.acc >= STEP) {
     if (n === max) { stats.dropped += G.acc; G.acc = 0; break; } // too slow to keep up: slow the game down instead of spiralling
     const p = s.player, inp = input.sample(p.mode === 'car'); inp.aimYaw = rig.yawNow ?? p.heading; inp.aimPitch = -(rig.pitchNow ?? 0) * (p.mode === 'car' ? 0 : 1); inp.camX = rig.pos.x; inp.camZ = rig.pos.z; inp.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect); inp.phone = phone.open;
+    if (inp.interact && !s.prompt && retryOn(s)) { inp.interact = false; retryJob(); }
+    if (inp.interact) { const k = s.prompt?.key; if (k === 'surrender' || k === 'mask') { inp[k] = true; inp.interact = false; } else if (s.shop && (s.shop.kind === 'gun' || s.shop.kind === 'clothes')) { inp.interact = false; G.wantShop = true; } }
     if (inp.aim || inp.attack) inp.aimPoint = G.aimP; if (G.slot != null) { inp.weaponSlot = G.slot; G.slot = null; }
     if (rig.busy) { inp.moveX = inp.moveY = inp.throttle = inp.steer = 0; inp.brake = 0; inp.attack = false; }
-    if (G.bot?.on) { const g = nav.way ? { ...nav.way, r: 8 } : G.botGoal ? G.botGoal(s) : s.mission?.state === 'active' ? s.mission.target : null; Object.assign(inp, G.bot.step(STEP, g)); }
+    if (G.bot?.on) { for (const k in inp) delete inp[k]; Object.assign(inp, G.bot.step(nav.way ? { ...nav.way, r: 8 } : G.botGoal?.(s))); }
     interp.before(s); sim.step(STEP, inp); G.acc -= STEP; n++;
   }
   return n;
@@ -238,7 +251,7 @@ function frame(dt) {
   if (G.mode === 'title') titleCam(dt);
   else {
     const stop = paused() || G.hold; G.slow += ((wheel.isOpen ? 0.12 : input.focus ? 0.4 : 1) - G.slow) * Math.min(1, dt * 18); if (wheel.isOpen && G.slow > 0.3) G.slow = 0.25;
-    if (!stop) { G.playT += dt; advance(dt, G.slow); events(); }
+    if (!stop) { G.playT += dt; advance(dt, G.slow); events(); if (G.wantShop) { G.wantShop = false; if (S().shop) overlay('shop'); } }
     c1 = performance.now(); const s = S(), v = G.view = interp.view(s, stop ? 1 : clamp(G.acc / STEP, 0, 1)), p = v.player, car = p.vehicle != null ? v.vehicles.find(q => q.id === p.vehicle) : null, inCar = !!car; input.vehicle = inCar;
     const look = input.takeLook(); if (wheel.isOpen) { if (input.locked) wheel.move(look.x, look.y); look.x = look.y = 0; }
     const T = car && G.types?.[car.type];
@@ -252,16 +265,16 @@ function frame(dt) {
     hud.update(model(v, dt), dt); hud.coach(coach(p, inCar), input.device); map.frame(dt);
     if (!G.hold && !G.overlay) { const f = Math.round(Math.max(rig.busy ? 0 : s.fade || 0, 0) * 50) / 50; if (f !== G.fadeV) { G.fadeV = f; fade.style.opacity = f; } } if (s.flash > 0.02) hud.hurt(s.flash * dt * 8);
     if (G.cardT > 0 && (G.cardT -= dt) <= 0) hud.result(null);
-    touch.update(inCar, { enter: s.prompt?.key === 'enter', interact: !!s.prompt && s.prompt.key !== 'enter', weapon: iconOf(p.weapons[p.slot]) }); if (phone.open && (G.frame % 30 === 0)) phone.tick();
+    touch.update(inCar, { enter: s.prompt?.key === 'enter', interact: retryOn(s) || !!s.prompt && s.prompt.key !== 'enter' && s.prompt.key !== 'aim', weapon: iconOf(p.weapons[p.slot]) }); if (phone.open && (G.frame % 30 === 0)) phone.tick();
     sound(v, p, car, dt, stop); if (performance.now() - G.saveAt > 30000 && !stop && s.wanted.state === 'clear') save();
   }
   const c3 = performance.now(); G.frame++; stats.cpu += (c3 - c0 - stats.cpu) * 0.05; stats.simMs += (c1 - c0 - stats.simMs) * 0.05; stats.worldMs += (c2 - c1 - stats.worldMs) * 0.05; stats.uiMs += (c3 - c2 - stats.uiMs) * 0.05; stats.fps += (1 / Math.max(dt, 1e-3) - stats.fps) * 0.05; stats.hist[stats.n++ % 600] = c3 - c0;
 }
 const groundAt = (x, z, y) => G.world.ground?.height?.(x, z, 0, y + 0.5) ?? 0;
 function photoCam(p) { const cp = Math.cos(PH.pitch), a = PH.yaw, y0 = p.y + 1.2, tx = p.x - Math.sin(a) * cp * PH.dist, tz = p.z + Math.cos(a) * cp * PH.dist, ty = y0 + Math.sin(PH.pitch) * PH.dist, f = wallHit(G.world.colliders, p.x, y0, p.z, tx, ty, tz); const y = Math.max(groundAt(tx, tz, p.y) + 0.25, y0 + (ty - y0) * f); camera.position.set(p.x + (tx - p.x) * f, y, p.z + (tz - p.z) * f); camera.lookAt(p.x, y0, p.z); camera.fov = PH.fov; camera.updateProjectionMatrix(); }
-let ta = 2.2; function titleCam(dt) {
-  if (!settings.reducedMotion) ta += dt * 0.016; const v = G.view, c = { x: 700, z: 1900 }, R = 760, x = c.x + Math.sin(ta) * R, z = c.z - Math.cos(ta) * R, y = 95; camera.position.set(x, y, z); const yaw = Math.atan2(c.x - x, -(c.z - z)) - 0.32; G.titleYaw = yaw; camera.lookAt(x + Math.sin(yaw) * 100, y - 9, z - Math.cos(yaw) * 100); camera.fov = 48; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-  if (!G.titleT) { G.titleT = 1; G.world.setTimeOfDay?.(18.6 * 3600); } G.world.update(dt, { x: camera.position.x, z: camera.position.z, y, vx: 0, vz: 0 }, { ...v, time: 18.6 * 3600, weather: 'clear', peds: [], projectiles: [] }); G.world.render();
+const TC = { x: 1700, z: 2500, y: 25, yaw: -1.2, drift: 26, time: 7.2, dy: 0 }; let ta = 0; function titleCam(dt) { // from the bay, looking at the Brickell shore
+  if (!settings.reducedMotion) ta += dt * 0.05; const v = G.view, x = TC.x + Math.sin(ta) * TC.drift, z = TC.z + Math.cos(ta * 0.7) * TC.drift * 2, y = TC.y + Math.sin(ta * 0.5) * 5, yaw = TC.yaw + Math.sin(ta * 0.6) * 0.05; camera.position.set(x, y, z); G.titleYaw = yaw; camera.lookAt(x + Math.sin(yaw) * 100, y - (TC.dy ?? 4), z - Math.cos(yaw) * 100); camera.fov = TC.fov || 46; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  if (!G.titleT) { G.titleT = 1; G.world.setTimeOfDay?.(TC.time * 3600); } G.world.update(dt, { x: camera.position.x, z: camera.position.z, y, vx: 0, vz: 0 }, { ...v, time: TC.time * 3600, weather: 'clear', peds: [], projectiles: [] }); G.world.render();
 }
 const ECLS = { compact: 'compact', sedan: 'sedan', taxi: 'sedan', police: 'muscle', sports: 'sport', super: 'sport', suv: 'muscle', pickup: 'muscle', van: 'van', truck: 'van', bus: 'van', armored: 'van', moto: 'bike', scooter: 'bike', boat: 'muscle' };
 function sound(v, p, car, dt, stop) {
@@ -281,7 +294,7 @@ if (typeof window !== 'undefined') import('./sim/vehicles.js').then(m => { G.typ
 
 // ------------------------------------------------------------------ debug and tests
 window.__city = {
-  get sim() { return G.sim; }, get world() { return G.world; }, get fps() { return stats.fps; }, get frameCpu() { return stats.cpu; }, stats, G, input, nav, rig, hud, phone, map, radio, audio, mapStats, settings, setSetting, STATIONS, renderer, camera,
+  get sim() { return G.sim; }, get world() { return G.world; }, get fps() { return stats.fps; }, get frameCpu() { return stats.cpu; }, stats, G, input, nav, rig, hud, phone, map, radio, audio, mapStats, settings, setSetting, STATIONS, renderer, camera, TC,
   teleport(lonlat, heading = 0) { const [e, n] = toLocal(lonlat[0], lonlat[1]); G.sim.teleport(e, -n, heading); rig.snap(S().player); return G.world.whenReady?.(e, -n, 250); }, setTime: s => G.sim.setTime(s), setWeather: w => G.sim.setWeather(w), setWanted: n => G.sim.police.setStars(n), autopilot: on => (on ? G.bot.start() : G.bot.stop()),
   /** Runs the sim without drawing. Used by tests, because software rendering is far slower than real time. */
   fast(seconds) { const n = Math.round(seconds * 60), t = performance.now(); for (let i = 0; i < n; i++) { advance(STEP + 1e-9); if (i % 6 === 5) { events(); const m = S().mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); nav.update(0.1, S().player, S().player.mode === 'car'); } } rig.first = true; return (performance.now() - t) / n; },

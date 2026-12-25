@@ -4,7 +4,7 @@ import { toLocal } from '../../../core/geo.js';
 export const ll = (lat, lon) => { const [e, n] = toLocal(lon, lat); return [e, -n]; };
 const P = (kind, id, name, lat, lon, extra) => ({ kind, id, name, lat, lon, ...extra });
 export const PLACES = [
-  P('gun', 'gun1', 'Tamiami Tackle & Arms', 25.7655, -80.233), P('gun', 'gun2', 'Upriver Arms', 25.8125, -80.1995), P('gun', 'gun3', 'Sandbar Sporting', 25.7965, -80.1335),
+  P('gun', 'gun1', 'Tamiami Tackle & Arms', 25.7655, -80.233), P('gun', 'gun2', 'Upriver Arms', 25.8125, -80.1995), P('gun', 'gun3', 'Sandbar Sporting', 25.7892, -80.1335),
   P('clothes', 'cl1', 'Biscayne Threads', 25.7741, -80.1915), P('clothes', 'cl2', 'Sunday Linen', 25.7895, -80.1375), P('clothes', 'cl3', 'Segunda Vuelta Thrift', 25.7665, -80.2085),
   P('respray', 'rs1', 'Second Coat', 25.8025, -80.2035), P('respray', 'rs2', 'Eighth Street Finish', 25.7667, -80.2035), P('respray', 'rs3', 'Salt & Primer', 25.7935, -80.1435),
   P('safehouse', 'sh1', 'Marisol’s walk-up', 25.7625, -80.1965), P('safehouse', 'sh2', 'Dex’s boatyard room', 25.7735, -80.2055),
@@ -12,7 +12,7 @@ export const PLACES = [
   P('police', 'p1', 'River Precinct', 25.7765, -80.1985), P('police', 'p2', 'Beach Precinct', 25.7815, -80.1345), P('police', 'p3', 'Upper Avenue Precinct', 25.8325, -80.1935),
   P('store', 'st1', 'Ventanita Dos Primas', 25.7659, -80.2145), P('store', 'st2', 'Flagler Quick Stop', 25.7743, -80.2035), P('store', 'st3', 'Palma Spirits', 25.8005, -80.1915), P('store', 'st4', 'Ocean Drift Souvenirs', 25.7825, -80.1325), P('store', 'st5', 'Night Heron Pharmacy', 25.8265, -80.1955),
   P('job', 'dl1', 'La Ola Bakery', 25.7648, -80.2012, { job: 'delivery' }), P('job', 'dl2', 'Hold Fast Couriers', 25.7995, -80.2, { job: 'delivery' }), P('job', 'tx1', 'Pelican Cab stand', 25.776, -80.1915, { job: 'taxi' }), P('job', 'rc1', 'Causeway Run', 25.7878, -80.1905, { job: 'race' }), P('job', 'rc2', 'Eighth to the Water', 25.7662, -80.2215, { job: 'race' }),
-  P('spot', 'start', 'Brickell side street', 25.7632, -80.1938), P('spot', 'lot', 'Tidewater Towing', 25.7672, -80.1965), P('spot', 'boatyard', 'Promesa Boatyard', 25.7738, -80.2065), P('spot', 'icehouse', 'Fulgencio Ice & Crab', 25.7788, -80.2075), P('spot', 'oyster', 'The Gilded Grouper', 25.7612, -80.1915), P('spot', 'gallery', 'Vane sales gallery', 25.8003, -80.1985), P('spot', 'dropoff', 'Edgewater seawall', 25.7962, -80.1875), P('spot', 'depot', 'Rail yard sheds', 25.8075, -80.2045), P('spot', 'penthouse', 'Vane tower valet', 25.7702, -80.1895), P('spot', 'marina', 'Island marina', 25.7905, -80.1615), P('spot', 'overlook', 'Bayfront steps', 25.7768, -80.1868),
+  P('spot', 'start', 'Brickell side street', 25.76542, -80.19292), P('spot', 'lot', 'Tidewater Towing', 25.7672, -80.1965), P('spot', 'boatyard', 'Promesa Boatyard', 25.7738, -80.2065), P('spot', 'icehouse', 'Fulgencio Ice & Crab', 25.7788, -80.2075), P('spot', 'oyster', 'The Gilded Grouper', 25.7612, -80.1915), P('spot', 'gallery', 'Vane sales gallery', 25.8003, -80.1985), P('spot', 'dropoff', 'Edgewater seawall', 25.7962, -80.1875), P('spot', 'depot', 'Rail yard sheds', 25.8075, -80.2045), P('spot', 'penthouse', 'Vane tower valet', 25.7702, -80.1895), P('spot', 'marina', 'Island marina', 25.7905, -80.1615), P('spot', 'overlook', 'Bayfront steps', 25.7768, -80.1868),
 ];
 export class Places {
   constructor(sim) { this.sim = sim; this.all = []; this.by = {}; for (const d of PLACES) { const [x, z] = ll(d.lat, d.lon), k = this.kerb(x, z); if (!k) continue; const p = { ...d, ...k }; this.all.push(p); this.by[p.id] = p; } }
@@ -21,8 +21,17 @@ export class Places {
     const net = this.sim.net, o = {}; let R = 60, ok = false; while (R <= r && !(ok = this.near5(x, z, R, o, maxCls))) R *= 2.2; if (!ok) return null; const w = net.walk(o.edge); if (!w) return null; const p = w.path, m = { seg: 0 }; let bs = 0, bd = 1e18; for (let s = 1; s < p.len - 1; s += 2) { p.at(s, m); const d = (m.px - x) ** 2 + (m.pz - z) ** 2; if (d < bd) { bd = d; bs = s; } } if (p.len < 3) bs = p.len / 2; m.seg = 0; p.at(bs, m);
     const L = net.lane(o.edge, net.lanes(o.edge) - 1), q = { seg: 0 }; L.at((bs / p.len) * L.len, q); return { x: m.px, z: m.pz, heading: wrap(m.ph - PI / 2), rx: q.px, rz: q.pz, rh: q.ph, edge: o.edge, y: 0 };
   }
+  /** Not a bridge approach: no raised road within 130 m along connected streets, and level ground if the terrain is loaded. */
+  flat(e) {
+    const net = this.sim.net, g = net.g, c = (this._flat ??= new Map()); let v = c.get(e); if (v === undefined) {
+      v = true; const q = [[g.edgeTo[e], 0], [g.edgeFrom[e], 0]], seen = new Set([g.edgeTo[e], g.edgeFrom[e]]);
+      for (let k = 0; k < q.length && v; k++) { const [n, d] = q[k], go = (f, m) => { if (net.cls[f] > 5) return; if (g.edgeLevel[f] > 0) { v = false; return; } if (d + g.edgeLen[f] < 130 && !seen.has(m)) { seen.add(m); q.push([m, d + g.edgeLen[f]]); } }; for (let i = g.firstOut[n]; i < g.firstOut[n + 1]; i++) go(g.outEdges[i], g.edgeTo[g.outEdges[i]]); for (let i = net.firstIn[n]; i < net.firstIn[n + 1]; i++) go(net.inEdges[i], g.edgeFrom[net.inEdges[i]]); }
+      c.set(e, v);
+    }
+    if (!v) return false; const u = g.edgeFrom[e], w = g.edgeTo[e], x = (net.nx[u] + net.nx[w]) / 2, z = (net.nz[u] + net.nz[w]) / 2; return !this.sim.env.ready(x, z) || Math.max(net.yAt(net.nx[u], net.nz[u], 0), net.yAt(net.nx[w], net.nz[w], 0)) < 0.7;
+  }
   near5(x, z, R, o, maxCls) { // nearest edge with a usable ground-level pavement
-    const net = this.sim.net, E = net.edgesNear(x, z, R).slice(); let b = 1e18, e0 = -1; for (const e of E) { if (!net.hasWalk(e) || net.g.edgeLevel[e] !== 0 || net.cls[e] > maxCls || net.g.edgeLen[e] < 22) continue; const g = net.geom(e); for (let i = 0; i + 3 < g.length; i += 2) { const ax = g[i], az = g[i + 1], dx = g[i + 2] - ax, dz = g[i + 3] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), side = (x - ax) * -dz + (z - az) * dx; const d = Math.hypot(x - ax - dx * t, z - az - dz * t) + (side < 0 ? 3 : 0); if (d < b) { b = d; e0 = e; } } } if (e0 < 0 || b > R * 1.3) return false; o.edge = e0; return true;
+    const net = this.sim.net, E = net.edgesNear(x, z, R).slice(); let b = 1e18, e0 = -1; for (const e of E) { if (!net.hasWalk(e) || net.g.edgeLevel[e] !== 0 || net.cls[e] > maxCls || net.g.edgeLen[e] < 22 || !this.flat(e)) continue; const g = net.geom(e); for (let i = 0; i + 3 < g.length; i += 2) { const ax = g[i], az = g[i + 1], dx = g[i + 2] - ax, dz = g[i + 3] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), side = (x - ax) * -dz + (z - az) * dx; const d = Math.hypot(x - ax - dx * t, z - az - dz * t) + (side < 0 ? 3 : 0); if (d < b) { b = d; e0 = e; } } } if (e0 < 0 || b > R * 1.3) return false; o.edge = e0; return true;
   }
   near(kind, x, z) { let b = null, d = 1e18; for (const p of this.all) if (p.kind === kind) { const q = dist(p.x, p.z, x, z); if (q < d) { d = q; b = p; } } return b ?? this.start(); }
   get(id) { return this.by[id] ?? this.start(); }

@@ -12,7 +12,7 @@ def refs(r):
     for x in r["routes"] or []:
         if x["network"] in NET and x["ref"]: out.append(NET[x["network"]]+x["ref"] if NET[x["network"]] or not x["ref"].isdigit() else "FL-"+x["ref"])
     return out
-seg=[]; at=defaultdict(list)
+seg=[]; at=defaultdict(list); fast=[]; named=[]
 CL={"motorway":0,"trunk":1,"primary":2,"secondary":3,"tertiary":4,"residential":5,"unclassified":5,"living_street":5,"pedestrian":6,"service":7}
 for r in rows("select id,name,class,routes,road_flags,connectors,wkb from {segment} where subtype='road'"):
     if r["class"] not in CL: continue
@@ -24,14 +24,24 @@ for r in rows("select id,name,class,routes,road_flags,connectors,wkb from {segme
     m=shapely.line_interpolate_point(g if g.geom_type=="LineString" else shapely.get_geometry(g,0),.5,normalized=True); b=g.bounds
     L=shapely.length(shapely.transform(g,lambda a:a*[100130,111195]))
     seg.append([n,CL[r["class"]],round(L),round(m.x,6),round(m.y,6),*[round(v,5) for v in b]])
+    (fast if CL[r["class"]]==0 else named if CL[r["class"]]<6 else []).append((g,n))
     for c in r["connectors"] or []: at[c["connector_id"]].append(n)
 need=[k for k,v in at.items() if len({tuple(n) for n in v})>1]; ns=set(need)
 con=[[round(r["x"],6),round(r["y"],6),[list(t) for t in {tuple(n) for n in at[r["id"]]}]] for r in rows("select id,x,y from {connector}") if r["id"] in ns and inb(r["x"],r["y"])]
+# Motorways never share a connector with the street below, yet people type "I-95 & NW 79th St": add the places where they cross on the map.
+tr=shapely.STRtree([g for g,_ in named]); nx=0
+for g,n in fast:
+    for j in tr.query(g,predicate="intersects"):
+        for q in shapely.get_parts(shapely.intersection(g,named[j][0])):
+            q=shapely.centroid(q)
+            if not set(n)&set(named[j][1]) and inb(q.x,q.y): con.append([round(q.x,6),round(q.y,6),[list(n),list(named[j][1])]]); nx+=1
+print("grade-separated crossings",nx)
+FIXPT=place_points()
 places=[]; AREA=shapely.box(W,S,E,N)
 for r in rows("select name,class,subtype,population p,x,y from {division}"):
-    if r["name"] in("HMS Bounty","Torch of Friendship","The Rock") or r["subtype"]=="microhood" or not inb(r["x"],r["y"]): continue
-    city=r["class"] in("city","town","village"); trailer=re.search("Mobile|Trailer",r["name"])
-    places.append([r["name"],"city" if city else "neighborhood",r["x"],r["y"],.95 if r["name"]=="Miami" else .85 if city else .3 if trailer else .7])
+    if NOTPLACE.search(r["name"]) or r["subtype"]=="microhood" or not inb(r["x"],r["y"]): continue
+    r["x"],r["y"]=FIXPT.get(r["name"],(r["x"],r["y"])); city=r["class"] in("city","town","village")
+    places.append([r["name"],"city" if city else "neighborhood",r["x"],r["y"],.95 if r["name"]=="Miami" else .85 if city else .7])
 seen={p[0] for p in places}
 for r in rows("select name,class,wkb from {land} where class in('island','islet') and name is not null"):
     g=shapely.intersection(shapely.make_valid(shapely.from_wkb(bytes(r["wkb"]))),AREA)

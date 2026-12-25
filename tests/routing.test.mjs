@@ -1,6 +1,6 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import { existsSync, readFileSync } from 'node:fs';
 import { Router, RouteError } from '../core/router.js'; import { turnDelay, turnPenalty, FLAG, C } from '../core/roadgraph.js'; import { haversine, toLocal, fromLocal } from '../core/geo.js'; import { decode } from '../core/polyline.js';
-import { createNavigator, matchTrace } from '../core/navigator.js'; import { tiny, rng, gauss } from './helpers/tinygraph.mjs'; import { plainSearch } from './helpers/plainsearch.mjs'; import { carOracle, footOracle, INF } from './helpers/oracle.mjs';
+import { createNavigator, matchTrace } from '../core/navigator.js'; import { tiny, rng, gauss } from './helpers/tinygraph.mjs'; import { plainSearch } from './helpers/plainsearch.mjs'; import { drivenTrace } from './helpers/drive.mjs'; import { carOracle, footOracle, INF } from './helpers/oracle.mjs';
 const R = await Router.load(), g = R.car, O = carOracle(g), W = -80.29, S = 25.70, E = -80.11, N = 25.87;
 const rndPos = r => { const e = r() * g.edgeCount | 0; return { edge: e, t: Math.round(r() * 1000) / 1000 }; };
 const both = p => { const v = g.edgeReverse[p.edge]; return v < 0 ? [p] : [p, { edge: v, t: 1 - p.t }]; };
@@ -91,11 +91,16 @@ test('M25 off-route after 3 fixes > 40 m, reroute <= 1 s, no false reroute on 10
     if (st[2] !== 'REROUTING') { assert.ok(st[2] === 'ON_ROUTE', st.join()); continue; } assert.deepEqual(st, ['OFF_ROUTE', 'OFF_ROUTE', 'REROUTING']); real++; const t0 = performance.now(), nr = nav.reroute(); worst = Math.max(worst, performance.now() - t0); assert.ok(nr); assert.equal(nav.state, 'ON_ROUTE'); assert.ok(haversine(nr.geometry.at(-1), x.geometry.at(-1)) < 25); }
   t.diagnostic(`${fixes} on-route fixes, 0 false reroutes; ${real}/25 excursions truly left the route and all triggered on fix 3; slowest reroute ${worst.toFixed(1)} ms`); assert.ok(real >= 15 && worst <= 1000);
 });
-test('M26 map matching: >= 98% of 1 Hz fixes (sigma 5 m) on the true edge, including parallel roads', t => {
-  const r = rng(26); let ok = 0, n = 0, strict = 0; for (let i = 0; i < 60; i++) { let x; do x = R.route(rndLL(r), rndLL(r)).routes[0]; while (x.distance_m > 6000 || x.distance_m < 800); const T = trace(x, r, 5), M = matchTrace(R, T); T.forEach((p, k) => { n++; const m = M[k]; if (!m) return; if (m.edge === p.edge) { strict++; ok++; } else if ((m.edge === p.next || m.edge === p.prev) && haversine(m.lonlat, p.lonlat) < 20 && nearNode(p, m)) ok++; }); }
-  function nearNode(p, m) { const v = m.edge === p.next ? g.edgeTo[p.edge] : g.edgeFrom[p.edge], q = R.graph.nodeXY, a = toLocal(...p.lonlat); return Math.hypot(a[0] - q[2 * v], a[1] - q[2 * v + 1]) < 15; }   // within 3 sigma of the shared node the two edges are indistinguishable along the road
-  const f = tiny({ A: [0, 0], B: [1000, 0], C: [0, 14], D: [1000, 14], E: [-100, 0], F: [1100, 0] }, [['E-A'], ['A-B', { name: 'Main' }], ['A-C'], ['C-D', { name: 'Frontage' }], ['D-B'], ['B-F']]), T = []; for (let s = -60; s < 1060; s += 13) T.push({ lonlat: f.ll(s + 5 * gauss(r), 5 * gauss(r)), heading: 90, want: s < 0 ? 'EA' : s < 1000 ? 'AB' : 'BF', s }); const M = matchTrace(f.R, T), good = T.filter((p, k) => M[k]?.edge === f.eid[p.want] || Math.min(Math.abs(p.s), Math.abs(p.s - 1000)) < 15).length;
-  t.diagnostic(`city traces ${(100 * ok / n).toFixed(2)}% (strict edge id ${(100 * strict / n).toFixed(2)}%) of ${n}; parallel road fixture ${good}/${T.length}`); assert.ok(ok / n >= .98); assert.ok(good / T.length >= .98);
+test('M26 map matching: >= 98% of 1 Hz fixes (sigma 5 m) on the exact true edge, including parallel roads', t => {
+  // strict edge id, no tolerance near junctions; speed and heading carry noise too (0.5 m/s, 8 deg)
+  const r = rng(26), Ts = []; for (let i = 0; i < 60; i++) { let x; do x = R.route(rndLL(r), rndLL(r)).routes[0]; while (x.distance_m > 6000 || x.distance_m < 800); Ts.push(drivenTrace(R, x, r)); }
+  const score = (strip, o) => { let ok = 0, n = 0; for (const T of Ts) { const M = matchTrace(R, T.map(strip), o); T.forEach((p, k) => { n++; if (M[k]?.edge === p.edge) ok++; }); } return [ok / n, n]; };
+  const [full, n] = score(p => p), [lag3] = score(p => p, { lag: 3 }), [live] = score(p => p, { lag: 0 }), [bare] = score(({ lonlat, time }) => ({ lonlat, time }));
+  const f = tiny({ A: [0, 0], B: [1000, 0], C: [0, 14], D: [1000, 14], E: [-100, 0], F: [1100, 0] }, [['E-A'], ['A-B', { name: 'Main' }], ['A-C'], ['C-D', { name: 'Frontage' }], ['D-B'], ['B-F']]); let good = 0, all = 0;
+  for (let q = 0; q < 10; q++) for (const y of [0, 14]) { const T = []; for (let s = 20; s < 980; s += 13) T.push({ lonlat: f.ll(s + 5 * gauss(r), y + 5 * gauss(r)), heading: 90 + 8 * gauss(r), speed: 13 + .5 * gauss(r), want: y ? 'CD' : 'AB' }); const M = matchTrace(f.R, T); T.forEach((p, k) => { all++; if (M[k]?.edge === f.eid[p.want]) good++; }); }
+  t.diagnostic(`strict edge id over ${n} city fixes: ${(100 * full).toFixed(2)}% (3 s look-ahead ${(100 * lag3).toFixed(2)}%, live ${(100 * live).toFixed(2)}%, positions only ${(100 * bare).toFixed(2)}%); parallel roads 14 m apart ${good}/${all}`);
+  assert.ok(full >= .98); assert.ok(good / all >= .98); assert.ok(live >= .96 && bare >= .95);
+  assert.deepEqual(matchTrace(R, []), []); assert.deepEqual(matchTrace(R, [{ lonlat: [-81, 25] }]), [null]); assert.ok(matchTrace(R, [Ts[0][0]])[0].edge >= 0);
 });
 const J = (nodes, links, from, to, want, o = {}) => ({ nodes, links, from, to, want, o });
 const X = { A: [0, -200], X: [0, 0], N: [0, 200], E: [200, 0], W: [-200, 0] }, cross = (n = {}) => [['A-X', { name: 'Oak Street', ...n.a }], ['X-N', { name: 'Oak Street', ...n.n }], ['X-E', { name: 'Pine Road', ...n.e }], ['X-W', { name: 'Pine Road', ...n.w }]];

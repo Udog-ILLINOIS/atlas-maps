@@ -36,8 +36,8 @@ export class Glyphs {
 }
 // Icon and road shield sprites
 export class Sprites {
-  constructor(dpr) { this.dpr = Math.max(1, Math.min(3, dpr)); this.c = document.createElement('canvas'); this.c.width = this.W = 1024; this.c.height = this.H = 1024; this.g = this.c.getContext('2d'); this.map = new Map(); this.x = 1; this.y = 1; this.row = 0; this.dirty = false; }
-  slot(w, h) { w = Math.ceil(w * this.dpr); h = Math.ceil(h * this.dpr); if (this.x + w + 1 > this.W) { this.x = 1; this.y += this.row + 1; this.row = 0; } if (this.y + h + 1 > this.H) { this.map.clear(); this.g.clearRect(0, 0, this.W, this.H); this.x = this.y = 1; this.row = 0; } const s = { x: this.x, y: this.y, w, h }; this.x += w + 1; this.row = Math.max(this.row, h); this.dirty = true; return s; }
+  constructor(dpr) { this.dpr = Math.max(1, Math.min(3, dpr)); this.c = document.createElement('canvas'); this.c.width = this.W = 1024; this.c.height = this.H = 1024; this.g = this.c.getContext('2d'); this.map = new Map(); this.x = 1; this.y = 1; this.row = 0; this.dirty = false; this.fresh = []; }
+  slot(w, h) { w = Math.ceil(w * this.dpr); h = Math.ceil(h * this.dpr); if (this.x + w + 1 > this.W) { this.x = 1; this.y += this.row + 1; this.row = 0; } if (this.y + h + 1 > this.H) { this.map.clear(); this.g.clearRect(0, 0, this.W, this.H); this.x = this.y = 1; this.row = 0; this.dirty = true; } const s = { x: this.x, y: this.y, w, h }; this.x += w + 1; this.row = Math.max(this.row, h); this.fresh.push(s); return s; }
   poi(icon, theme) {
     const k = icon + theme; let s = this.map.get(k); if (s) return s; const S = 22; s = this.slot(S, S); const g = this.g, dk = theme === 'dark', q = GROUP[CAT[icon] || 'civic'];
     g.save(); g.translate(s.x, s.y); g.scale(this.dpr, this.dpr); g.lineCap = g.lineJoin = 'round';

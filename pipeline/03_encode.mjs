@@ -1,8 +1,8 @@
 // Intermediates from 03_search.py -> data/out/search.json + search.bin (layout read by core/search.js).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { streetTokens, norm } from '../core/search.js';
 import { BBOX } from '../core/geo.js';
-const J = JSON.parse(readFileSync(process.argv[2], 'utf8')), out = new URL('../data/out/', import.meta.url).pathname;
+const J = JSON.parse(readFileSync(process.argv[2], 'utf8')), out = process.env.ATLAS_OUT ? process.env.ATLAS_OUT.replace(/\/?$/, '/') : new URL('../data/out/', import.meta.url).pathname;
 const qx = x => Math.max(0, Math.min(65535, Math.round((x - BBOX[0]) / (BBOX[2] - BBOX[0]) * 65535))), qy = y => Math.max(0, Math.min(65535, Math.round((y - BBOX[1]) / (BBOX[3] - BBOX[1]) * 65535)));
 const KY = 111195, KX = KY * Math.cos(25.785 * Math.PI / 180), dist = (a, b, c, d) => Math.hypot((a - c) * KX, (b - d) * KY);
 class W { constructor() { this.a = []; } u(v) { while (v > 127) { this.a.push(v % 128 | 128); v = Math.floor(v / 128); } this.a.push(v); } s(v) { this.u(v < 0 ? -v * 2 - 1 : v * 2); } done() { return Uint8Array.from(this.a); } }
@@ -59,5 +59,5 @@ put('pname', te.encode(names.join('\n'))); put('pweb', te.encode(webs.join('\n')
 const bin = new Uint8Array(off); let o = 0; for (const b of parts) { bin.set(b, o); o += b.length; }
 const r5 = v => +v.toFixed(5);
 const js = JSON.stringify({ version: 1, sections, pois: P.length, cats, subs, zips, streets: streets.map(s => [s.k, s.cls, Math.round(s.len), r5(s.p[0]), r5(s.p[1]), s.bb.map(r5)]), places: J.places.map(p => [p[0], p[1], r5(p[2]), r5(p[3]), p[4]]) });
-writeFileSync(out + 'search.bin', bin); writeFileSync(out + 'search.json', js);
+writeFileSync(out + 'search.bin.tmp', bin); writeFileSync(out + 'search.json.tmp', js); renameSync(out + 'search.bin.tmp', out + 'search.bin'); renameSync(out + 'search.json.tmp', out + 'search.json');   // readers never see a half-written file
 console.log({ streets: streets.length, addresses: n, groups: GL.length, intersections: XL.length, pois: P.length, poiAddrParsed: parsed, bin: bin.length, json: js.length, total: bin.length + js.length, sections: Object.fromEntries(Object.entries(sections).map(([k, v]) => [k, v[1]])) });
