@@ -1,5 +1,5 @@
 # Handoff (overwrite, never append; under 30 lines)
-Last active: 2026-12-25T23:25Z. If under 45 min old and you are another session, exit.
+Last active: 2026-12-25T23:36Z. If under 45 min old and you are another session, exit.
 Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, with real, recognisable places.
 Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Game code final at tag `final-candidate` (3f065c3); later commits change tests and notes only.
 Deadline: 2026-12-25 19:00Z, reached. The autonomous run is over; wait for the user.
@@ -12,5 +12,6 @@ Speed: triangles in real play halved (medium p95 < 1.0 M, low ~0.6-0.7 M). Never
 Failed/weak: 2-star escape from the scene 11/17/12 of 20 (target 65 % per city); cars with drivers cannot be pushed. loop/push-occupied-cars.patch fixes that, but a truck then jumped 1.8 m in one test: find that first.
 Also weak: facades and many heights guessed, Chicago Theatre plain, wrong neighbourhood name at the Colosseum, measured shapes only US + mainland France, Photon place search silent from this box (~50 built-in places as fallback).
 Open for user: approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history; delete scheduled task "Atlas check-in" (deletion was blocked here).
-Next: user's impression on a real computer (smoothness first), then the push fix, then 2-star balance.
+User feedback on the live version (Mac): extremely laggy, froze the Mac; Montrose: trees on fields, no field lines, none inside Wilson Track, no Cricket Hill; wants details for all labelled places.
+Next: round 2, six agents by area (UI/freeze guard, GPU, sim CPU, workers/network, ground/fields/hills, map+place details), due ~02:15Z; then full tests, a Montrose before/after, and ask to deploy.
 Browser jobs go through tools/turn.sh; city-live takes CITY_PORT and CITY_ONLY.
