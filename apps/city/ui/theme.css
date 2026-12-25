@@ -211,3 +211,4 @@ button.item{cursor:pointer}.item b{display:block;font-size:17px;font-weight:800}
 .mapside .row{gap:8px}.roam .mapside{width:324px}@media (max-width:760px){.roam .mapside{width:auto}.roam .chips{flex-wrap:nowrap;overflow-x:auto}.chip{flex:none;min-height:40px}}
 @media (max-width:1100px){.coach{top:calc(24% + 20px)}}
 .report{margin-top:18px;display:grid;gap:8px}.report small{color:var(--mist);font-size:14.5px}.report .code{height:150px}
+.swatch{display:inline-block;width:24px;height:24px;margin:0 11px -6px 0;border-radius:6px;box-shadow:0 0 0 2px rgba(243,246,239,.55)}

@@ -7,6 +7,8 @@ import { groundMaterial, buildMaterial, staticDepth, waterMaterial, waterGeometr
 import { PropField, signAtlasG } from './props.js';
 import { SignField } from './signs.js';
 import { createShapes } from '../live/shapes/shapes.js';
+import { createGround } from '../live/ground/ground.js';
+import { TintField } from './tint.js';
 import { setOrigin } from '../../../core/geo.js';
 import { getBase } from '../../../core/load.js';
 import { Post } from './post.js';
@@ -45,7 +47,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   const outside = new Set(scene.children), texs = []; let dead = false; U.uSeaClamp.value = live ? 1 : 0;
   let Q = { ...QUALITY[quality] || QUALITY.med, ...options.q }; const gl = renderer.getContext(), phys = new PhysIndex(), opt = { timeSlice: true, budgetMs: 2.5, budgetKB: 320, dynamicRes: true, ...options };
   const inSlices = async g => { for (let t = performance.now(), r; ;) { r = g.next(); if (r.done) return r.value; if (performance.now() - t > 6) { await new Promise(k => setTimeout(k)); t = performance.now(); } } }; const noise = await inSlices(noiseTextureG(256)), signs = await inSlices(signAtlasG()); U.uNoise.value = noise; U.uSigns.value = signs; renderer.info.autoReset = false; renderer.shadowMap.enabled = false;
-  const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; for (const k of ['uLight', 'uPlanar', 'uSea', 'uMask']) U[k].value = black;
+  const black = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1); black.needsUpdate = true; for (const k of ['uLight', 'uPlanar', 'uSea', 'uMask', 'uTint']) U[k].value = black;
   const sky = new Sky(renderer, scene, Q), post = new Post(renderer, Q), stats = { drawCalls: 0, triangles: 0, chunks: 0, loadMs: 0, updateMs: 0, uploadMs: 0, queued: 0, bytes: 0, latency: [], scale: 1 };
   const mats = { g: groundMaterial(Q), b: buildMaterial(Q), gf: groundMaterial(Q, true), bf: buildMaterial(Q, true), depth: staticDepth(), water: waterMaterial(Q) }; for (const m of [mats.b, mats.bf]) m.side = THREE.DoubleSide;
   const shadowScene = new THREE.Scene(); shadowScene.matrixWorldAutoUpdate = false; const statics = new THREE.Group(); statics.matrixAutoUpdate = false; scene.add(statics); const names = live ? new SignField(renderer, scene, { slots: Q.light < 512 ? 128 : 256, range: Math.min(200, Q.detail * .55) }) : null;
@@ -76,6 +78,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   const cells = new Map(), arrived = [], M0 = live ? cellAt(0, 0).map(v => v - 64) : cellAt(-9300, -9700), MN = 128, mask = new Uint8Array(MN * MN * 4), maskTex = new THREE.DataTexture(mask, MN, MN); maskTex.minFilter = maskTex.magFilter = THREE.NearestFilter; maskTex.needsUpdate = true; U.uMask.value = maskTex;
   { const a = tileBox(CZ, M0[0], M0[1]), b = tileBox(CZ, M0[0] + MN - 1, M0[1] + MN - 1), m = tileBox(CZ, M0[0] + 34, M0[1] + 34), w = m[2] - m[0], h = m[3] - m[1]; void b; U.uMaskX.value.set(a[0], m[1] - 34 * h, 1 / (w * MN), 1 / (h * MN)); }
   const setMask = (c, r, g) => { const i = ((c.cy - M0[1]) * MN + c.cx - M0[0]) * 4; if (i < 0 || i >= mask.length) return; if (mask[i] !== r || mask[i + 1] !== g) { mask[i] = r; mask[i + 1] = g; maskTex.needsUpdate = true; } };
+  const tint = live ? new TintField(renderer) : null; { U.uTintX.value.set(U.uMaskX.value.x - (M0[0] & 15) / (U.uMaskX.value.z * MN), U.uMaskX.value.y - (M0[1] & 15) / (U.uMaskX.value.w * MN), 0, tint ? 1 : 0); }
   let inflight = 0, listDirty = true, want = [], fcx = 0, fcy = 0, lastErr = null;
   const cellBox = (cx, cy) => tileBox(CZ, cx, cy), distBox = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
   function finish(c, r) {
@@ -87,11 +90,16 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     if (m.ground.n) c.g = mesh(makeGeometry(m.ground, ['position', 'aUV', 'aN', 'aM']), mats.g, 20, false); if (m.build.n) c.b = mesh(makeGeometry(m.build, ['position', 'aUV', 'aN', 'aB', 'aC']), mats.b, 5, true); if (m.detail.n) c.d = mesh(makeGeometry(m.detail, ['position', 'aUV', 'aN', 'aB', 'aC']), mats.b, 6, true); c.state = 'upload'; const last = uploads[uploads.length - 1], done = () => { c.state = 'live'; c.fade = 0; c.born = clock; if (c.old) swap(c); propsDirty = true; lightDirty = true; if (c.dist < 260) cellsV++; }; if (last && (c.g || c.b)) last.done = done; else done();
   }
   /** Measured shapes for one cell (see live/hooks.js): remembered for later, and a cell already drawn is rebuilt and swapped once its buffers are uploaded. */
-  const shapeOf = new Map(), redo = [];
-  function refresh(i, j, shapes) { const k = key(i, j); if (shapes) shapeOf.set(k, shapes); else shapeOf.delete(k); if (!cells.has(k)) return Promise.resolve(false); return new Promise(ok => { const old = redo.find(r => r.k === k); if (old) old.ok(false); if (old) old.ok = ok; else redo.push({ k, i, j, ok }); }); }
+  const known = new Map(), redo = [], FIELDS = ['shapes', 'roofs', 'types', 'trees'];
+  /** Merges measured data into a cell, loaded or not (API.md, Real data). -> true once it is on screen, false when the cell is not loaded */
+  function setCell(i, j, patch) {
+    if (dead) return Promise.resolve(false); if ('tint' in patch) tint?.set(i, j, patch.tint); const F = FIELDS.filter(f => f in patch); if (!F.length) return Promise.resolve(true); const k = key(i, j), o = { ...known.get(k) }; for (const f of F) if (patch[f]) o[f] = patch[f]; else delete o[f]; known.delete(k); known.set(k, o); if (known.size > 900) known.delete(known.keys().next().value); return rebuild(i, j);
+  }
+  const refresh = (i, j, shapes) => setCell(i, j, { shapes: shapes || null });
+  function rebuild(i, j) { const k = key(i, j); if (!cells.has(k)) return Promise.resolve(false); return new Promise(ok => { const old = redo.find(r => r.k === k); if (old) old.ok(false); if (old) old.ok = ok; else redo.push({ k, i, j, ok }); }); }
   function rework() { // one at a time, and only when nothing else waits
     if (!redo.length || inflight || want.length || arrived.length || uploads.length) return; const q = redo[0], c = cells.get(q.k); if (!c || c.dying) { redo.shift(); q.ok(false); return; } if (c.state !== 'live') return; const s = pool.slot((q.i >> 3) * 7 + (q.j >> 3) * 3); if (s < 0) return; redo.shift(); inflight++;
-    pool.run(s, 'cell', [q.i, q.j, shapeOf.get(q.k)]).then(r => { inflight--; if (dead || cells.get(q.k) !== c || c.state !== 'live') return q.ok(false); const n = { cx: q.i, cy: q.j, box: c.box, state: 'phys', t0: 0, fade: 1, dist: c.dist, data: r, old: c, ok: q.ok }; arrived.push(n); }).catch(e => { inflight--; console.warn('cell rebuild', e.message); q.ok(false); });
+    pool.run(s, 'cell', [q.i, q.j, known.get(q.k)]).then(r => { inflight--; if (dead || cells.get(q.k) !== c || c.state !== 'live') return q.ok(false); const n = { cx: q.i, cy: q.j, box: c.box, state: 'phys', t0: 0, fade: 1, dist: c.dist, data: r, old: c, ok: q.ok }; arrived.push(n); }).catch(e => { inflight--; console.warn('cell rebuild', e.message); q.ok(false); });
   }
   function swap(n) { const c = n.old; n.old = null; if (cells.get(key(c.cx, c.cy)) !== c) { free(n); n.ok(false); return; } phys.add(n.p); n.p = null; cells.set(key(c.cx, c.cy), n); free(c); c.state = 'dead'; n.fade = c.fade; n.ok(true); }
   const free = c => { for (const o of [c.g, c.b, c.d]) if (o) { statics.remove(o); if (o.userData.shadow) shadowScene.remove(o.userData.shadow); freeGeometry(o.geometry); } };
@@ -102,7 +110,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     want.sort((p, q) => q[0] - p[0]); for (const c of [...cells.values()]) { const d = distBox(c.box, x, z); c.dist = d; if (d > R + 320 && c.state !== 'loading') c.dying ? 0 : c.state === 'live' ? c.dying = true : drop(c); else if (d < R + 200) c.dying = false; }
   }
   function dispatch() {
-    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: distBox(cellBox(i, j), fx0.x, fx0.z) }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j, shapeOf.get(key(i, j))]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (/map tile/.test(e.message)) stats.tileError = e.message; if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
+    while (want.length && inflight < Math.max(1, pool.w.length * 2)) { const [, i, j] = want[want.length - 1], s = pool.slot((i >> 3) * 7 + (j >> 3) * 3); if (s < 0) break; want.pop(); if (cells.has(key(i, j))) continue; const c = { cx: i, cy: j, box: cellBox(i, j), state: 'loading', t0: performance.now(), fade: 0, dist: distBox(cellBox(i, j), fx0.x, fx0.z) }; cells.set(key(i, j), c); inflight++; pool.run(s, 'cell', [i, j, known.get(key(i, j))]).then(r => { inflight--; if (c.state === 'loading') finish(c, r); }).catch(e => { inflight--; cells.delete(key(i, j)); if (/map tile/.test(e.message)) stats.tileError = e.message; if (!lastErr) console.error('cell', i, j, e); lastErr = e; }); }
   }
 
   // ---- far city, sea map, water
@@ -177,7 +185,7 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
     const x = focus.x, z = focus.z; if (fx0) { const k = Math.min(1, dt * 3); if (focus.vx !== undefined) speed = { x: focus.vx, z: focus.vz }; else if (dt > 0) { const vx = (x - fx0.x) / dt, vz = (z - fx0.z) / dt; if (Math.hypot(vx, vz) < 150) { speed.x += (vx - speed.x) * k; speed.z += (vz - speed.z) * k; } } } fx0 = { x, z }; last = fx0;
     // near/far for this altitude
     const eye = camera.position; const nr = .18 + Math.max(0, eye.y - 6) * .012; if (Math.abs(camera.near - nr) > nr * .15 || camera.far !== farOff) { camera.near = nr; camera.far = farOff; camera.updateProjectionMatrix(); }
-    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch(); if (redo.length) rework(); shapes?.update(x, z, speed.x, speed.z, dt); if (live) farPlan(x, z); pool.tick(waiters.length ? 24 : opt.sliceMs || 4);
+    const c = cellAt(x, z); planT -= dt; const R = Q.base + Math.min(500, Math.max(0, eye.y - 40) * 1.5); if (planT <= 0 || c[0] !== fcx || c[1] !== fcy) { fcx = c[0]; fcy = c[1]; planT = .25; plan(x, z, speed.x, speed.z, R); } dispatch(); if (redo.length) rework(); ground?.update(x, z, speed.x, speed.z, dt); shapes?.update(x, z, speed.x, speed.z, dt); if (tint) { const [i, j] = cellAt(x, z); sent += tint.update(i, j, waiters.length ? 8 : 1); } if (live) farPlan(x, z); pool.tick(waiters.length ? 24 : opt.sliceMs || 4);
     // time-sliced upload; geometry objects are only created while there is budget left
     sent = 0; const b0 = performance.now(); let B = opt.timeSlice ? opt.budgetMs * (waiters.length ? Math.max(1, Math.min(8, dt / .016)) : 1) : 1e9; arrived.sort((p, q) => q.dist - p.dist); pump(B); while (arrived.length && (waiters.length || !opt.timeSlice || sent < opt.budgetKB * 1024) && (performance.now() - b0 < B * .6) && uploads.length < 40) { const a = arrived.pop(); if (a.state !== 'phys') continue; materialise(a); pump(Math.max(0, B - (performance.now() - b0))); }
     sky.update(dt); U.uEye.value.copy(eye); entities.sync(state, dt, clock);
@@ -204,11 +212,12 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
   }
   /** Resolves when every cell within r metres is drawn and solid; these cells are built before all others. onProgress(0..1). */
   const whenReady = (x, z, r = 250, onProgress) => new Promise(ok => { planT = 0; let best = -1; waiters.push({ x, z, r, ok, test: () => { let n = 0, d = 0; const a = cellAt(x - r, z - r), b = cellAt(x + r, z + r); for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) if (distBox(cellBox(i, j), x, z) < r) { const c = cells.get(key(i, j)); n++; if (c) d += { loading: .1, phys: .6, upload: .8, live: 1 }[c.state] || 0; } const f = n ? d / n : 1; if (f > best) onProgress?.(best = f); return f > .9999; } }); });
-  const shapes = live && opt.shapes !== false ? createShapes({ live, refresh, cells }) : null; // measured roofs and walls arrive after the first picture
+  const ground = live && opt.ground !== false ? createGround({ live, setCell }) : null; // colours, roofs and trees seen from the air
+  const shapes = live && opt.shapes !== false ? createShapes({ live, refresh, cells, onTrees: (i, j, t) => ground?.trees(i, j, t) }) : null; // measured roofs and walls arrive after the first picture
   const mine = scene.children.filter(o => !outside.has(o));
   let readyOk; const ready = new Promise(ok => { readyOk = ok; }); waiters.push({ ok: () => readyOk(), test: () => { const p = fx0; if (!p) return false; const c = cells.get(key(...cellAt(p.x, p.z))); if (!c || c.state !== 'live') return false; for (const q of cells.values()) if (q.dist < 200 && q.state !== 'live') return false; return want.every(w => distBox(cellBox(w[1], w[2]), p.x, p.z) > 200); } });
   return {
-    update, render, ready, whenReady, refresh, scene, shapes, main: () => post.main, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt, mats, field, pool,
+    update, render, ready, whenReady, refresh, setCell, scene, shapes, measured: ground, main: () => post.main, farDone, stats, entities, sky, get colliders() { return phys.colliders; }, get water() { return phys.water; }, get ground() { return phys.ground; }, phys, cells, cpu, options: opt, mats, field, pool,
     setTimeOfDay(s) { sky.time = ((s % 86400) + 86400) % 86400; }, setWeather(w, snap) { sky.setWeather(w); if (snap) sky.snap(); }, lockSky(v) { todLocked = v; }, setSize(w, h, dpr = 1) { dpr = Math.min(dpr, Math.max(1, Math.sqrt(3.7e6 / (w * h)))); W = Math.round(w * dpr); Hh = Math.round(h * dpr); renderer.setPixelRatio(1); renderer.setSize(W, Hh, false); }, lightning: () => sky.strike,
     setQuality(q) { const n = QUALITY[q]; if (!n) return; const keep = Q; Q = Object.assign(Q, n); void keep; post.q = Q; post.w = 0; for (const m of [mats.g, mats.b, mats.gf, mats.bf, field.mat]) { m.defines.SH_TAPS = Q.taps; m.needsUpdate = true; } for (const s of SH) { s.rt.setSize(Q.sh, Q.sh); s.c.set(1e9, 0, 0); } U.uShPar.value.set(1 / Q.sh, 1 / Q.sh, 0, 0); lightRT.setSize(Q.light, Q.light); planT = 0; propsDirty = true; quality = q; }, get quality() { return quality; },
     /** Compiles every shader without blocking where the browser can (KHR_parallel_shader_compile). Await it before the first draw. */
@@ -216,14 +225,14 @@ export async function createWorld({ renderer, scene, camera, quality = 'med', da
       const set = new Set([...Object.values(mats), post.down, post.up, post.final]), add = o => { for (const m of [o.material].flat()) if (m) set.add(m); }; for (const o of mine) o.traverse(add); for (const q of [shadowScene, lightScene, sky.lutScene, sky.cloudScene]) q?.traverse(add);
       const s = new THREE.Scene(), g = new THREE.BufferGeometry(), cam = new THREE.PerspectiveCamera(), t = performance.now(), list = [...set].filter(m => m.isMaterial); let blocked = 0; const jobs = []; for (const m of list) { if (dead) return; s.clear(); s.add(new THREE.Mesh(g, m)); const a = performance.now(); jobs.push(renderer.compileAsync(s, cam)); const d = performance.now() - a; blocked = Math.max(blocked, d); if (d > 4) await new Promise(k => setTimeout(k)); }
       await Promise.all(jobs); const step = async f => { const a = performance.now(); f(); const d = performance.now() - a; blocked = Math.max(blocked, d); if (d > 4) await new Promise(k => setTimeout(k)); };
-      for (const p of [...renderer.info.programs]) { if (dead) return; await step(() => { p.getUniforms(); p.getAttributes(); }); } for (const k in U) if (U[k].value?.isTexture && !U[k].value.isRenderTargetTexture && !U[k].value.isDepthTexture) { if (dead) return; await step(() => renderer.initTexture(U[k].value)); }
+      for (const p of [...renderer.info.programs]) { if (dead) return; await step(() => { p.getUniforms(); p.getAttributes(); }); } const bones = {}; for (const m of list) for (const k in m.uniforms || {}) { const v = m.uniforms[k]?.value; if (v?.isTexture && v !== field.tex && v.version > 0) bones[k + m.id] = { value: v }; } const TX = { ...bones, ...U }; for (const k in TX) if (TX[k].value?.isTexture && !TX[k].value.isRenderTargetTexture && !TX[k].value.isDepthTexture) { if (dead) return; await step(() => renderer.initTexture(TX[k].value)); }
       return stats.warm = { programs: list.length, ms: Math.round(performance.now() - t), longest: +blocked.toFixed(1) };
     },
     /** Frees everything this world made on the GPU and in the scene; createWorld may then be called again on the same renderer. */
     dispose() {
       if (dead) return; dead = pool.dead = true; pool.w.forEach(w => w.terminate()); for (const c of [...cells.values()]) drop(c); for (const f of [...fars]) dropFar(f); uploads.length = arrived.length = waiters.length = 0;
       const free = o => { if (o.geometry) { if (o.geometry.userData?.bufs) freeGeometry(o.geometry); else o.geometry.dispose(); } for (const m of [o.material].flat()) m?.dispose?.(); };
-      shapes?.dispose(); names?.dispose(); for (const o of mine) { o.traverse(free); scene.remove(o); } for (const s of [shadowScene, lightScene, post.scene, sky.lutScene, sky.cloudScene]) s?.traverse(free); for (const m of [...Object.values(mats), post.down, post.up, post.final]) m.dispose?.();
+      shapes?.dispose(); ground?.dispose(); tint?.dispose(); names?.dispose(); for (const o of mine) { o.traverse(free); scene.remove(o); } for (const s of [shadowScene, lightScene, post.scene, sky.lutScene, sky.cloudScene]) s?.traverse(free); for (const m of [...Object.values(mats), post.down, post.up, post.final]) m.dispose?.();
       for (const o of [entities, field]) for (const v of Object.values(o)) for (const t of [v].flat()) { if (t?.isTexture || t?.isMaterial || t?.isBufferGeometry) t.dispose(); }
       for (const t of [post.main, ...post.pyr || [], sky.rt, ...sky.cl, lightRT, plRT, ...SH.map(s => s.rt), black, maskTex, U.uNoise.value, U.uSigns.value, ...texs]) { t?.depthTexture?.dispose(); t?.dispose(); }
       for (const k in U) if (U[k].value?.isTexture) U[k].value = null; renderer.setRenderTarget(null); renderer.resetState();

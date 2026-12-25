@@ -8,7 +8,7 @@ export const BARKS = {
   crash: ['That was a brand new bumper!', 'Are you KIDDING me?', 'I have your plate, friend!', 'My cousin does bodywork, but still!'],
   scream: ['Run!', 'That’s a gun!', 'Get down!', 'Not today, no no no!'], film: ['This is going straight on Pelican.', 'Hold still, I’m filming.', 'Nobody’s going to believe this.'],
   call: ['Hello, police? Yeah, right in front of me.', 'I need officers here, now.', 'I saw everything. Everything.'], greet: ['Hey there.', 'Hot enough for you?', 'Buenas.', 'Nice day to do nothing.'],
-  mad: ['Say that again.', 'Walk away while it’s funny.', 'You want a problem? Get in line.'], rage: ['Get out here!', 'Who taught you to drive?', 'You’re paying for that!'], rain: ['Every day at four, like a bill.'], hands: ['Okay, okay! Hands up, see?', 'Take it easy!'],
+  mad: ['Say that again.', 'Walk away while it’s funny.', 'You want a problem? Get in line.'], rage: ['Get out here!', 'Who taught you to drive?', 'You’re paying for that!'], rain: ['Every day at four, like a bill.'], owner: ['Hey! That’s my car!', 'Get away from my car!', 'I’m calling the police!'], hands: ['Okay, okay! Hands up, see?', 'Take it easy!'],
 };
 export class Peds {
   constructor(sim) {
@@ -106,6 +106,9 @@ export class Peds {
   /** Called when a witness decides to phone. The police module owns the outcome. */
   phone(p, w) { p._wit = w; p._st = 'call'; p.anim = 'phone'; p._tm = w.left; p._road = false; p.vx = p.vz = 0; p.speed = 0; this.say(p, 'call', 3); }
 
+  /** A robbed owner phones the police with what they remember, unless somebody already has. */
+  report(p) { const r = p._report, P = this.sim.police; if (!r) return false; p._report = null; if (this.sim.state.wanted.stars || P.desc.vehicle === r.flags.vehicle) return false; P.addWitness(p, r.pts, r.type, r.x, r.z, r.flags); return true; }
+
   act(p, dt) {
     const sim = this.sim, net = this.net;
     switch (p._st) {
@@ -119,13 +122,13 @@ export class Peds {
       case 'idle': p.vx = p.vz = 0; p.speed = 0; p.anim = p._base === 'talk' || !p._base ? 'idle' : p._base; if ((p._tm -= dt) < 0) { if (p._w) { p._st = 'walk'; p._dir = sim.rng.chance(0.5) ? 1 : -1; } else p._tm = 20; } break;
       case 'dodge': p.vx = p._hx * 4.6; p.vz = p._hz * 4.6; this.slide(p, dt); p.anim = 'run'; p.speed = 4.6; if ((p._tm -= dt) < 0) this.toWalk(p); break;
       case 'flee': { if ((this.tick + p.id) % 20 === 0) { const away = headingOf(p.x - p._thx, p.z - p._thz); p._hd += clamp(wrap(away - p._hd), -0.4, 0.4); if (sim.t - (p._bump ?? -9) < 0.2) p._hd += p.id & 1 ? 0.9 : -0.9; if (sim.env.isWater(p.x + Math.sin(p._hd) * 3, p.z - Math.cos(p._hd) * 3, p.y)) p._hd += 1.8; }
-        const s = p._spdF ?? 5; p.vx = Math.sin(p._hd) * s; p.vz = -Math.cos(p._hd) * s; this.slide(p, dt); p.heading = turnTo(p.heading, p._hd, 8 * dt); p.speed = s; p.anim = 'run'; p._road = true; if ((p._tm -= dt) < 0) { if (this.canGoBack(p)) { p._st = 'back'; p._tm = 20; p.mood = 'calm'; } else this.toWalk(p); } break; }
+        const s = p._spdF ?? 5; p.vx = Math.sin(p._hd) * s; p.vz = -Math.cos(p._hd) * s; this.slide(p, dt); p.heading = turnTo(p.heading, p._hd, 8 * dt); p.speed = s; p.anim = 'run'; p._road = true; if ((p._tm -= dt * (p._report ? 2.5 : 1)) < 0) { if (this.report(p)) break; if (this.canGoBack(p)) { p._st = 'back'; p._tm = 20; p.mood = 'calm'; } else this.toWalk(p); } break; }
       case 'cower': case 'hands': p.vx = p.vz = 0; p.speed = 0; if ((p._tm -= dt) < 0) { if (p._st === 'hands') { p._st = 'walk'; this.alarm(p, sim.state.player.x, sim.state.player.z, 'gun'); if (p._st === 'walk') this.toWalk(p); } else this.toWalk(p); } break;
       case 'film': p.vx = p.vz = 0; p.speed = 0; p.heading = turnTo(p.heading, headingOf(p._thx - p.x, p._thz - p.z), 6 * dt); if ((p._tm -= dt) < 0) { sim.phone.filmed(p); this.toWalk(p); } break;
       case 'call': { const w = p._wit; if (!w || w.done) { p._wit = null; this.toWalk(p); break; } p.heading = turnTo(p.heading, headingOf(w.x - p.x, w.z - p.z), 4 * dt); break; } // countdown lives in police.js
       case 'down': { p.vx *= 1 - 2.6 * dt; p.vz *= 1 - 2.6 * dt; this.slide(p, dt); p.anim = 'fall'; if ((p._tm -= dt) < 0) { if (p._keep) { p._st = 'scripted'; break; } if (p._after === 'fight') { p._st = 'fight'; p._tm = 10; } else { p._st = 'walk'; this.alarm(p, sim.state.player.x, sim.state.player.z, 'hurt'); if (p._st === 'walk') this.toWalk(p); } p._after = null; } break; }
       case 'dead': p.vx *= 1 - 3 * dt; p.vz *= 1 - 3 * dt; if (p.vx * p.vx + p.vz * p.vz > 0.01) this.slide(p, dt); p.speed = 0; break;
-      case 'fight': { const t = p._foe && !p._foe._gone ? p._foe : sim.state.player, inCar = t === sim.state.player && t.vehicle, d = dist(p.x, p.z, t.x, t.z); p._road = true; if ((p._tm -= dt) < 0 || d > 40 || t.mode === 'dead' || t._st === 'dead' || t._st === 'back') { p.mood = 'calm'; p._foe = null; if (this.canGoBack(p)) { p._st = 'back'; p._tm = 14; } else this.toWalk(p); break; }
+      case 'fight': { const t = p._foe && !p._foe._gone ? p._foe : sim.state.player, inCar = t === sim.state.player && t.vehicle, d = dist(p.x, p.z, t.x, t.z); p._road = true; if ((p._tm -= dt) < 0 || d > 40 || t.mode === 'dead' || t._st === 'dead' || t._st === 'back') { p.mood = 'calm'; p._foe = null; if (this.report(p)) break; if (this.canGoBack(p)) { p._st = 'back'; p._tm = 14; } else this.toWalk(p); break; }
         if (d > (inCar ? 2.2 : 1.1)) { this.go(p, t.x, t.z, 4.8, dt); p.anim = 'run'; } else { p.speed = 0; p.vx = p.vz = 0; p.heading = turnTo(p.heading, headingOf(t.x - p.x, t.z - p.z), 9 * dt); p.anim = 'punch'; if ((p._atk -= dt) < 0) { p._atk = 0.9; if (t === sim.state.player) { if (inCar) sim.vehicles.damage(sim.playerVehicle, 6, null); else sim.hurtPlayer(6, p); } else { t.health = Math.max(40, t.health - 5); if (sim.rng.chance(0.2)) this.say(t, 'mad'); } sim.emit('melee', { x: p.x, y: p.y + 1.2, z: p.z }); } } break; }
       case 'back': { const v = p._own; if (!this.canGoBack(p) || (p._tm -= dt) < 0) { this.toWalk(p); break; } p._road = true; p.anim = 'walk'; if (this.go(p, v.x - Math.cos(v.heading) * (v._t.width / 2 + 0.4), v.z - Math.sin(v.heading) * (v._t.width / 2 + 0.4), 2.2, dt) < 0.7) this.backToCar(p); break; }
       default: break; // scripted: clerk, mission and police peds are moved by their owners

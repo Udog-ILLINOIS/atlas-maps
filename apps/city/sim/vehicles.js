@@ -127,7 +127,7 @@ export class VehicleSys {
     const pvx = v.vx - v.w * rz, pvz = v.vz + v.w * rx, vn = pvx * c.nx + pvz * c.nz; if (vn >= 0) return 0;
     const rn = rx * c.nz - rz * c.nx, J = (-(1.18) * vn * give) / (1 / t.mass + (rn * rn) / t.izz); this.impulse(v, c.nx * J, c.nz * J, rx, rz);
     const tx = -c.nz, tz = c.nx, vt = pvx * tx + pvz * tz, rt = rx * tz - rz * tx, Jt = clamp(-vt / (1 / t.mass + (rt * rt) / t.izz), -0.22 * J, 0.22 * J); this.impulse(v, tx * Jt, tz * Jt, rx, rz);
-    const dv = J / t.mass; if (dv > 1.2) { this.damage(v, (dv - 1.2) ** 1.4 * 14, null, rx, rz, true); this.crash(v, dv, 'wall'); } return dv;
+    const dv = J / t.mass; if (dv > 1.2) { this.damage(v, (dv - 1.2) ** 1.4 * 6.2, null, rx, rz, true); this.crash(v, dv, 'wall'); if (v === this.sim.playerVehicle) this.sim.player.jolt(dv); } return dv;
   }
   impulse(v, ix, iz, rx, rz) { v.vx += ix / v._t.mass; v.vz += iz / v._t.mass; v.w += (rx * iz - rz * ix) / v._t.izz; v._sleep = 0; }
   crash(v, dv, what) { if (this.sim.t - (v._crT ?? -9) < 0.25) return; v._crT = this.sim.t; this.sim.emit('crash', { x: v.x, y: v.y, z: v.z, force: Math.min(1, dv / 14), what, vehicle: v.id, player: v === this.sim.playerVehicle }); }
@@ -180,8 +180,8 @@ export class VehicleSys {
     const tx = -nz, tz = nx, vt = rvx * tx + rvz * tz, Jt = clamp(-vt / K, -0.3 * J, 0.3 * J); this.impulse(a, -tx * Jt, -tz * Jt, rax, raz); this.impulse(b, tx * Jt, tz * Jt, rbx, rbz);
     const da = J / ma, db = J / mb, now = this.sim.t;
     if (da > 0.8 || db > 0.8) {
-      if (da > 1.5) this.damage(a, (da - 1.5) ** 1.35 * 12, b.driver === 'player' ? 'player' : null, rax, raz, true); if (db > 1.5) this.damage(b, (db - 1.5) ** 1.35 * 12, a.driver === 'player' ? 'player' : null, rbx, rbz, true);
-      this.crash(a, Math.max(da, db), 'vehicle'); if (a.driver === 'player' && b.driver === 'npc') this.sim.traffic.bumped(b, a, db); else if (b.driver === 'player' && a.driver === 'npc') this.sim.traffic.bumped(a, b, da);
+      if (da > 1.5) this.damage(a, (da - 1.5) ** 1.35 * 7.2, b.driver === 'player' ? 'player' : null, rax, raz, true); if (db > 1.5) this.damage(b, (db - 1.5) ** 1.35 * 7.2, a.driver === 'player' ? 'player' : null, rbx, rbz, true);
+      if (a.driver === 'player') this.sim.player.jolt(da); else if (b.driver === 'player') this.sim.player.jolt(db); this.crash(a, Math.max(da, db), 'vehicle'); if (a.driver === 'player' && b.driver === 'npc') this.sim.traffic.bumped(b, a, db); else if (b.driver === 'player' && a.driver === 'npc') this.sim.traffic.bumped(a, b, da);
       if ((a.driver === 'player' && b._cop) || (b.driver === 'player' && a._cop)) this.sim.police.rammed(a.driver === 'player' ? b : a, a.driver === 'player' ? db : da, a.driver === 'player' ? a : b);
     }
     a._hitT = b._hitT = now; return true;

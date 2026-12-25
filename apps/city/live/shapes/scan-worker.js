@@ -7,20 +7,24 @@ import { sources } from './providers.js';
 import { localise, gather, mercBox } from './points.js';
 import { measure } from './measure.js';
 import { Store } from './store.js';
+import { findTrees } from '../ground/trees.js';
 
-const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, R = 270, RBIG = 750, VERSION = 1;
+const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 3;
+// two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
+const NEAR = [0, 330, 170], NEARBIG = [0, 800, 420], STEP = [0, 2.5, 1.25];
 let S = null, focus = null, moved = 0, started = 0, spent = 0, busy = false, store = null, src = null, srcAt = null, abort = null, target = null; const tiles = new Map(), done = new Map();
 const stats = { bytes: 0, cells: 0, shapes: 0, rejected: 0, cached: 0, ms: 0, tris: 0, source: '', why: '' }, key = (x, y) => x + '/' + y;
 const big = q => q.A > 1800 || q.h > 32;
-async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.A < 30) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c), l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
+async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.A < 30) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c), l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } m.ways = [...t.roads || [], ...t.paths || []]; return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
 const dist = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
 const budget = () => FIRST + moved * PER_M + Math.max(0, (Date.now() - started) / 1000 - 60) * IDLE - spent;
 
-/** The next piece of work: nearest cells first; in distant cells only what stands out. */
+/** The next piece of work: nearest cells first; in distant cells only what stands out. A cell remembers per building which pass it has had. */
 async function next() {
-  const f = focus, v = Math.hypot(f.vx, f.vz), lead = Math.min(v * 3, 120), x = f.x + (v > 3 ? f.vx / v * lead : 0), z = f.z + (v > 3 ? f.vz / v * lead : 0), a = cellAt(x - RBIG, z - RBIG), b = cellAt(x + RBIG, z + RBIG), L = [];
-  for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { const d = dist(tileBox(17, i, j), x, z), lvl = d < R ? 2 : d < RBIG ? 1 : 0, have = done.get(key(i, j))?.lvl || 0; if (lvl > have) L.push([lvl === 2 ? d * .6 : 80 + d, i, j, lvl]); }
-  L.sort((p, q) => p[0] - q[0]); for (const [, i, j, lvl] of L) { let m; try { m = await tile(i >> 3, j >> 3); } catch { continue; } const all = m.get(key(i, j)) || [], D = done.get(key(i, j)) || { lvl: 0, shapes: {}, seen: new Set() }, todo = all.filter(q => !D.seen.has(q.id) && (lvl === 2 || big(q))); done.set(key(i, j), D); if (!todo.length) { D.lvl = lvl; continue; } return { i, j, lvl, D, todo }; } return null;
+  const f = focus, v = Math.hypot(f.vx, f.vz), lead = Math.min(v * 3, 120), x = f.x + (v > 3 ? f.vx / v * lead : 0), z = f.z + (v > 3 ? f.vz / v * lead : 0), a = cellAt(x - NEARBIG[1], z - NEARBIG[1]), b = cellAt(x + NEARBIG[1], z + NEARBIG[1]), L = [];
+  for (let i = a[0]; i <= b[0]; i++) for (let j = a[1]; j <= b[1]; j++) { const d = dist(tileBox(17, i, j), x, z), had = done.get(key(i, j))?.had || {}; for (const p of [1, 2]) { if (d < NEAR[p] && !had['a' + p]) L.push([d + (p - 1) * 70, i, j, p, 'a']); else if (d < NEARBIG[p] && !had['b' + p] && !had['a' + p]) L.push([d * .8 + 60 + (p - 1) * 70, i, j, p, 'b']); } }
+  L.sort((p, q) => p[0] - q[0]);
+  for (const [, i, j, p, kind] of L) { let m; try { m = await tile(i >> 3, j >> 3); } catch { continue; } const D = done.get(key(i, j)) || { had: {}, shapes: {}, seen: new Map() }; done.set(key(i, j), D); const todo = (m.get(key(i, j)) || []).filter(q => (D.seen.get(q.id) || 0) < p && (kind === 'a' || big(q))); if (!todo.length) { D.had[kind + p] = true; continue; } return { i, j, p, kind, D, todo }; } return null;
 }
 async function run() {
   if (busy || !focus) return; busy = true;
@@ -29,18 +33,20 @@ async function run() {
     if (!src.length) { stats.why = 'no open scan here'; break; } const w = await next(); if (!w) { stats.why = 'done'; break; } if (!await work(w)) break;
   } } catch (e) { if (e.name !== 'AbortError') { stats.why = String(e.message || e); console.warn('shapes', e); } } finally { busy = false; stats.bytes = spent; postMessage({ stats }); }
 }
-async function work({ i, j, lvl, D, todo }) {
-  const s = src[0], id = `${VERSION}|${s.id}|${i}/${j}/${lvl}`, box = tileBox(17, i, j), old = await store.get(id); target = box;
-  if (old) { for (const q of todo) { D.seen.add(q.id); if (old[q.id]) D.shapes[q.id] = old[q.id]; } stats.cached++; D.lvl = lvl; emit(i, j, D, todo); return true; }
-  const lat = fromLocal(0, -(box[1] + box[3]) / 2)[1], got = {};
-  for (const part of [todo.filter(big), todo.filter(q => !big(q))]) {
-    if (!part.length) continue; let res = null; for (const q of part) q.want = [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9]; abort = new AbortController();
-    for (const c of src) { const e = c.ept; try { await e.init(); } catch { continue; } const depth = e.depthFor(1.25, lat), N = (await e.find(part.map(q => ({ box: mercBox(q.want), depth })))).filter(n => n.d > depth - 2); if (N.length) { res = { e, N, depth }; break; } }
-    if (!res) continue; const { e, N, depth } = res, b0 = e.bytes, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * BPP), 0); if (cost > budget()) { stats.why = 'budget'; return false; }
-    const L = await Promise.all(limit(N, 6, async n => { const p = await e.load(n.key, abort.signal, 48); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
-    part.sort((a, b) => b.A - a.A); for (const q of part) { if (inner(q, todo, got)) { got[q.id] = { ...NONE, h: q.h }; continue; } const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(depth, lat) }); } catch (err) { console.warn('shape', q.id, err); } if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++; } stats.ms += performance.now() - t0;
+async function work({ i, j, p, kind, D, todo }) {
+  const s = src[0], id = `${VERSION}|${s.id}|${i}/${j}/${kind}${p}`, box = tileBox(17, i, j), old = await store.get(id); target = box;
+  const finish = got => { for (const q of todo) { D.seen.set(q.id, p); if (got[q.id]) D.shapes[q.id] = got[q.id]; } D.had[kind + p] = true; if (got.trees?.length) postMessage({ cell: [i, j], trees: got.trees }); emit(i, j, D, todo); return true; }; if (old) { stats.cached++; return finish(old); }
+  const lat = fromLocal(0, -(box[1] + box[3]) / 2)[1], got = {}; let res = null; for (const q of todo) q.want = [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9]; abort = new AbortController();
+  for (const c of src) { const e = c.ept; try { await e.init(); } catch { continue; } const fine = e.depthFor(STEP[2], lat), depth = Math.min(fine, e.depthFor(STEP[p], lat)), b0 = e.bytes, N = (await e.find(todo.map(q => ({ box: mercBox(q.want), depth })))).filter(n => n.d >= Math.min(depth, fine - 1)); spent += e.bytes - b0; if (N.length) { res = { e, N, depth }; break; } }
+  if (!res) { stats.rejected += todo.length; return finish(got); }
+  const { e, N, depth } = res, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * BPP), 0); if (cost > budget()) { stats.why = 'budget'; return false; } const b0 = e.bytes;
+  const L = await Promise.all(limit(N, 6, async n => { const p = await e.load(n.key, abort.signal, 60); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
+  todo.sort((a, b) => b.A - a.A); for (const q of todo) {
+    if (inner(q, todo, got)) { got[q.id] = { ...NONE, h: q.h }; continue; } const pts = gather(L, q.want); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
+    if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++;
   }
-  for (const q of todo) { D.seen.add(q.id); if (got[q.id]) D.shapes[q.id] = got[q.id]; } D.lvl = lvl; stats.cells++; store.put(id, got); emit(i, j, D, todo); return true;
+  if (kind === 'a' && p === 2) try { const m = await tile(i >> 3, j >> 3), B = [...m.values()].flat().filter(q => q.box[0] < box[2] && q.box[2] > box[0] && q.box[1] < box[3] && q.box[3] > box[1]), t1 = performance.now(); got.trees = findTrees({ box, pts: gather(L, box), buildings: B, roads: m.ways, ground: null }); stats.trees = (stats.trees || 0) + got.trees.length / 5; stats.treeMs = (stats.treeMs || 0) + performance.now() - t1; } catch (err) { console.warn('trees', err); }
+  stats.ms += performance.now() - t0; stats.cells++; stats['pass' + p] = (stats['pass' + p] || 0) + 1; store.put(id, got); return finish(got);
 }
 /** The map draws many towers as a stack of overlapping parts. The scan sees the finished stack, so what lies on a measured outline is not drawn again. */
 const NONE = { v: new Float32Array(0), faces: [], edges: new Float32Array(0), colliders: [], open: 0, inner: true };
@@ -49,7 +55,7 @@ const share = (q, p) => { const b = q.box; let n = 0, k = 0; for (let j = 0; j <
 const limit = (L, n, f) => { let k = 0; const out = L.map(() => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); p.catch(() => {}); return { p, ok, no }; }), go = async () => { while (k < L.length) { const i = k++; try { out[i].ok(await f(L[i])); } catch (e) { out[i].no(e); } } }; for (let i = 0; i < n; i++) go(); return out.map(o => o.p); };
 /** A cell gets its own shapes; neighbours only those with open ground that reach into them (they change where one can walk). */
 function emit(i, j, D, todo) {
-  const send = new Map([[key(i, j), [i, j, D]]]); for (const q of todo) { const s = D.shapes[q.id]; if (!s || !(s.open > .02)) continue; const a = cellAt(q.box[0], q.box[1]), b = cellAt(q.box[2], q.box[3]); for (let x = a[0]; x <= b[0]; x++) for (let y = a[1]; y <= b[1]; y++) { if (x === i && y === j) continue; const k = key(x, y), E = done.get(k) || { lvl: 0, shapes: {}, seen: new Set() }; done.set(k, E); E.shapes[q.id] = s; send.set(k, [x, y, E]); } }
+  const send = new Map([[key(i, j), [i, j, D]]]); for (const q of todo) { const s = D.shapes[q.id]; if (!s || !(s.open > .02)) continue; const a = cellAt(q.box[0], q.box[1]), b = cellAt(q.box[2], q.box[3]); for (let x = a[0]; x <= b[0]; x++) for (let y = a[1]; y <= b[1]; y++) { if (x === i && y === j) continue; const k = key(x, y), E = done.get(k) || { had: {}, shapes: {}, seen: new Map() }; done.set(k, E); E.shapes[q.id] = s; send.set(k, [x, y, E]); } }
   stats.bytes = spent; for (const [x, y, E] of send.values()) if (Object.keys(E.shapes).length) postMessage({ cell: [x, y], shapes: E.shapes }); postMessage({ stats }); if (focus) for (const k of [...done.keys()]) if (dist(tileBox(17, ...k.split('/').map(Number)), focus.x, focus.z) > 2500) done.delete(k);
 }
 self.onmessage = ({ data: m }) => {

@@ -1,6 +1,6 @@
 // Keyboard + mouse, gamepad and touch, merged into the sim's input object. Edge actions survive until a fixed step consumes them.
 import { settings } from './settings.js';
-const EDGE = ['jump', 'enter', 'interact', 'switchChar', 'radio', 'weaponNext', 'reload', 'crouch', 'greet', 'antagonize', 'mask', 'surrender', 'holster'];
+const EDGE = ['jump', 'enter', 'interact', 'switchChar', 'radio', 'weaponNext', 'reload', 'crouch', 'greet', 'antagonize', 'mask', 'surrender', 'holster', 'cover', 'dodge'];
 const UI = new Set(['phone', 'map', 'pause', 'camera', 'radio']); // handled by the page, not by the sim
 const dz = (v, d = 0.16) => Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 - d);
 
@@ -61,6 +61,7 @@ export class Input {
     const digit = /^Digit([1-9])$/.exec(e.code);
     if (on && !e.repeat && digit && this.enabled) { this.emit('digit', +digit[1]); return; }
     if (!act) return;
+    if (act === 'radio' && !this.vehicle && this.enabled) { if (on && !e.repeat && !(e.ctrlKey || e.metaKey)) this.edges.add('cover'); return; } // Q: cover on foot, radio in a car
     if (UI.has(act)) { if (on && !e.repeat && !(e.ctrlKey || e.metaKey)) this.emit(act); return; }
     if (!this.enabled) return;
     if (e.ctrlKey && act !== 'crouch' || e.metaKey) return;
@@ -83,7 +84,7 @@ export class Input {
     if (hit(9)) this.emit('pause'); if (hit(8)) this.emit('map'); if (hit(12)) this.emit('phone');
     if (hit(0)) this.emit('padA'); if (hit(1)) this.emit('padB'); // menus
     if (this.enabled) {
-      if (hit(4)) { this.wheelHeld = true; this.emit('wheel', true); } if (up(4)) { this.wheelHeld = false; this.emit('wheel', false); }
+      if (hit(4) && !this.vehicle) { this.wheelHeld = true; this.emit('wheel', true); } if (up(4) && this.wheelHeld) { this.wheelHeld = false; this.emit('wheel', false); }
       if (this.wheelHeld) { this.emit('wheelAim', { x: rx || lx, y: ry || ly }); }
       else {
         const c = v => Math.sign(v) * v * v;
@@ -91,14 +92,16 @@ export class Input {
         if (rx || ry) this.lastLook = performance.now();
       }
       if (hit(3)) this.edges.add('enter'); if (hit(2)) this.edges.add(this.vehicle ? 'interact' : 'jump'); if (hit(1)) this.edges.add(this.vehicle ? 'radio_' : 'crouch');
-      if (hit(15)) this.edges.add('interact'); if (hit(13)) this.edges.add('switchChar'); if (hit(14)) this.emit('radio'); if (hit(11)) this.emit('camera');
-      if (hit(5) && !this.vehicle) this.edges.add('weaponNext');
+      if (hit(15)) this.edges.add('interact'); if (hit(13)) this.edges.add('switchChar'); if (hit(14)) { if (this.vehicle) this.emit('radio'); else this.edges.add('weaponNext'); } if (hit(11)) this.emit('camera');
+      if (hit(5) && !this.vehicle) this.edges.add('cover');
     }
-    this.pad = { lx, ly, rt: b(7), lt: b(6), a: b(0) > 0.5, x: b(2) > 0.5, rb: b(5) > 0.5, l3: b(10) > 0.5, b: b(1) > 0.5 };
+    this.pad = { lx, ly, rt: b(7), lt: b(6), a: b(0) > 0.5, x: b(2) > 0.5, rb: b(5) > 0.5, lb: b(4) > 0.5, l3: b(10) > 0.5, b: b(1) > 0.5 };
     this.padPrev = gp.buttons.map(x => x.value);
   }
   takeLook() { const l = { ...this.look }; this.look.x = this.look.y = 0; return l; }
   held(a) { return this.down.has(a) || this.touch.buttons.has(a); }
+  get aiming() { return !this.wheelHeld && !!(this.mouse.r || this.held('aim') || this.touch.aim || (this.pad && (this.vehicle ? this.pad.lb : this.pad.lt > 0.4))); }
+  get firing() { return !this.wheelHeld && !!(this.mouse.l || this.held('attack') || (this.pad && (this.vehicle ? this.pad.lb && this.pad.rb : this.pad.rt > 0.4))); }
   get lookBack() { return this.held('lookBack') || (this.vehicle && this.pad?.b); }
   get focus() { return this.held('focus'); }
   // Input for one fixed step. Edges are delivered once, in the first step after they happened.
@@ -113,14 +116,14 @@ export class Input {
     const wheel = this.wheelHeld, ck = this.clickAttack > 0; if (ck) this.clickAttack--;
     const i = {
       moveX: vehicle ? 0 : mx, moveY: vehicle ? 0 : my, throttle, brake, steer,
-      handbrake: !!(vehicle && (d('jump') || d('handbrake') || p?.a || p?.rb)),
+      handbrake: !!(vehicle && (d('jump') || d('handbrake') || p?.a || (p?.rb && !p.lb))),
       sprint: !!(!vehicle && (d('sprint') || p?.a || p?.l3 || (t.active && Math.hypot(t.x, t.y) > 0.92))),
-      attack: !wheel && !!(this.mouse.l || ck || d('attack') || (!vehicle && p && p.rt > 0.4)),
-      aim: !wheel && !!(this.mouse.r || d('aim') || t.aim || (!vehicle && p && p.lt > 0.4)),
+      attack: !wheel && !!(this.mouse.l || ck || d('attack') || (p && (vehicle ? p.lb && p.rb : p.rt > 0.4))),
+      aim: !wheel && !!(this.mouse.r || d('aim') || t.aim || (p && (vehicle ? p.lb : p.lt > 0.4))),
       horn: !!(d('horn') || (vehicle && p?.l3)),
     };
     for (const e of EDGE) i[e] = this.edges.has(e);
-    if (vehicle) i.jump = false;
+    if (vehicle) i.jump = i.cover = false; else if (i.jump && i.aim) { i.jump = false; i.dodge = true; } // jump while aiming is a dodge
     this.edges.clear();
     return i;
   }

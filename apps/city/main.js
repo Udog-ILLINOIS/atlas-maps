@@ -18,6 +18,7 @@ import { GameAudio } from './ui/audio.js';
 import { Radio, STATIONS } from './ui/radio.js';
 import { spawn } from './ui/spawn.js';
 import { Interp } from './ui/interp.js';
+import { dispatchLine, newsLine } from './ui/dispatch.js';
 import { Governor, GpuTimer, START, ratioOf } from './ui/governor.js';
 import { Bot } from './ui/bot.js';
 import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
@@ -42,7 +43,7 @@ const api = { state: S, nav, radio, audio };
 const title = new Title(ui, { start: n => start(n), settings: t => openPanel(t), hasSave: () => !!readSave() });
 const map = new PauseMap(ui, { state: () => ({ x: S().player.x, z: S().player.z, heading: S().player.heading, area: S().wanted.searchArea }), blips: () => blips(true), nav, close: () => overlay(null), sound: k => audio.uiSound(k), toMap: AT && (() => toMap()), travel: AT && (() => travel()), finder: AT && new Finder({ at: () => { const l = here(); return [l.lon, l.lat]; }, pois: () => { const l = here(); return around(l.lon, l.lat).then(a => a.pois); }, pick: x => { const [e, n] = toLocal(...x.lonlat); nav.setWaypoint({ x: e, z: -n, name: x.title }); map.lookAt({ x: e, z: -n }); } }), credit: AT && (() => credit()) });
 const phone = new Phone(ui, {
-  ...api, state: S, close: () => phone.show(false), openMap: () => { phone.show(false); overlay('map'); }, photo: () => { phone.show(false); photo(true); }, waypoint: p => nav.setWaypoint({ x: p.x, z: p.z }), toast: t => hud.toast(t),
+  ...api, place: AT && (() => place.hd || place.st || 'Here'), state: S, close: () => phone.show(false), openMap: () => { phone.show(false); overlay('map'); }, photo: () => { phone.show(false); photo(true); }, waypoint: p => nav.setWaypoint({ x: p.x, z: p.z }), toast: t => hud.toast(t),
   switchChar: () => input.edges.add('switchChar'), abort: () => G.sim.abortMission(), playRadio: i => { audio.start(); if (i < 0) { radio.play(false); G.radioOff = true; } else { G.radioOff = false; G.phoneRadio = true; radio.play(true); radio.set(i); } },
   call: w => { phone.show(false); if (w === 'car') { const r = G.sim.callCar?.(); hud.toast(r?.ok ? 'Your car is at the kerb.' : r?.reason || 'No car available right now.'); } else taxi(); },
 });
@@ -87,7 +88,7 @@ async function boot() {
 function makeSim(save) {
   const w = G.world; G.sim = createSimSafe(w); if (save) try { if (!G.sim.restore(save)) hud.toast('That save could not be read. Starting a new game.'); } catch (e) { console.warn('restore', e); }
   G.sim.step(STEP, {}); // the first step fills the streets and is slow, so it belongs to loading
-  G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); rig.snap(S().player); G.acc = 0; G.done = false;
+  G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); rig.snap(S().player); G.acc = 0; G.done = false;
 }
 // Control is handed over only when everything within NEAR metres is drawn and solid. A new spot is covered by a veil until then.
 const NEAR = 160;
@@ -143,7 +144,7 @@ async function enter(at, own, heat = false) {
     G.net = net; G.world = w; G.routes = nav.R = liveRoutes(cfg); resize();
     G.sim = createSim({ graph: net.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol', story: false, live: true, at: { x, z, heading: at.heading } });
     const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
-    G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });
+    G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });
     drop.progress(0.4, street(p) || 'Free roam', 'Raising the buildings'); nav.setTarget(null); nav.setWaypoint(at.way || (at.to ? (([e, no]) => ({ x: e, z: -no }))(toLocal(at.to.lon, at.to.lat)) : null));
     hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); hud.el.hidden = true; fade.style.transition = ''; fade.style.opacity = 0; G.fadeV = 0;
     rig.dropFrom(p, 330, () => { hud.toast(heat ? 'Still driving.' : street(S().player) || 'You are on the road.', 2200); });
@@ -265,7 +266,7 @@ function model(v, dt) {
     inCar, speed: car?.speed || 0, rpm: car?.rpm || 0, carLine: car ? G.names?.[car.type] || '' : '', dev: input.device, street: pl.st, hood: pl.hd, nav: nav.dest ? nav.info : null,
     wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: w.state === 'grey' && Object.values(w.known).some(Boolean) ? 'Police called. They have a description.' : st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
     objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : null,
-    prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || (inCar && input.held('aim')), spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
+    prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || G.carAim, spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
     map: { x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) },
   };
 }
@@ -283,16 +284,30 @@ function coach(p, inCar) {
 const s_busy = () => !hud.e.result.hidden;
 
 // ------------------------------------------------------------------ sim events
+/** Remembers the player's last crimes for the radio, by listening in on the sim's own phone feed. */
+function listen(sim) { G.crimes = []; const f = sim.phone?.crime; if (!f || sim.phone.heard) return; sim.phone.heard = true; sim.phone.crime = (type, x, z) => { G.crimes.push({ type, street: AT ? street({ x, z }) : '', t: sim.t }); if (G.crimes.length > 5) G.crimes.shift(); f.call(sim.phone, type, x, z); }; }
+/** Police radio: one line at a time, only what the police know. A more important line may cut the wait short. */
+const pol = { until: 0, rank: 0, n: 0 };
+function police(kind, rank, text) {
+  const t = S().t, s = S(), p = s.player, v = p.vehicle != null ? s.vehicles.find(q => q.id === p.vehicle) : null; if (t < pol.until && rank <= pol.rank || t < pol.until - 6) return; const pl = where(p, 0);
+  text ??= dispatchLine(kind, { street: pl.st, hood: pl.hd, known: s.wanted.known, car: v && { type: v.type, color: v.color }, on: v ? 'car' : 'foot', stars: s.wanted.stars, heli: !!s.heli, crime: G.crimes?.at(-1)?.type, n: pol.n++ }); if (!text) return;
+  let d = 0; const sp = settings.spokenDispatch && !settings.muted && typeof speechSynthesis !== 'undefined' && speechSynthesis.getVoices().find(q => q.localService && /^en/i.test(q.lang)); if (sp) { try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.voice = sp; u.rate = 1.15; u.pitch = 0.8; u.volume = settings.volMaster * settings.volFx; speechSynthesis.speak(u); } catch {} } else d = audio.murmur(text); d = Math.max(d, 1.6 + text.length * 0.05);
+  hud.say('Police radio', text, d); pol.until = t + d + 4; pol.rank = rank;
+}
+radio.talk = () => { const s = S(), pl = where(s.player, 0); if (s.wanted.stars || s.mission || (G.newsN = (G.newsN || 0) + 1) % 2 === 0) return ''; return newsLine({ hood: pl.hd, street: pl.st, crimes: (G.crimes || []).slice(-1), weather: s.weather, n: G.newsN >> 1 }); };
+radio.said = (who, text, d) => { if (!hud.subs.length) hud.say(who, text, Math.max(d, 2 + text.length * 0.045)); };
+radio.place = () => { if (!AT || !G.sim) return null; const pl = where(S().player, 0); return { street: pl.st, hood: pl.hd }; };
 function events() {
   const s = S(), p = s.player, ev = G.sim.drainEvents ? G.sim.drainEvents() : s.events.splice(0); const near = e => e.x == null || (Math.abs(e.x - p.x) < 0.6 && Math.abs(e.z - p.z) < 0.6) ? null : e, near2 = e => (e.x == null ? 0 : dist(e, p));
   for (const e of ev) switch (e.type) {
-    case 'say': hud.say(e.who, e.text, e.dur); break; case 'bark': if (near2(e) < 14 && !hud.subs.length) hud.say('', e.text, 2); break;
+    case 'say': hud.say(e.who, e.text, e.dur); break; case 'bark': if (near2(e) < 14 && !hud.subs.length) { hud.say('', e.text, 2); audio.voice(near(e), 'shout', e.female); } break;
     case 'gunshot': audio.shot(near(e), G.kinds?.[e.weapon] || e.weapon); if (e.by === 'player') rig.kick(0.22); break; case 'dry': audio.uiSound('move'); break; case 'reload': audio.door(null); break;
     case 'impact': if (e.kind === 'body') { if (e.by === 'player' || e.player) hud.hit(); audio.punch(near(e)); } else audio.impact(near(e), 0.16, e.kind === 'car' ? 'metal' : 'stone'); break; case 'melee': audio.punch(near(e)); break;
     case 'explosion': audio.impact(near(e), 1); audio.shot(near(e), 'shotgun'); if (near2(e) < 60) rig.kick(1 - near2(e) / 70); break; case 'crash': audio.impact(near(e), e.force); if (e.player) { rig.kick(e.force * 0.9); try { if (touch.on && e.force > 0.3) navigator.vibrate?.(e.force * 90); } catch {} } break;
     case 'horn': audio.horn(near(e)); break; case 'enterCar': audio.door(null); G.newCar = true; break; case 'exitCar': audio.door(null); break; case 'carjack': audio.door(null); break; case 'pedHit': audio.impact(near(e), 0.35, 'body'); break; case 'splash': audio.splash(near(e)); break; case 'land': audio.step('hard', true); break;
-    case 'report': hud.toast('A witness called the police.'); break; case 'witnessStopped': hud.toast('The witness will not call.'); break;
-    case 'stars': if (e.to > e.from) audio.uiSound('star'); break; case 'wantedClear': hud.toast('The police gave up.'); audio.uiSound('ok'); save(); break; case 'recognised': hud.toast('They recognised you.'); audio.uiSound('star'); break;
+    case 'report': hud.toast('A witness called the police.'); police('report', 1); break;
+    case 'scream': audio.voice(near(e) || e, 'scream', e.female); break; case 'roadRage': audio.voice(near(e), 'shout'); break; case 'spotted': police('spotted', 2); break; case 'lost': police('lost', 2); break; case 'roadblock': police('roadblock', 3); break; case 'dispatch': police(null, 3, e.text); break; case 'witnessStopped': hud.toast('The witness will not call.'); break;
+    case 'stars': if (e.to > e.from) { audio.uiSound('star'); police('stars', 2 + e.to / 10); } break; case 'wantedClear': hud.toast('The police gave up.'); police('clear', 2); audio.uiSound('ok'); save(); break; case 'recognised': hud.toast('They recognised you.'); audio.uiSound('star'); break;
     case 'busted': card('bad', 'Booked', `Bail and fines: $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'wasted': card('bad', 'Lights out', `The clinic took $${Math.round(e.fee || 0)}.`, 3.4); audio.uiSound('fail'); break; case 'respawn': rig.snap(p); if (!G.fastRun) arrive(p.x, p.z); break;
     case 'money': phone.money(e.amount, e.why); if (e.amount > 0) audio.uiSound('cash'); break; case 'pickup': hud.toast(e.name ? `Picked up: ${e.name}` : 'Picked up', 1600); audio.uiSound('ok'); break; case 'alarm': if (e.on) audio.alarm(near(e)); G.alarm = e.on ? e : null; break; case 'till': audio.uiSound('cash'); break;
     case 'mission': if (e.phase === 'start') G.retry = null; if (e.phase === 'start') audio.uiSound('ok'); else if (e.phase === 'step') audio.uiSound('move'); else if (e.phase === 'passed') { card('good', 'Settled', `${e.name}${e.reward ? `. You earned $${Math.round(e.reward).toLocaleString('en-US')}` : ''}.`, 4.2); audio.uiSound('pass'); setTimeout(save, 500); } else if (e.phase === 'failed') { G.retry = e.id ? { id: e.id, name: e.name, until: s.t + 45 } : null; card('bad', 'Fell through', e.text || e.name, 3.6); audio.uiSound('fail'); } break;
@@ -311,6 +326,7 @@ const retryOn = s => G.retry && !s.mission && !s.wanted.stars && s.t < G.retry.u
 function card(kind, t, text, secs) { hud.result(kind, t, text); G.cardT = secs; }
 
 // aim: what is under the crosshair
+const armedInCar = p => /^(pistol|smg)$/.test(p.weapons[p.slot]?.kind || '');
 function aimPoint(p) {
   const r = rig.aimRay(), L = 160; let t = L; const ex = r.x + r.dx * L, ey = r.y + r.dy * L, ez = r.z + r.dz * L, skip = Math.max(0, (p.x - r.x) * r.dx + (p.z - r.z) * r.dz) + 0.4;
   if (r.dy < -0.01) { let g = G.world.ground?.height?.(p.x, p.z, 0, p.y) ?? 0; t = Math.min(t, (r.y - g) / -r.dy); }
@@ -326,9 +342,9 @@ function advance(dt, scale = 1) { // fixed steps; returns number of steps
   G.acc += dt * scale; let n = 0; const s = S(), sim = G.sim, max = MAX_STEPS;
   while (G.acc >= STEP) {
     if (n === max) { stats.dropped += G.acc; G.acc = 0; break; } // too slow to keep up: slow the game down instead of spiralling
-    const p = s.player, inp = input.sample(p.mode === 'car'); inp.aimYaw = rig.yawNow ?? p.heading; inp.aimPitch = -(rig.pitchNow ?? 0) * (p.mode === 'car' ? 0 : 1); inp.camX = rig.pos.x; inp.camZ = rig.pos.z; inp.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect); inp.phone = phone.open;
+    const p = s.player, inp = input.sample(p.mode === 'car'); inp.aimYaw = rig.yawNow ?? p.heading; inp.aimPitch = -(rig.pitchNow ?? 0) * (p.mode === 'car' && !G.aimP ? 0 : 1); inp.camX = rig.pos.x; inp.camZ = rig.pos.z; inp.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect); inp.phone = phone.open;
     if (inp.interact && !s.prompt && retryOn(s)) { inp.interact = false; retryJob(); }
-    if (inp.interact) { const k = s.prompt?.key; if (k === 'surrender' || k === 'mask') { inp[k] = true; inp.interact = false; } else if (s.shop && (s.shop.kind === 'gun' || s.shop.kind === 'clothes')) { inp.interact = false; G.wantShop = true; } }
+    if (inp.interact) { const k = s.prompt?.key; if (k === 'surrender' || k === 'mask') { inp[k] = true; inp.interact = false; } else if (s.shop && (s.shop.kind === 'gun' || s.shop.kind === 'clothes' || s.shop.items?.some(i => i.swatch))) { inp.interact = false; G.wantShop = true; } }
     if (inp.aim || inp.attack) inp.aimPoint = G.aimP; if (G.slot != null) { inp.weaponSlot = G.slot; G.slot = null; }
     if (rig.busy) { inp.moveX = inp.moveY = inp.throttle = inp.steer = 0; inp.brake = 0; inp.attack = false; }
     if (G.bot?.on) { for (const k in inp) delete inp[k]; Object.assign(inp, G.bot.step(nav.way ? { ...nav.way, r: 8 } : G.botGoal?.(s))); }
@@ -346,8 +362,8 @@ function frame(dt) {
     c1 = performance.now(); const s = S(), v = G.view = interp.view(s, stop ? 1 : clamp(G.acc / STEP, 0, 1)), p = v.player, car = p.vehicle != null ? v.vehicles.find(q => q.id === p.vehicle) : null, inCar = !!car; input.vehicle = inCar;
     const look = input.takeLook(); if (wheel.isOpen) { if (input.locked) wheel.move(look.x, look.y); look.x = look.y = 0; }
     const T = car && G.types?.[car.type];
-    if (G.overlay === 'photo') photoCam(p); else if (!stop || rig.first || rig.busy) rig.update(dt, { p: car ? { ...car, speed: car.speed } : p, inCar, aim: p.aiming, crouch: p.crouch, look, lookBack: input.lookBack, lastLook: input.lastLook, zoom: input.zoom, colliders: G.world.colliders, groundAt, carLen: T?.length, carHeight: T?.height }); input.zoom = 0;
-    camera.updateMatrixWorld(); if (!inCar && p.aiming) G.aimP = aimPoint(p); else { G.aimP = undefined; G.hot = false; }
+    if (G.overlay === 'photo') photoCam(p); else if (!stop || rig.first || rig.busy) rig.update(dt, { p: car ? { ...car, speed: car.speed } : p, inCar, aim: p.aiming || G.carAim, crouch: p.crouch, look, lookBack: input.lookBack, lastLook: input.lastLook, zoom: input.zoom, colliders: G.world.colliders, groundAt, carLen: T?.length, carHeight: T?.height }); input.zoom = 0;
+    camera.updateMatrixWorld(); G.carAim = inCar && input.aiming && armedInCar(p); if (!inCar && p.aiming || G.carAim || inCar && input.firing) G.aimP = aimPoint(p); else { G.aimP = undefined; G.hot = false; }
     G.world.entities?.hide?.(inCar && rig.view === 2 && G.overlay !== 'photo' && !rig.busy ? car.id : null);
     const k = Math.min(1, dt * 6); vel.x += ((rig.pos.x - focus.x) / Math.max(dt, 0.004) - vel.x) * k; vel.z += ((rig.pos.z - focus.z) / Math.max(dt, 0.004) - vel.z) * k; focus = G.hold ? { x: p.x, z: p.z, y: p.y, vx: 0, vz: 0 } : rig.busy && rig.move && rig.move.t > 0.3 ? { x: rig.move.target.x, z: rig.move.target.z, y: rig.pos.y, vx: 0, vz: 0 } : rig.busy ? { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: 0, vz: 0 } : { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: clamp(vel.x, -90, 90), vz: clamp(vel.z, -90, 90) };
     if (G.hold && rig.move?.drop) { if (mayDraw()) { G.world.render(); if (G.drawn != null) G.drawn++; } G.frame++; return; } // build() does the rest

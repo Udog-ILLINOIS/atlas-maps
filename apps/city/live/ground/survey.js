@@ -1,0 +1,50 @@
+// Colours of one map cell: puts photo and map on the same pixel grid (z16 photo pixels, 128 x 128 to a cell) and asks colour.js.
+import { tileBox, inPoly } from '../../world/worlddata.js';
+import { fromLocal, lonLatToWorld } from '../../../../core/geo.js';
+import { LIN, leaf, ROOF, ROAD, WATER, calibrate, correct, groundTint, roofColour, crowns } from './colour.js';
+export const N = 128, M = 28;
+const Z = 65536 * 256, zPix = z => lonLatToWorld(0, fromLocal(0, -z)[1])[1] * Z, xPix = x => lonLatToWorld(fromLocal(x, 0)[0], 0)[0] * Z;
+/** Local metres <-> pixels of a window that starts at global z16 pixel (gx, gy). Linear within a z16 tile's worth of ground. */
+export function frame(gx, gy) { const a = tileBox(16, gx / 256, gy / 256), kx = 256 / (a[2] - a[0]), kz = 256 / (a[3] - a[1]); return { x: v => (v - a[0]) * kx, y: v => (v - a[1]) * kz, lx: p => a[0] + p / kx, lz: p => a[1] + p / kz }; }
+/** Fills polygon rings (local metres) into a class raster */
+export function fillPoly(mask, W, H, rings, f, v) {
+  const R = rings.map(r => { const o = new Float64Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = f.x(r[i]); o[i + 1] = f.y(r[i + 1]); } return o; }); let lo = 1e9, hi = -1e9; for (let i = 1; i < R[0].length; i += 2) { lo = Math.min(lo, R[0][i]); hi = Math.max(hi, R[0][i]); }
+  for (let j = Math.max(0, Math.ceil(lo - .5)); j < H && j + .5 <= hi; j++) { const y = j + .5, xs = []; for (const r of R) for (let i = 0, k = r.length - 2; i < r.length; k = i, i += 2) if ((r[i + 1] > y) !== (r[k + 1] > y)) xs.push(r[i] + (y - r[i + 1]) * (r[k] - r[i]) / (r[k + 1] - r[i + 1])); xs.sort((a, b) => a - b); for (let i = 0; i + 1 < xs.length; i += 2) for (let k = Math.max(0, Math.ceil(xs[i] - .5)), e = Math.min(W, Math.ceil(xs[i + 1] - .5)); k < e; k++) mask[j * W + k] = v; }
+}
+export function fillLine(mask, W, H, p, w, f, v) { for (let i = 0; i + 3 < p.length; i += 2) { const ax = p[i], az = p[i + 1], bx = p[i + 2], bz = p[i + 3], l = Math.hypot(bx - ax, bz - az) || 1, ux = (bx - ax) / l * w, uz = (bz - az) / l * w; fillPoly(mask, W, H, [[ax - uz, az + ux, bx - uz, bz + ux, bx + uz, bz - ux, ax + uz, az - ux]], f, v); } }
+/** Window of W x H photo pixels from global z16 pixel (gx, gy), with linear colours and map classes. px(tx, ty) -> { data } | null; tiles: parsed z14 tiles touching it */
+export function windowOf(gx, gy, W, H, px, tiles) {
+  const rgb = new Float32Array(W * H * 3), mask = new Uint8Array(W * H), lost = new Uint8Array(W * H); let got = 0, trust = 1;
+  for (let ty = gy >> 8; ty <= gy + H - 1 >> 8; ty++) for (let tx = gx >> 8; tx <= gx + W - 1 >> 8; tx++) {
+    const t = px(tx, ty), i0 = Math.max(0, tx * 256 - gx), i1 = Math.min(W, tx * 256 + 256 - gx), j0 = Math.max(0, ty * 256 - gy), j1 = Math.min(H, ty * 256 + 256 - gy); if (!t) { for (let j = j0; j < j1; j++) lost.fill(1, j * W + i0, j * W + i1); continue; }
+    trust = Math.min(trust, t.trust); got += (i1 - i0) * (j1 - j0); for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) { const s = ((gy + j - ty * 256) * 256 + gx + i - tx * 256) * 4, d = (j * W + i) * 3; rgb[d] = LIN[t.data[s]]; rgb[d + 1] = LIN[t.data[s + 1]]; rgb[d + 2] = LIN[t.data[s + 2]]; }
+  }
+  const f = frame(gx, gy), box = [f.lx(0), f.lz(0), f.lx(W), f.lz(H)], hit = b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1];
+  if (got) { for (const t of tiles) for (const q of t.water) if (hit(q.box)) fillPoly(mask, W, H, q.rings, f, WATER); for (const t of tiles) for (const r of t.roads) if (!r.tunnel && hit(r.box)) fillLine(mask, W, H, r.pts, r.w / 2, f, ROAD); for (const t of tiles) for (const q of t.buildings) if (hit(q.box)) fillPoly(mask, W, H, q.rings, f, ROOF); }
+  for (let i = 0; i < mask.length; i++) if (lost[i]) mask[i] = WATER; return { W, H, rgb, mask, trust, share: got / (W * H) };
+}
+export const calibrateWindow = w => calibrate(w.rgb, w.mask);
+/** -> { tint: { n, data }, roofs: { id: 0xrrggbb }, trees? } for cell (cx, cy), or null without a photo; K from calibrateWindow */
+export function surveyCell(cx, cy, px, tiles, K) {
+  const w = windowOf(cx * N - M, cy * N - M, N + 2 * M, N + 2 * M, px, tiles); if (w.share < .3) return null; correct(w.rgb, K); if (w.trust < .8) soften(w.rgb);
+  const trees = w.trust > .8 ? photoTrees(w, cx, cy) : null, tint = { n: N, data: groundTint({ ...w, m: M, n: N }, w.trust, K.under) }, roofs = {}, b = tileBox(17, cx, cy);
+  for (const t of tiles) for (const q of t.buildings) if (q.cx >= b[0] && q.cx < b[2] && q.cz >= b[1] && q.cz < b[3] && w.trust > .8) { const c = roof(q, px, K); if (c >= 0) roofs[q.id] = c; }
+  return trees ? { tint, roofs, trees } : { tint, roofs };
+}
+/** Trees as seen from above: position and crown width from the photo, height from the crown as is usual for its width. */
+function photoTrees(w, cx, cy) { const f = frame(cx * N - M, cy * N - M), m = f.lx(1) - f.lx(0), L = crowns(w, m), out = []; for (const [i, j, r] of L) { if (i < M || j < M || i >= N + M || j >= N + M) continue; const e = Math.sin(i * 12.9898 + j * 78.233) * 43758.5453, h = 2.6 + r * (2 + .7 * (e - Math.floor(e))); out.push(f.lx(i), f.lz(j), Math.min(h, 22), r, 0); } return Float32Array.from(out); }
+/** 10 m pixels mix roofs, shade and trees: only a leaning towards green, sand or grey is taken from them. */
+function soften(a) { for (let i = 0; i < a.length; i += 3) { const y = .2126 * a[i] + .7152 * a[i + 1] + .0722 * a[i + 2] + .004, k = .16 * (y / .16) ** .35 / y, m = .16 * (y / .16) ** .35 * .25; for (let c = 0; c < 3; c++) a[i + c] = a[i + c] * k * .75 + m; } }
+function roof(q, px, K) {
+  const b = q.box, x0 = xPix(b[0]), x1 = xPix(b[2]), y0 = zPix(b[1]), y1 = zPix(b[3]), st = Math.max(1, Math.round(Math.sqrt((x1 - x0) * (y1 - y0) / 500))), out = []; let tk = -1, t = null;
+  for (let j = Math.floor(y0); j < y1; j += st) for (let i = Math.floor(x0); i < x1; i += st) { const x = b[0] + (i + .5 - x0) / (x1 - x0) * (b[2] - b[0]), z = b[1] + (j + .5 - y0) / (y1 - y0) * (b[3] - b[1]); if (!inside(q, x, z)) continue; const k = (i >> 8) * 65536 + (j >> 8); if (k !== tk) { tk = k; t = px(i >> 8, j >> 8); } if (!t) continue; const s = ((j & 255) * 256 + (i & 255)) * 4; out.push(LIN[t.data[s]], LIN[t.data[s + 1]], LIN[t.data[s + 2]]); }
+  return roofColour(correct(Float32Array.from(out), K));
+}
+/** Keeps off the edges, where a pixel holds some gutter, wall or yard; small roofs give up less. */
+function inside(q, x, z) { if (!inPoly(q.rings, x, z)) return false; if (q.A < 60) return true; const e = q.A < 150 ? .6 : 1.1; return inPoly(q.rings, x + e, z) && inPoly(q.rings, x - e, z) && inPoly(q.rings, x, z + e) && inPoly(q.rings, x, z - e); }
+/** Leaves out "trees" that are not green in the photo (awnings, wires, scaffolds). trees: x, z, height, radius, kind; outlines may be off by some metres, so the best of a few shifts counts. */
+export function greenOnly(trees, px, K) {
+  const out = [], one = new Float32Array(3), green = (x, z) => { const i = Math.floor(xPix(x)), j = Math.floor(zPix(z)), t = px(i >> 8, j >> 8); if (!t || t.trust < .8) return 1; const s = ((j & 255) * 256 + (i & 255)) * 4; for (let c = 0; c < 3; c++) one[c] = LIN[t.data[s + c]]; correct(one, K); return leaf(one[0], one[1], one[2]); };
+  for (let i = 0; i < trees.length; i += 5) { const x = trees[i], z = trees[i + 1], r = Math.max(1.2, trees[i + 3] * .6); let best = 0; for (const [a, b] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]]) { let s = 0; for (const [u, v] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) s += green(x + a + u, z + b + v); best = Math.max(best, s / 5); } if (best >= .36) for (let k = 0; k < 5; k++) out.push(trees[i + k]); }
+  return Float32Array.from(out);
+}

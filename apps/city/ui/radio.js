@@ -9,6 +9,7 @@ export const STATIONS = [
 ];
 const TITLES = [['Causeway After Ten', 'Two Lanes Of Chrome', 'Mango Season', 'Flagler Shuffle', 'Pay The Toll'], ['Ventanita', 'Domino At Noon', 'Sal En La Piel', 'La Ocho Sube', 'Azotea'], ['Mangrove', 'Slack Water', 'Lightship', 'Heat Lightning', 'Stiltsville']];
 const NAMES = [['Nite Ferry', 'The Overtowners', 'Coral Gable'], ['Los Del Malecon', 'Tia Clave', 'Bembe Motor'], ['Seagrass', 'Port Of Call', 'Anhinga']];
+const LOCAL = { 'Causeway After Ten': '{street} After Ten', 'Flagler Shuffle': '{street} Shuffle', 'Pay The Toll': 'Pay The Toll', 'La Ocho Sube': '{hood} Sube', 'Los Del Malecon': 'Los De {hood}', 'The Overtowners': 'The {hood} Four', 'Coral Gable': 'Copper Gable', 'Mangrove': 'Undertow', 'Stiltsville': '{hood}, Asleep', 'Mango Season': 'Long Season' };
 // Chords as semitone offsets from the key, voiced close to middle C.
 const PROG = [
   [[[2, 5, 9, 12, 16], 2], [[7, 11, 14, 17, 21], 7], [[0, 4, 7, 11, 14], 0], [[-3, 4, 7, 12, 14], -3]],
@@ -23,7 +24,9 @@ const SLOW = [[[0, 7, 11, 14, 16], 0], [[-3, 4, 7, 12, 14], -3], [[5, 9, 12, 16,
 
 export class Radio {
   constructor(audio) { this.a = audio; this.on = false; this.station = settings.station; this.timer = 0; this.songNo = [0, 0, 0]; }
-  get info() { return this.on ? { ...STATIONS[this.station], title: this.song?.title, by: this.song?.by } : null; }
+  /** In free roam the songs are named after where you are, not after Miami. place(): {city, hood, street} or null. */
+  label(t) { const p = this.place?.(); if (!p) return t; const L = LOCAL[t]; return L ? L.replace('{street}', p.street || 'Main Street').replace('{hood}', p.hood || p.city || 'Downtown') : t; }
+  get info() { return this.on ? { ...STATIONS[this.station], title: this.song && this.label(this.song.title), by: this.song && this.label(this.song.by) } : null; }
   play(on = true) {
     if (on === this.on || !this.a.ctx && on) return; this.on = on; const c = this.a.ctx;
     if (on) { this.tune(this.station); this.timer = setInterval(() => this.pump(), 60); } else { clearInterval(this.timer); this.fade(0, 0.15); this.bus = null; }
@@ -47,11 +50,13 @@ export class Radio {
     const bass = i === 0 ? [[0, 0, 2], [3, 0, 0.7], [6, 12, 0.6], [7, 0, 0.6], [10, 7, 1], [11, 10, 0.7], [14, 12, 0.8], [15, r() < 0.5 ? 10 : 7, 0.6]].filter((_, k) => k < 1 || r() < 0.86) : null;
     this.song = { pr, key, mel, bass, bars: 48, title: TITLES[i][n % 5], by: NAMES[i][n % 3] }; this.changed?.(this.info);
   }
+  /** The host talks over the first bars of a song: talk() gives the line, said(name, text, seconds) shows it. */
+  host() { const text = this.talk?.(); if (!text || !this.bus) return; const d = this.a.murmur(text, 'host'), g = this.bus.out.gain, t = this.a.ctx.currentTime; g.setTargetAtTime(0.35, t, 0.1); g.setTargetAtTime(1, t + d, 0.4); this.said?.(STATIONS[this.station].name, text, d); }
   pump() {
     const c = this.a.ctx; if (!this.on || !this.bus || this.station < 0 || c.state !== 'running') return;
     if (this.t < c.currentTime - 0.2) this.t = c.currentTime + 0.05;
     const st = STATIONS[this.station], s16 = 60 / st.bpm / 4;
-    while (this.t < c.currentTime + 0.35) { const sw = this.step % 2 ? s16 * st.swing : 0; this.note(this.step, this.t + sw, s16); this.t += s16; if (++this.step >= this.song.bars * 16) { this.newSong(this.station); this.step = 0; } }
+    while (this.t < c.currentTime + 0.35) { const sw = this.step % 2 ? s16 * st.swing : 0; this.note(this.step, this.t + sw, s16); this.t += s16; if (++this.step >= this.song.bars * 16) { this.newSong(this.station); this.step = 0; this.host(); } }
   }
   // ---- instruments
   env(t, a, d, g, dst) { const n = this.a.ctx.createGain(); n.gain.setValueAtTime(0.0001, t); n.gain.linearRampToValueAtTime(g, t + a); n.gain.exponentialRampToValueAtTime(0.0001, t + a + d); n.connect(dst); return n; }

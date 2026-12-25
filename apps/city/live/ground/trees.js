@@ -1,0 +1,34 @@
+// Finds single trees in laser scan points: where they stand, how tall and how wide they are. Pure; relative imports only.
+import { fillPoly, fillLine } from './survey.js';
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+/** box: [x0, z0, x1, z1]; pts: { n, x, z, y, cls, ret } as gather() gives them, y in the scan's datum; buildings: [{ rings, box }];
+ *  roads: [{ pts, box, w, bridge }] (the raised ones, tracks on stilts included, are kept clear); ground: usual street level in that datum
+ *  -> Float32Array of x, z, height, crown radius, kind (0 broad-leaved, 1 conifer) */
+export function findTrees({ box, pts, buildings = [], roads = [], ground = null }) {
+  const [x0, z0] = box, W = Math.max(1, Math.ceil(box[2] - x0)), H = Math.max(1, Math.ceil(box[3] - z0)), G = 12, gw = Math.ceil(W / G), gh = Math.ceil(H / G), low = new Float32Array(gw * gh).fill(NaN), L = Array.from({ length: gw * gh }, () => []);
+  for (let i = 0; i < pts.n; i++) if (pts.cls[i] === 2) { const a = (pts.x[i] - x0) / G | 0, b = (pts.z[i] - z0) / G | 0; if (a >= 0 && b >= 0 && a < gw && b < gh && L[b * gw + a].length < 60) L[b * gw + a].push(pts.y[i]); }
+  L.forEach((l, k) => { if (l.length > 1) { l.sort((a, b) => a - b); low[k] = l[l.length >> 1]; } }); let usual = ground; if (usual === null) { const a = [...low].filter(v => v === v).sort((p, q) => p - q); if (!a.length) return new Float32Array(0); usual = a[a.length >> 1]; }
+  for (let r = 0; r < 4; r++) { const c = low.slice(); for (let b = 0; b < gh; b++) for (let a = 0; a < gw; a++) if (c[b * gw + a] !== c[b * gw + a]) { let s = 0, n = 0; for (let q = -1; q <= 1; q++) for (let p = -1; p <= 1; p++) { const v = a + p < 0 || b + q < 0 || a + p >= gw || b + q >= gh ? NaN : c[(b + q) * gw + a + p]; if (v === v) { s += v; n++; } } if (n) low[b * gw + a] = s / n; } }
+  const lvl = (x, z) => { const u = clamp((x - x0) / G - .5, 0, gw - 1), v = clamp((z - z0) / G - .5, 0, gh - 1), a = Math.min(u | 0, Math.max(0, gw - 2)), b = Math.min(v | 0, Math.max(0, gh - 2)), f = u - a, e = v - b, q = (i, j) => { const h = low[Math.min(gh - 1, j) * gw + Math.min(gw - 1, i)]; return h === h ? h : usual; }; return (q(a, b) * (1 - f) + q(a + 1, b) * f) * (1 - e) + (q(a, b + 1) * (1 - f) + q(a + 1, b + 1) * f) * e; };
+  // buildings, a little enlarged: many scans class walls and roof edges as plants
+  const roof = new Uint8Array(W * H), f = { x: v => v - x0, y: v => v - z0 }; for (const q of buildings) if (q.box[0] < box[2] && q.box[2] > x0 && q.box[1] < box[3] && q.box[3] > z0) { fillPoly(roof, W, H, q.rings, f, 1); for (const r of q.rings) { const c = [...r, r[0], r[1]]; fillLine(roof, W, H, c, 1.6, f, 2); } }
+  for (const r of roads || []) if (r.bridge > 0 && r.box[0] < box[2] + 9 && r.box[2] > x0 - 9 && r.box[1] < box[3] + 9 && r.box[3] > z0 - 9) fillLine(roof, W, H, r.pts, Math.max(r.w || 0, r.steel || !r.w ? 9 : 0) / 2 + 1.5, f, 1);
+  const top = new Float32Array(W * H), cnt = new Uint8Array(W * H), soft = new Uint8Array(W * H); // highest leaf, points, points that say "plant": more than one echo, or classed so
+  for (let i = 0; i < pts.n; i++) { const c = pts.cls[i]; if (c === 2 || c === 6 || c === 7 || c === 9 || c === 17 || c === 18) continue; const a = pts.x[i] - x0 | 0, b = pts.z[i] - z0 | 0; if (a < 0 || b < 0 || a >= W || b >= H) continue; const h = pts.y[i] - lvl(pts.x[i], pts.z[i]); if (h < 2.2 || h > 45) continue; const plant = c >= 3 && c <= 5; const k = b * W + a; if (roof[k]) continue; if (h > top[k]) top[k] = h; if (cnt[k] < 255) cnt[k]++; if ((plant || (pts.ret[i] >> 4) > 1) && soft[k] < 255) soft[k]++; }
+  // the points are a metre or more apart: close the holes, then smooth
+  const s1 = new Float32Array(W * H), s2 = new Float32Array(W * H); for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { let v = top[j * W + i]; if (!v) { let s = 0, n = 0; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const t = i + a < 0 || j + b < 0 || i + a >= W || j + b >= H ? 0 : top[(j + b) * W + i + a]; if (t) { s += t; n++; } } if (n > 1) v = s / n; } s1[j * W + i] = v; }
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { let s = 0, n = 0; if (!s1[j * W + i]) continue; for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = i + a, z = j + b; if (x < 0 || z < 0 || x >= W || z >= H) continue; const w = (2 - Math.abs(a)) * (2 - Math.abs(b)); s += s1[z * W + x] * w; n += w; } s2[j * W + i] = s / n; }
+  const at = (i, j) => i < 0 || j < 0 || i >= W || j >= H ? 0 : s2[j * W + i], C = [];
+  for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const h = s2[j * W + i]; if (h < 2.2) continue; const r = clamp(Math.round(.9 + h * .11), 1, 4); let ok = true; for (let b = -r; b <= r && ok; b++) for (let a = -r; a <= r; a++) { if (a * a + b * b > r * r + .5) continue; const v = at(i + a, j + b); if (v > h || v === h && (b < 0 || !b && a < 0)) { ok = false; break; } } if (ok) C.push([h, i, j]); }
+  C.sort((a, b) => b[0] - a[0]); const out = [], T = [];
+  for (const [h, i, j] of C) {
+    let R = 0; for (let q = 0; q < 12; q++) { const u = Math.cos(q * .5236), v = Math.sin(q * .5236); let d = 1, last = h; for (; d < 11; d++) { const t = at(Math.round(i + u * d), Math.round(j + v * d)); if (t < h * .42 || t > last + 1) break; last = t; } R += d - .35; } R = clamp(R / 12, .7, 2 + h * .42);
+    let n = 0, s = 0, hi = 0; const e = Math.max(1, Math.round(R * .8)); for (let b = -e; b <= e; b++) for (let a = -e; a <= e; a++) if (a * a + b * b <= e * e && i + a >= 0 && j + b >= 0 && i + a < W && j + b < H) { const k = (j + b) * W + i + a; n += cnt[k]; s += soft[k]; hi = Math.max(hi, top[k]); }
+    if (n < 4 || s < n * .22 || R < 1 && h > 6) continue; // lamp posts, wires, signs, tracks on stilts
+    if (T.some(t => Math.hypot(t[0] - i, t[1] - j) < Math.max(1.6, .72 * (t[2] + Math.min(R, t[2]) * .4)))) continue; T.push([i, j, R]); let slope = 0; for (let q = 0; q < 8; q++) slope += h - at(Math.round(i + Math.cos(q * .785) * R * .5), Math.round(j + Math.sin(q * .785) * R * .5)); slope /= 8;
+    out.push(x0 + i + .5, z0 + j + .5, Math.max(hi, h), R, h > 7 && slope > h * .30 && R < h * .26 ? 1 : 0);
+  }
+  return Float32Array.from(out);
+}
+/** Ground heights from the same points: { n, data: Float32Array n*n } in the scan's datum, row 0 = north; NaN where no ground was hit */
+export function groundGrid({ box, pts, n = 17 }) { const L = Array.from({ length: n * n }, () => []), kx = (n - 1) / (box[2] - box[0]), kz = (n - 1) / (box[3] - box[1]); for (let i = 0; i < pts.n; i++) if (pts.cls[i] === 2) { const a = Math.round((pts.x[i] - box[0]) * kx), b = Math.round((pts.z[i] - box[1]) * kz); if (a >= 0 && b >= 0 && a < n && b < n && L[b * n + a].length < 80) L[b * n + a].push(pts.y[i]); } return { n, data: Float32Array.from(L, l => l.length < 3 ? NaN : l.sort((a, b) => a - b)[l.length >> 1]) }; }

@@ -11,9 +11,9 @@ export const setRunner = f => { run = f; if (W) W.run = f; };
 export async function init(url, lv) {
   if (lv) { live = await new LiveSource(lv).init(); W = new WorldData({ tile: (x, y) => live.tile(14, x, y), run }); return; }
   live = null; setLook(null); base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
-/** shapes: { [building id]: measured shape } for this cell, or nothing */
-export async function cell(cx, cy, shapes) {
-  const T = await W.tile(cx >> 3, cy >> 3); { const b = tileBox(17, cx, cy); for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) q.shape = shapes?.[q.id] || undefined; }
+/** known: { shapes, roofs, types: { [building id]: ... }, trees } measured for this cell (API.md, Real data), or nothing */
+export async function cell(cx, cy, known) {
+  const T = await W.tile(cx >> 3, cy >> 3); { const b = tileBox(17, cx, cy); for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = known?.shapes?.[q.id] || undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known; }
   const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };

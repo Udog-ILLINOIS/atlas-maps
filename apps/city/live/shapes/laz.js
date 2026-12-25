@@ -12,3 +12,8 @@ export async function decode(u8) {
     for (let i = 0; i < n; i++) { z.getPoint(pt); if (H !== M.HEAPU8) { H = M.HEAPU8; v = new DataView(H.buffer); } o.x[i] = v.getInt32(pt, true) * sx + ox; o.y[i] = v.getInt32(pt + 4, true) * sy + oy; o.z[i] = v.getInt32(pt + 8, true) * sz + oz; const r = H[pt + 14]; if (fmt < 6) { o.ret[i] = r & 7 | (r >> 3 & 7) << 4; o.cls[i] = H[pt + 15] & 31; } else { o.ret[i] = r; o.cls[i] = H[pt + 16]; } } return o;
   } finally { if (pt) M._free(pt); M._free(buf); z.delete(); }
 }
+/** One compressed chunk of n points as stored in a COPC file; h: { fmt, len, s: scale, o: offset } */
+export async function chunk(u8, n, { fmt, len, s, o: q }) {
+  const M = await ready(), z = new M.ChunkDecoder(), buf = M._malloc(u8.length), pt = M._malloc(len); M.HEAPU8.set(u8, buf); const o = { n, x: new Float64Array(n), y: new Float64Array(n), z: new Float32Array(n), cls: new Uint8Array(n), ret: new Uint8Array(n) };
+  try { z.open(fmt, len, buf); let H = M.HEAPU8, v = new DataView(H.buffer); for (let i = 0; i < n; i++) { z.getPoint(pt); if (H !== M.HEAPU8) { H = M.HEAPU8; v = new DataView(H.buffer); } o.x[i] = v.getInt32(pt, true) * s[0] + q[0]; o.y[i] = v.getInt32(pt + 4, true) * s[1] + q[1]; o.z[i] = v.getInt32(pt + 8, true) * s[2] + q[2]; o.ret[i] = H[pt + 14]; o.cls[i] = H[pt + 16]; } return o; } finally { M._free(pt); M._free(buf); z.delete(); }
+}

@@ -30,12 +30,12 @@ export function explain(e) {
 
 /** What a player keeps when the frame moves or the page is opened again: belongings, not places. */
 export function pack(sim) {
-  const s = sim.state, p = s.player, v = sim.playerVehicle; return { v: 1, money: Math.round(p.money), health: p.health, armor: p.armor, weapons: p.weapons.map(w => [w.id, w.ammo, w.mag]), outfit: p.outfit.id, slot: p.slot, time: s.time, weather: s.weather, stars: s.wanted.stars, stats: { ...s.stats }, car: v ? { type: v.type, color: v.color, health: v.health } : null };
+  const s = sim.state, p = s.player, v = [sim.playerVehicle, sim.lastCar].find(q => q && !q._gone && q.health > 0 && !q._t?.boat); return { v: 1, money: Math.round(p.money), health: p.health, armor: p.armor, weapons: p.weapons.map(w => [w.id, w.ammo, w.mag]), outfit: p.outfit.id, slot: p.slot, time: s.time, weather: s.weather, stars: s.wanted.stars, stats: { ...s.stats }, car: v ? { type: v.type, color: v.color, health: v.health, stolen: !!v._stolen, upgrades: v.upgrades } : null };
 }
 export function unpack(sim, o, { heat = false } = {}) {
   if (o?.v !== 1) return; const s = sim.state, p = s.player; try {
     sim.player.load(p, o.weapons, o.outfit); p.slot = Math.min(o.slot || 0, p.weapons.length - 1); for (const q of s.protagonists) q.money = o.money; p.health = Math.max(30, o.health); p.armor = o.armor; sim.setTime(o.time); sim.setWeather(o.weather); Object.assign(s.stats, o.stats);
-    const v = sim.playerVehicle; if (heat && o.car && v) { const n = sim.vehicles.create(o.car.type, v.x, v.z, v.heading, v.y); n.color = o.car.color; n.health = o.car.health; n._stolen = true; sim.playerVehicle = null; sim.vehicles.remove(v); sim.player.board(p, n); }
+    const v = sim.playerVehicle; if (o.car && sim.vehicles.types?.[o.car.type] !== null && v) { const n = sim.vehicles.create(o.car.type, v.x, v.z, v.heading, v.y); n.color = o.car.color; n.health = o.car.health; n._stolen = o.car.stolen !== false; if (o.car.upgrades) n.upgrades = o.car.upgrades; sim.playerVehicle = null; sim.vehicles.remove(v); sim.player.board(p, n); }
     if (heat && o.stars) sim.police.setStars(o.stars);
   } catch (e) { console.warn('belongings', e); }
 }

@@ -131,6 +131,32 @@ export class GameAudio {
   splash(p) { if (!this.ctx) return; this.burst(this.out(this.place(p)), { f: 900, q: 0.3, dur: 0.9, gain: 0.8, sweep: 300, attack: 0.03 }); }
   door(p) { if (!this.ctx) return; const o = this.out(this.place(p), 0.05); this.burst(o, { f: 380, q: 0.8, dur: 0.09, gain: 0.7 }); this.tone(o, { f: 110, to: 60, dur: 0.1, gain: 0.5 }); this.burst(o, { f: 2100, q: 3, dur: 0.025, gain: 0.25, at: 0.03 }); }
   alarm(p) { if (!this.ctx || !this.limit('alarm', 900)) return; const o = this.out(this.place(p), 0.3); for (let i = 0; i < 6; i++) this.tone(o, { f: i % 2 ? 1050 : 1320, type: 'square', dur: 0.12, gain: 0.05, at: i * 0.15 }); }
+  /** A human-like voice, made from a buzz and noise through moving mouth resonances. shape: [[time 0..1, pitch, [formant1, formant2, formant3]], ...] */
+  vocal(dst, { at = 0, dur = 0.5, shape, gain = 0.5, breath = 0.12, wobble = 0.02 }) {
+    const c = this.ctx, t = c.currentTime + at, src = c.createOscillator(), n = c.createBufferSource(), e = c.createGain(), ng = c.createGain(), lfo = c.createOscillator(), lg = c.createGain();
+    src.type = 'sawtooth'; n.buffer = this.white; n.loop = true; ng.gain.value = breath; lfo.frequency.value = 6 + rand() * 3; lg.gain.value = shape[0][1] * wobble; lfo.connect(lg).connect(src.frequency); n.connect(ng);
+    e.gain.setValueAtTime(0.0001, t); e.gain.linearRampToValueAtTime(gain, t + Math.min(0.05, dur * 0.2)); e.gain.setValueAtTime(gain, t + dur * 0.7); e.gain.exponentialRampToValueAtTime(0.0001, t + dur); e.connect(dst);
+    const F = [0, 1, 2].map(i => { const f = c.createBiquadFilter(), g = c.createGain(); f.type = 'bandpass'; f.Q.value = [7, 10, 12][i]; g.gain.value = [1, 0.75, 0.4][i]; src.connect(f); ng.connect(f); f.connect(g).connect(e); return f; });
+    shape.forEach(([k, p, fm], i) => { const w = t + k * dur, to = (q, v) => (i ? q.exponentialRampToValueAtTime(v, w) : q.setValueAtTime(v, w)); to(src.frequency, p); F.forEach((f, j) => to(f.frequency, fm[j])); });
+    for (const o of [src, n, lfo]) { o.start(t); o.stop(t + dur + 0.05); } return dur;
+  }
+  /** scream | shout | grunt, at a place in the world */
+  voice(p, kind = 'shout', female = rand() < 0.5) {
+    if (!this.ctx || !this.limit('voice', 160)) return false; const pl = this.place(p); if (pl.gain < 0.012) return false; const o = this.out(pl, 0.35), k = (female ? 1.75 : 1) * (0.92 + rand() * 0.18), m = female ? 1.14 : 1, V = (a, b2, d) => [a * m, b2 * m, d * m];
+    if (kind === 'scream') this.vocal(o, { dur: 0.7 + rand() * 0.5, gain: 0.55, breath: 0.3, wobble: 0.05, shape: [[0, 210 * k, V(650, 1100, 2600)], [0.15, 420 * k, V(900, 1400, 2900)], [0.6, 390 * k, V(880, 1350, 2800)], [1, 230 * k, V(700, 1150, 2500)]] });
+    else if (kind === 'grunt') this.vocal(o, { dur: 0.2, gain: 0.5, breath: 0.35, shape: [[0, 150 * k, V(520, 1000, 2400)], [1, 95 * k, V(400, 850, 2300)]] });
+    else { this.vocal(o, { dur: 0.3, gain: 0.55, breath: 0.2, shape: [[0, 170 * k, V(480, 1900, 2600)], [0.4, 235 * k, V(560, 1800, 2600)], [1, 165 * k, V(350, 2200, 2900)]] }); if (rand() < 0.5) this.vocal(o, { at: 0.34, dur: 0.28, gain: 0.5, breath: 0.2, shape: [[0, 200 * k, V(700, 1150, 2500)], [1, 140 * k, V(420, 900, 2300)]] }); }
+    return true;
+  }
+  /** Speech-like murmur as long as the text, for a person on the police radio (squawk box) or on air (host). The words are in the caption. Returns seconds. */
+  murmur(text, how = 'police') {
+    if (!this.ctx) return 0; const c = this.ctx, bus = c.createGain(), hp = c.createBiquadFilter(), lp = c.createBiquadFilter(), police = how === 'police', words = text.split(/\s+/).slice(0, 26); hp.type = 'highpass'; lp.type = 'lowpass'; hp.frequency.value = police ? 480 : 110; lp.frequency.value = police ? 2700 : 6500;
+    if (police) { const w = c.createWaveShaper(), q = new Float32Array(257); for (let i = 0; i < 257; i++) q[i] = Math.tanh((i / 128 - 1) * 5); w.curve = q; hp.connect(w).connect(lp); } else hp.connect(lp); lp.connect(bus); bus.gain.value = police ? 0.16 : 0.5; bus.connect(police ? this.fx : this.music);
+    let t = police ? 0.16 : 0.05, seed = 0; for (const ch of text) seed = seed * 31 + ch.charCodeAt(0) >>> 0; const r = () => ((seed = Math.imul(seed, 1103515245) + 12345 >>> 0) >>> 8) / 16777216, base = police ? 118 : 104, VO = [[700, 1200, 2500], [400, 2000, 2600], [320, 2300, 3000], [500, 900, 2400], [350, 800, 2300], [560, 1700, 2500]];
+    if (police) this.burst(hp, { f: 1800, q: 0.5, dur: 0.12, gain: 0.5 });
+    for (const w of words) { const n = Math.max(1, Math.min(4, Math.round(w.replace(/[^a-z]/gi, '').length / 2.6))); for (let i = 0; i < n; i++) { const d = 0.085 + r() * 0.05, p = base * (1 + (r() - 0.5) * 0.22) * (/[.?]$/.test(w) && i === n - 1 ? 0.82 : 1), a = VO[r() * 6 | 0], b = VO[r() * 6 | 0]; this.vocal(hp, { at: t, dur: d + 0.03, gain: 0.5, breath: 0.1, shape: [[0, p, a], [1, p * 0.95, b]] }); if (r() < 0.45) this.burst(hp, { f: 3200 + r() * 2500, q: 1, dur: 0.05, gain: 0.12, at: t - 0.02 }); t += d; } t += /[.,?]$/.test(w) ? 0.2 : 0.035; }
+    if (police) this.burst(hp, { f: 1500, q: 0.4, dur: 0.1, gain: 0.5, at: t + 0.05 }); setTimeout(() => { try { bus.disconnect(); } catch {} }, (t + 1) * 1000); return t;
+  }
   uiSound(k) {
     if (!this.ctx) return; const o = this.ui;
     if (k === 'move') this.tone(o, { f: 660, dur: 0.04, gain: 0.1, type: 'triangle' });

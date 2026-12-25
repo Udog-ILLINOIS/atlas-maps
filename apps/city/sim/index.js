@@ -10,6 +10,8 @@ import { Player } from './player.js';
 import { Places } from './places.js';
 import { Loops } from './loops.js';
 import { Phone } from './phone.js';
+import { Weather } from './weather.js';
+import { LAT0 } from '../../../core/geo.js';
 
 export { TYPES };
 export const DAY_SECONDS = 48 * 60; // real seconds per game day
@@ -19,11 +21,11 @@ const now = () => (globalThis.performance ? performance.now() : 0);
 const NOINPUT = {};
 
 export class Sim {
-  constructor({ graph, colliders, water, ground, seed = 1, difficulty = 'normal', start = 'marisol', at = null, story = true, live = graph.live === true, time = 9.5 * 3600 }) {
+  constructor({ graph, colliders, water, ground, seed = 1, difficulty = 'normal', start = 'marisol', at = null, story = true, live = graph.live === true, time = 9.5 * 3600, month = 5, lat = LAT0 }) {
     this.live = live; if (live) story = false;
     this.rng = new RNG(seed); this.seed = seed; this.t = 0; this.tick = 0; this.nextId = 1; this.god = false; this.quiet = false; this.warp = 0; this.playerVehicle = null; this.lastCar = null; this.night = false; this.profile = false; this.prof = {}; this.noPatrol = false; this.roadUsers = []; this._waitGround = 0;
     this.state = { t: 0, time, day: 1, weather: 'clear', wet: 0, difficulty, player: null, protagonists: [], vehicles: [], peds: [], projectiles: [], pickups: [], heli: null, blocks: [], signals: [], wanted: { stars: 0, state: 'clear', style: 'none', heat: 0, searchArea: null, timer: 0, timerMax: 0, hidden: true, outside: false, arrest: 0, known: { face: false, outfit: false, vehicle: false, weapon: false, partner: false, cctv: false }, knownVehicle: null, knownOutfit: null, zones: [] }, prompt: null, mission: null, jobs: [], blips: [], stores: [], shop: null, feed: [], stats: { crimes: 0, cash: 0, distance: 0, cars: 0, shots: 0, hits: 0, kills: 0, busted: 0, wasted: 0, missions: 0, robberies: 0, collectibles: 0, collectiblesTotal: 0, topSpeed: 0, nearMisses: 0, escapes: 0, maxStars: 0 }, fade: 0, flash: 0, cam: null, events: [] };
-    this.stats = this.state.stats; this.setDifficulty(difficulty);
+    this.sky = live ? new Weather(this, { lat, month }) : null; this.stats = this.state.stats; this.setDifficulty(difficulty);
     this.env = new Env(this, { colliders, water, ground }); this.net = new RoadNet(graph, this.env.ground); this.vehicles = new VehicleSys(this); this.vehicles.types = TYPES; this.traffic = new Traffic(this); this.peds = new Peds(this); this.phone = new Phone(this); this.player = new Player(this); this.police = new Police(this); this.places = new Places(this); this.loops = new Loops(this, story);
     if (start === 'dex') this.state.player = this.state.protagonists[1]; const h = live ? this.kerbside(at ?? { x: 0, z: 0 }) : at ?? this.places.start(); for (const p of this.state.protagonists) { p.x = h.x; p.z = h.z; p.heading = h.heading; } this.teleport(h.x, h.z, h.heading); if (live) { this.player.board(this.state.player, this.vehicles.create('sedan', h.x, h.z, h.heading, this.state.player.y)); this.playerVehicle._stolen = true; for (const o of this.state.protagonists) if (o !== this.state.player) { o._away = true; o.ai = 'away'; } this.setPlaces(null); } this.loops.begin();
   }
@@ -74,12 +76,14 @@ export class Sim {
   abortMission() { return this.loops.abort('Dropped'); }
   switchTo(i) { if (this.live) return false; return this.player.switchTo(i); }
   callCar() { return this.loops.callCar(); }
+  /** Free roam reload: the car the player had, under the player. {type, color, health, upgrades} */
+  putCar(o) { const p = this.state.player, was = this.playerVehicle; if (!o || !TYPES[o.type] || TYPES[o.type].boat) return false; const at = was ?? this.kerbside(p), v = this.vehicles.create(o.type, at.x, at.z, at.heading, was ? was.y : null); if (o.color !== undefined) v.color = o.color; v.health = clamp(o.health ?? v.maxHealth, v.maxHealth * 0.15, v.maxHealth); v._stolen = true; if (was) { this.playerVehicle = null; this.vehicles.remove(was); } this.player.board(p, v); return true; }
 
   step(dt, input = NOINPUT) {
     const S = this.state, p = S.player; if (!this.env.ready(p.x, p.z) && this._waitGround < 20 && !this.player.sw) { this._waitGround += dt; if (this.t > 0) S.fade = 1; return; } // ground still streaming
     if (this._needY) { this._needY = false; p.y = this.env.height(p.x, p.z, 0); if (this.playerVehicle) this.playerVehicle.y = p.y; }
     this.t += dt; S.t = this.t; this.tick++; S.time += (dt * 86400) / DAY_SECONDS; if (S.time >= 86400) { S.time -= 86400; S.day++; } const h = S.time / 3600; this.night = h < 6.3 || h > 19.6;
-    const w = WET[S.weather] ?? 0; S.wet += clamp(w - S.wet, -dt / 90, dt / 12); this.env.wet = S.wet; const c = this.cam; c.yaw = input.aimYaw ?? p.heading; c.half = (input.fov ?? 1.35) / 2 + 0.17; c.x = input.camX ?? p.x - Math.sin(c.yaw) * 6; c.z = input.camZ ?? p.z + Math.cos(c.yaw) * 6;
+    this.sky?.step(dt); const w = WET[S.weather] ?? 0; S.wet += clamp(w - S.wet, -dt / 90, dt / 12); this.env.wet = S.wet; const c = this.cam; c.yaw = input.aimYaw ?? p.heading; c.half = (input.fov ?? 1.35) / 2 + 0.17; c.x = input.camX ?? p.x - Math.sin(c.yaw) * 6; c.z = input.camZ ?? p.z + Math.cos(c.yaw) * 6;
     const P = this.profile ? now : null; let t0 = P ? P() : 0; const lap = (k) => { const n = P(); this.prof[k] = (this.prof[k] || 0) + n - t0; t0 = n; };
     this.vehicles.rebuild(); this.peds.hash.build(S.peds); if (P) lap('hash');
     this.player.step(input, dt); if (P) lap('player');

@@ -1,7 +1,7 @@
 // The controllable protagonists: on-foot movement, entering cars, driving input, weapons, being hurt, respawning, switching.
-import { clamp, wrap, dist, headingOf, turnTo, lerp } from './util.js';
+import { clamp, wrap, dist, headingOf, turnTo, lerp, hash32 } from './util.js';
 import { WEAPONS, slotOf, fire, assist, mayCarry } from './weapons.js';
-import { LOOSE } from './vehicles.js';
+import { LOOSE, PARKED } from './vehicles.js';
 const _c = { x: 0, z: 0, nx: 0, nz: 0, pen: 0 }, _a = { yaw: 0, pitch: 0 };
 export const SWIM_Y = -2.5; // feet, water level -1.3
 export const OUTFITS = {
@@ -11,7 +11,7 @@ const mk = (id, name, outfit, extra) => ({ id, name, x: 0, y: 0, z: 0, heading: 
 
 export class Player {
   constructor(sim) {
-    this.sim = sim; const s = sim.state; s.protagonists = [mk('marisol', 'Marisol', 'linen', [slotOf('pistol', 45)]), mk('dex', 'Dex', 'workwear', [slotOf('bat', 0), slotOf('pistol', 30)])]; s.protagonists[1].look = 1; s.player = s.protagonists[0]; this.dead = 0; this.sw = null;
+    this.sim = sim; const s = sim.state; s.protagonists = [mk('marisol', 'Marisol', 'linen', [slotOf('pistol', 45)]), mk('dex', 'Dex', 'workwear', [slotOf('bat', 0), slotOf('pistol', 30)])]; s.protagonists[1].look = 1; s.player = s.protagonists[0]; this.dead = 0; this.sw = null; this.hit = 0; this.hitT = -9; this.stun = 0; this.owners = []; this.alarms = [];
   }
   get p() { return this.sim.state.player; }
   other() { const P = this.sim.state.protagonists; return P[0] === this.p ? P[1] : P[0]; }
@@ -24,9 +24,30 @@ export class Player {
     if (sim.t - p._hurtT > 6 && p.health < p.maxHealth * 0.5) p.health = Math.min(p.maxHealth * 0.5, p.health + dt * 4);
     if (inp.switchChar && this.switchTo(S.protagonists.indexOf(this.other()))) return;
     if (inp.mask) this.setMask(!p.mask);
-    this.weapons(p, inp, dt); if (p._enter) this.entering(p, dt); else if (p.vehicle !== null) this.drive(p, inp, dt); else this.foot(p, inp, dt);
+    if (this.hit) this.crashed(p); if (this.stun > 0) { this.stun -= dt; inp = { aimYaw: inp.aimYaw, brake: p.vehicle !== null ? 0.3 : 0 }; } if (sim.live) this.theft(dt);
+    this.weapons(p, inp, dt); if (p._enter) this.entering(p, dt, inp); else if (p.vehicle !== null) this.drive(p, inp, dt); else this.foot(p, inp, dt);
     p.ammo = p.weapons[p.slot].ammo; this.partner(this.other(), dt);
   }
+  /** The car under the player changed speed by dv (m/s) at once. */
+  jolt(dv) { if (dv > this.hit) this.hit = dv; }
+  crashed(p) {
+    const sim = this.sim, v = sim.playerVehicle, dv = this.hit; this.hit = 0; if (!v || !sim.live || dv < 8 || sim.t - this.hitT < 0.6) return; this.hitT = sim.t; const two = v._t.two, vx = p.vx, vz = p.vz, sp = Math.hypot(vx, vz), out = !sim.god && sp > 8 && (two || dv > 18);
+    if (out) { this.exit(p); p.vx = vx * 0.55; p.vz = vz * 0.55; p.vy = 3.2; p._air = true; p.y = v.y + 0.6; this.stun = 1.8; sim.emit('ejected', { x: p.x, y: p.y, z: p.z, vehicle: v.id }); } else this.stun = Math.min(0.9, 0.25 + (dv - 8) * 0.05);
+    if (p.mode === 'dead') return; sim.emit('playerHurt', { why: 'crash', dv }); this.hurt((dv - 8) * 2.6 + (out ? 8 : 0), null);
+  }
+  /** Locked, alarmed, watched: decided by the car itself, so the same car always behaves the same way. */
+  locked(v) { return this.sim.live && v._mode === PARKED && !v._stolen && !v._free && !v._t.two && !v._t.boat && !v._broken && hash32(v.id * 31 + 7) % 10 < 7; }
+  smash(v) {
+    const sim = this.sim, h = hash32(v.id * 17 + 3); v._broken = true; sim.emit('smash', { x: v.x, y: v.y + 1.1, z: v.z, vehicle: v.id }); const loud = h % 10 < 3; if (loud) { v.alarm = 14; this.alarms.push(v); sim.emit('carAlarm', { x: v.x, y: v.y, z: v.z, vehicle: v.id }); }
+    if ((h >>> 8) % 10 < (loud ? 5 : 1)) this.owners.push({ v, t: loud ? 0.8 : 1.6, x: v.x, z: v.z });
+  }
+  theft(dt) {
+    const sim = this.sim, A = this.alarms; for (let i = A.length - 1; i >= 0; i--) { const v = A[i], a = v.alarm; v.alarm -= dt; if (v._gone || v.wreck || v.alarm <= 0) { v.alarm = 0; A.splice(i, 1); } else if (Math.floor(a / 0.8) !== Math.floor(v.alarm / 0.8)) sim.emit('horn', { x: v.x, y: v.y, z: v.z, vehicle: v.id, alarm: true }); }
+    for (let i = this.owners.length - 1; i >= 0; i--) { const o = this.owners[i]; if ((o.t -= dt) > 0) continue; this.owners.splice(i, 1); let at = null; for (let k = 0; k < 24 && !at; k++) { const a = sim.rng.next() * 6.283, r = 9 + k * 0.5, x = o.x + Math.sin(a) * r, z = o.z - Math.cos(a) * r; if (!sim.env.inside(x, z) && !sim.env.isWater(x, z, o.v.y) && sim.env.los(x, z, o.x, o.z) && !(k < 14 && sim.visible(x, z, dist(x, z, this.p.x, this.p.z), 60))) at = { x, z }; } if (!at) continue;
+      const q = sim.peds.create(at.x, at.z, sim.env.height(at.x, at.z, o.v.y)); q._aware = true; q._st = 'fight'; q._tm = 9; q._brave = 0.9; q.mood = 'angry'; q.anim = 'run'; q._owner = true; this.remember(q, o.v, 'theft'); sim.peds.say(q, 'owner', 3); sim.emit('owner', { ped: q.id, x: q.x, y: q.y, z: q.z, vehicle: o.v.id }); }
+  }
+  /** What the owner of a taken car will tell the police. */
+  remember(q, v, type) { const P = this.sim.police, flags = P.observe(6, {}); flags.vehicle = v.id; flags.vcol = v.color; flags.vmodel = v.type; q._report = { flags, type, pts: type === 'carjack' ? 16 : 10, x: v.x, z: v.z }; }
   setMask(on) { this.p.mask = on; this.sim.emit('mask', { on }); this.sim.police.look(); }
 
   // ---- on foot ----------------------------------------------------------------------------------
@@ -77,12 +98,12 @@ export class Player {
   }
   tryEnter(p) {
     const v = this.nearestCar(p); if (!v) return false; const j = v.driver === 'npc' || v.driver === 'cop'; if (v._npc) { this.sim.traffic.knock(v); v._npc.stun = 3; } if (!j) v._stay = true;
-    p._enter = { v, t: j ? 1.0 : 0.55, T: j ? 1.0 : 0.55, j, x: p.x, z: p.z, out: false }; p.anim = 'enter'; p.crouch = p.aiming = false; return true;
+    const lock = !j && this.locked(v), T = j ? 1.0 : lock ? 1.5 + (hash32(v.id * 13) % 1000) / 1000 : 0.55; p._enter = { v, t: T, T, j, lock, x: p.x, z: p.z, out: false }; p.anim = 'enter'; p.crouch = p.aiming = false; return true;
   }
-  entering(p, dt) {
-    const sim = this.sim, e = p._enter, v = e.v; if (v._gone || v.wreck || Math.abs(v.speed) > 9) { p._enter = null; return; } e.t -= dt; const L = v._t.width / 2 + 0.45, x = v.x - Math.cos(v.heading) * L, z = v.z - Math.sin(v.heading) * L, k = clamp(1 - e.t / e.T, 0, 1); p.x = lerp(e.x, x, k); p.z = lerp(e.z, z, k); p.y = v.y; p.mode = 'foot'; p.heading = turnTo(p.heading, wrap(v.heading + 1.57), 8 * dt); p.vx = p.vz = 0; p.speed = 0; p.anim = 'enter';
-    if (e.j && k > 0.5 && !e.out) { e.out = true; if (v._cop) sim.police.jacked(v); else { if (v._npc) sim.traffic.detach(v); sim.peds.driverOut(v, 'thrown'); } v.driver = null; sim.emit('carjack', { x: v.x, y: v.y, z: v.z, vehicle: v.id }); sim.police.crime('carjack', v.x, v.z, 1); }
-    if (e.t <= 0) { p._enter = null; this.board(p, v); if (!e.j && !v._stolen && !v._free) sim.police.crime('theft', v.x, v.z, 1); v._stolen = true; }
+  entering(p, dt, inp) {
+    const sim = this.sim, e = p._enter, v = e.v; if (e.lock && v._broken === undefined && Math.hypot(inp.moveX || 0, inp.moveY || 0) > 0.5 && e.T - e.t > 0.3) { p._enter = null; return; } if (e.lock && !v._broken && e.t < 0.6) this.smash(v); if (v._gone || v.wreck || Math.abs(v.speed) > 9) { p._enter = null; return; } e.t -= dt; const L = v._t.width / 2 + 0.45, x = v.x - Math.cos(v.heading) * L, z = v.z - Math.sin(v.heading) * L, k = clamp((e.T - e.t) / Math.min(e.T, 1), 0, 1); p.x = lerp(e.x, x, k); p.z = lerp(e.z, z, k); p.y = v.y; p.mode = 'foot'; p.heading = turnTo(p.heading, wrap(v.heading + 1.57), 8 * dt); p.vx = p.vz = 0; p.speed = 0; p.anim = 'enter';
+    if (e.j && k > 0.5 && !e.out) { e.out = true; if (v._cop) sim.police.jacked(v); else { if (v._npc) sim.traffic.detach(v); const q = sim.peds.driverOut(v, 'thrown'); if (sim.live && q._brave > 0.12) this.remember(q, v, 'carjack'); } v.driver = null; sim.emit('carjack', { x: v.x, y: v.y, z: v.z, vehicle: v.id }); sim.police.crime('carjack', v.x, v.z, 1); }
+    if (e.t <= 0) { p._enter = null; this.board(p, v); if (!e.j && !v._stolen && !v._free) sim.police.crime('theft', v.x, v.z, v.alarm > 0 ? 0.6 : e.lock ? 0.13 : 0); v._stolen = true; }
   }
   board(p, v) {
     const sim = this.sim; if (v._npc) sim.traffic.detach(v); v._mode = LOOSE; v._sleep = 0; v._stay = false; v._abandon = undefined; v.driver = 'player'; v.occupants = 1; v.lights = true; v._thr = v._brk = v._str = 0; v._surfT = 0; v._cx = 1e9; v._gy = v.y; p.vehicle = v.id; p.seat = 0; p.mode = 'car'; p.anim = 'drive'; if (p === this.p) sim.playerVehicle = sim.lastCar = v; sim.emit('enterCar', { vehicle: v.id, name: v._t.name, vtype: v.type }); sim.stat('cars'); sim.police.look();
