@@ -1,5 +1,5 @@
 # Handoff (overwrite, never append; under 30 lines)
-Last active: 2026-12-25T09:43Z. If under 45 min old and you are another session, exit.
+Last active: 2026-12-25T10:06Z. If under 45 min old and you are another session, exit.
 Goal: one product: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, with places recognisable.
 Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps ; work is saved on branch `work`.
 Deadline: 2026-12-25 13:00 Central (19:00Z). Then: leave it working, brief honest report.
@@ -9,6 +9,6 @@ When stuck: go back to research/gta6.md (G01-G30) and the clean-room-loop skill:
 Key decisions: clean-room, open data only. Live tiles = OpenFreeMap; buildings = Overture PMTiles; roofs = USGS laser scans (EPT), ground/roof colour = USGS aerial photos, terrain = AWS terrarium, all streamed by the browser. Street photos dropped. Google 3D tiles rejected (terms, billing).
 Works: live map + search + directions worldwide; Play here drives in Chicago (user ran it: "a little laggy", Wrigley was a box).
 Failed/limits: this box has no GPU (2-3 fps), so real smoothness must be inferred from budgets (draws, triangles, JS tasks).
-Done since: hosted/live map team finished (maps-ui 16/16, world 9/9, engine 82/82). Wrigley's measured shape is in the game: right from above, walls wrong at street level.
+Done since: measured shapes (Wrigley, Willis, Mart right), roof/ground colour from photos, real trees, hills, street widths, places by type with real names; police arrive, crashes hurt, locked cars, weather, garage, cover in the sim (UI hookup under way). Map suites pass (maps-ui 16, world 9, engine 82).
 Open for user at the end: approve deploy (dist/site-live needs shapes hosts in CSP + worker/wasm files) ; main's public history holds 446 cached map-tile files (85 MB, data/cache, open data, now untracked on work).
-Next: street-level facades by type, wrong heights near 2017 construction sites, ground/trees/terrain, CPU spike ~190 ms, then audit gaps, then fresh critique.
+Next: Louvre/large courtyards missing, Loop draw budget, roof fins, San Francisco colours, Paris 3-star chase, travel in-game, full suites (city-live, sim-live, city-ui) on final code, packaged site check, outside critique. Browser jobs go through tools/turn.sh. New features stop 15:00Z.

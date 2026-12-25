@@ -1,0 +1,19 @@
+// Very large buildings with courts must stand completely: every point of the footprint has a roof over it and every court is open to the sky.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { tile } from './live-tiles.mjs';
+import { hooks } from '../apps/city/live/hooks.js';
+import { liveWorldData } from '../apps/city/live/tiles.js';
+import * as W from '../apps/city/world/worlddata.js';
+import { buildCellMesh } from '../apps/city/world/mesher.js';
+
+const inside = (R, x, z) => { let c = false; for (const r of R) for (let i = 0, k = r.length - 2; i < r.length; k = i, i += 2) if ((r[i + 1] > z) !== (r[k + 1] > z) && x < (r[k] - r[i]) * (z - r[i + 1]) / (r[k + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+for (const [name, lon, lat, min] of [['Washington', -77.0559, 38.8719, 60000], ['Madrid', -3.7143, 40.418, 4000], ['Paris', 2.3376, 48.8606, 12000], ['Chicago', -87.632, 41.888, 12000]]) test(name, async () => {
+  hooks.terrain = null; const w = await liveWorldData({ origin: [lon, lat], tpl: '{z}/{x}/{y}', get: u => tile(...u.split('/').map(Number)) }), c = W.cellAt(0, 0), T = await w.tile(c[0] >> 3, c[1] >> 3);
+  const L = T.around.flatMap(t => t.buildings).filter(q => q.A > min && !q.mh && Math.hypot(q.cx, q.cz) < 700).sort((a, b) => b.A - a.A).slice(0, 3); assert.ok(L.length, 'a large building in the data'); const cells = new Map();
+  for (const q of L) { const k = W.cellAt(q.cx, q.cz), key = k.join('/'); if (!cells.has(key)) { const t2 = await w.tile(k[0] >> 3, k[1] >> 3); cells.set(key, buildCellMesh(W.buildCellPhys(k[0], k[1], t2), t2).build); } const m = cells.get(key), P = m.pos, I = m.idx;
+    const tris = []; for (let i = 0; i < I.length; i += 3) { const a = I[i] * 3, b = I[i + 1] * 3, d = I[i + 2] * 3, ar = (P[b + 2] - P[a + 2]) * (P[d] - P[a]) - (P[b] - P[a]) * (P[d + 2] - P[a + 2]); if (ar > 1e-6 && Math.max(P[a + 1], P[b + 1], P[d + 1]) > 2.4) tris.push([P[a], P[a + 2], P[b], P[b + 2], P[d], P[d + 2]]); }
+    let s = 11, over = 0, n = 0, court = 0, nc = 0; const r = () => (s = s * 16807 % 2147483647) / 2147483647, hit = (x, z) => tris.some(t => inside([t], x, z));
+    for (let i = 0; i < 4000 && n < 250; i++) { const x = q.box[0] + (q.box[2] - q.box[0]) * r(), z = q.box[1] + (q.box[3] - q.box[1]) * r(); if (inside(q.rings, x, z)) { n++; if (hit(x, z)) over++; } else if (q.rings.length > 1 && inside([q.rings[0]], x, z) && nc < 60) { nc++; if (hit(x, z)) court++; } }
+    console.log(name, (q.o?.name || q.use?.name || '').slice(0, 30), 'A', q.A | 0, 'courts', q.rings.length - 1, 'roofed', over + '/' + n, 'courts covered', court + '/' + nc); assert.ok(over / n > .97, `${over} of ${n}`); assert.ok(q.rings.length < 2 || court <= nc * .1 || T.around.some(t => t.buildings.some(o => o !== q && inside([q.rings[0]], o.cx, o.cz))), 'courts stay open');
+  }
+});
