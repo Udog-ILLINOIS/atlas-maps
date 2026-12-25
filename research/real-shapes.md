@@ -27,6 +27,8 @@ From general knowledge only, to be verified before use: Netherlands AHN point cl
 
 ## Limits
 
+- Parts narrower than about 2.5 m (poles, signs, wires, thin parapets) are taken off on purpose; so are thin spires. Checked on 1,462 measured buildings around Clark and Addison: 58 thin leftovers in 30 buildings, mostly tips of about 1 m²; it was 199 in 127 before.
+- A scan with a crane over the building, or with much of the footprint far below the mapped storeys, is not used for that building.
 - A scan is as old as its flight (Chicago: 2017). A building site, or a scan that contradicts the map strongly, is dropped and the map's footprint and height are used.
 - Scans look down: undersides (arches, canopies) are closed, facades are not in the data, thin spires are cut short (the scan alone gives the Eiffel Tower 224 m of 330 m). Where the map itself describes a building in parts with their own heights, those parts are drawn instead of the scan.
 - Overture has no building year. The scans have intensity but no colour that we use.

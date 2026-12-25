@@ -35,6 +35,11 @@ export const region = () => REGION[look()?.region] || null;
 
 /** Puts each business on the street edge nearest to its map point; neighbours share the edge in map order. -> edge.units = [{ t, name, c, w }] metres along the edge */
 export function plan(q, E) {
+  mapped(q, E); const t = q.use.type; if (q.h < 9.5 || q.mh > 1 || !/^(flats|apartments|office|hotel|shop|)$/.test(t) || !(q.A > 700 || q.A > 260 && hash1(q.id ^ 0x71) < .4)) return;
+  // a sizeable block on a main street has a glazed ground floor: shopfronts without a name, because the map gives none, and one lobby
+  for (const e of E) if (e.main && e.face === 2 && !e.units && e.l > 6) { const n = Math.min(14, Math.max(1, Math.round((e.l - 1) / 7))), w = (e.l - 1) / n, lob = hash1(q.id + 5) * n | 0, home = /flats|apart/.test(t); e.units = []; for (let i = 0; i < n; i++) e.units.push({ t: i === lob || t === 'office' || t === 'hotel' && i % 3 ? 'office' : home && hash1(q.id + i * 7) < .3 ? 'office' : ['shop', 'clothes', 'shop'][hash1(q.id + i * 13) * 3 | 0], name: '', c: .5 + w * (i + .5), w: Math.min(w - .35, 9), sign: false, fill: true }); }
+}
+function mapped(q, E) {
   const u = q.use, solo = !!FRONT[u.type] && u.source === 'data' && (u.shops.length < 2); let shops = u.shops; if (!shops.length && FRONT[u.type] && !['office', 'hotel'].includes(u.type)) shops = [{ t: u.type, name: u.name, x: q.cx, z: q.cz }]; if (!shops.length) return;
   const max = Math.max(...E.map(e => e.face)), L = E.filter(e => e.l > 2.8 && (e.face === max || max > 0 && e.face === 2)); if (!L.length) return;
   for (const s of shops) { let b = null, bd = 1e9; for (const e of L) { const t = clamp(((s.x - e.ax) * (e.cx - e.ax) + (s.z - e.az) * (e.cz - e.az)) / e.l / e.l, 0, 1), d = Math.hypot(e.ax + (e.cx - e.ax) * t - s.x, e.az + (e.cz - e.az) * t - s.z) - Math.min(e.l, 20) * .35 - (e.main ? 3 : 0); if (d < bd) { bd = d; b = e; s.at = t * e.l; } } (b.units ||= []).push({ t: s.t, name: s.name, c: s.at, w: 0, sign: true }); }

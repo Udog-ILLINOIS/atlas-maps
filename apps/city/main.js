@@ -376,7 +376,7 @@ function frame(dt) {
     G.world.update(stop ? 0 : dt * G.slow, focus, v); gpu.begin(); G.world.render(); gpu.end(); if (G.drawn != null) G.drawn++; c2 = performance.now(); govern(dt, c2 - c0);
     // GPS follows the waypoint, or the job when there is none
     const m = s.mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); if (!stop) { nav.update(dt, p, inCar); if (nav.arrived) { nav.arrived = null; hud.toast('You have arrived.', 1800); } } else if (map.open) nav.update(0, p, inCar); // a route appears while the map is open and the game waits
-    hud.update(model(v, dt), dt); hud.coach(coach(p, inCar), input.device); map.frame(dt);
+    hud.update(model(v, dt), dt); hud.coach(coach(p, inCar), input.device); map.frame(dt); if (map.open && map.cr && G.frame % 90 === 0) map.cr.replaceChildren(...credit());
     if (!G.hold && !G.overlay) { const f = Math.round(Math.max(rig.busy ? 0 : s.fade || 0, 0) * 50) / 50; if (f !== G.fadeV) { G.fadeV = f; fade.style.opacity = f; } } if (s.flash > 0.02) hud.hurt(s.flash * dt * 8);
     if (G.cardT > 0 && (G.cardT -= dt) <= 0) hud.result(null);
     touch.update(inCar, { enter: s.prompt?.key === 'enter', interact: retryOn(s) || !!s.prompt && s.prompt.key !== 'enter' && s.prompt.key !== 'aim', weapon: iconOf(p.weapons[p.slot]) }); if (phone.open && (G.frame % 30 === 0)) phone.tick();

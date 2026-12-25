@@ -103,3 +103,16 @@ test('shapes of a cell travel as one block and come back the same', async () => 
   const s = unpack(sent)[7919]; assert.notEqual(s.edges.buffer, s.colliders[0].ring.buffer);
   let t = performance.now(); structuredClone(all); const plain = performance.now() - t; t = performance.now(); structuredClone(p); assert.ok(performance.now() - t < Math.max(4, plain));
 });
+
+test('a stadium: seats face the field, the roof behind and above them is not seats; no thin fins', async () => {
+  const { seating } = await import('../apps/city/live/shapes/draw.js'), L = sample('stadium'), s = measure(L.q, L.pts, { spacing: L.spacing }), S = seating(s, L.q.rings); let seats = 0, roof = 0; for (const f of s.faces) if (f.p) S.has(f) ? seats += f.A : roof += f.A;
+  assert.ok(seats > 3000 && roof > 5000, `${seats | 0} m2 seats, ${roof | 0} m2 roof`); assert.ok(S.size > 5);
+});
+
+test('poles and single high echoes do not become walls', () => {
+  const q = { rings: [[0, 0, 30, 0, 30, 20, 0, 20]], box: [0, 0, 30, 20], A: 600, h: 6, mapH: true }, x = [], z = [], y = [], cls = [], ret = []; const put = (a, b, h, c) => { x.push(a); z.push(b); y.push(h); cls.push(c); ret.push(17); };
+  for (let a = -8; a < 38; a += .8) for (let b = -8; b < 28; b += .8) { const i = a > 0 && a < 30 && b > 0 && b < 20; put(a, b, i ? 6 : 0, i ? 1 : 2); } for (let h = 7; h < 14; h += .3) { put(1.2, 1.3, h, 1); put(15.2, 9.9, h, 1); put(15.9, 9.9, h, 1); } for (let a = 0; a < 30; a += .5) put(a, 12.1, 11, 1); // two poles and a wire
+  for (let a = 8; a < 14; a += .35) for (let b = 15; b < 16.6; b += .35) put(a, b, 12, 1); // a sign on the roof, 1.6 m thick
+  const s = measure(q, { n: x.length, x: Float64Array.from(x), z: Float64Array.from(z), y: Float64Array.from(y), cls: Uint8Array.from(cls), ret: Uint8Array.from(ret) }, { spacing: .8 });
+  assert.ok(s); for (const f of s.faces) if (f.p) for (const i of f.t) assert.ok(height(f, s.v, i) < 7.5, `a corner at ${height(f, s.v, i).toFixed(1)} m on a 6 m roof`);
+});
