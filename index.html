@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://upload.wikimedia.org; font-src 'self' data:; worker-src 'self' blob:; media-src 'self' data: blob:; connect-src 'self' https://tiles.openfreemap.org https://photon.komoot.io https://overpass-api.de https://overpass.kumi.systems https://overturemaps-extras-us-west-2.s3.amazonaws.com https://query.wikidata.org https://en.wikipedia.org https://commons.wikimedia.org; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Atlas Maps</title>
+<meta name="claude:search" content="Atlas Maps, an interactive map of the world built from open data that loads only what you look at, with street detail in Chicago and Miami. Search places and addresses, get driving, walking or cycling directions, follow turn-by-turn navigation, tilt to 3D buildings and switch between light, dark and relief looks. Similar to other web map and directions apps.">
+<meta name="description" content="A map of the world that loads only what you look at, from open data.">
+<meta name="theme-color" content="#93d8dc">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23d8406a'/%3E%3Cpath d='M7 24 16 6l9 18M11 18h10' fill='none' stroke='%23fff' stroke-width='3.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./assets/style-a2ba18d386.css">
+</head>
+<body data-theme="light">
+<a class="skip" href="#q">Skip to search</a>
+<canvas id="map" tabindex="0" role="application" aria-label="Map of the world. Arrow keys pan, plus and minus zoom, Shift with arrows rotates and tilts."></canvas>
+<div id="markers"></div>
+<div id="attr">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors, <a href="https://overturemaps.org/" target="_blank" rel="noopener">Overture Maps Foundation</a></div>
+
+<aside id="panel" aria-label="Search and directions">
+  <button id="grab" aria-label="Expand or collapse panel"><i></i></button>
+  <header id="top">
+    <div id="mark"><svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><path d="M5 27 16 4l11 23M10 19h12" fill="none" stroke="currentColor" stroke-width="4.200" stroke-linecap="round" stroke-linejoin="round"/></svg><h1>Atlas Maps</h1></div>
+    <form id="searchbar" role="search" autocomplete="off">
+      <button type="button" id="back" class="ic" aria-label="Back" hidden></button>
+      <input id="q" type="search" placeholder="Search the map" aria-label="Search the map" role="combobox" aria-expanded="false" aria-controls="sugg" aria-autocomplete="list" enterkeyhint="search" spellcheck="false">
+      <button type="button" id="clear" class="ic" aria-label="Clear search" hidden></button>
+      <button type="button" id="dirbtn" class="ic" aria-label="Directions"></button>
+    </form>
+  </header>
+  <div id="sugg" role="listbox" aria-label="Suggestions" hidden></div>
+  <div id="view" tabindex="-1"></div>
+</aside>
+
+<div id="ctl" role="group" aria-label="Map controls">
+  <button id="b-layers" class="ic" aria-label="Map look and layers" aria-expanded="false"></button>
+  <button id="b-compass" class="ic" aria-label="Point north" title="Point north (N)"></button>
+  <button id="b-3d" class="ic txt" aria-label="Tilt to 3D" aria-pressed="false" title="Tilt (T)">3D</button>
+  <span class="pair"><button id="b-in" class="ic" aria-label="Zoom in"></button><button id="b-out" class="ic" aria-label="Zoom out"></button></span>
+</div>
+<div id="layers" role="dialog" aria-label="Map look and layers" hidden></div>
+<a id="city-link" href="play/index.html" hidden><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16v-3l2-5.500h12L20 13v3M4 13h16M4 16h16v2.500h-3V16M4 16v2.500h3V16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Play here</a>
+<div id="beyond" role="status" hidden></div>
+<div id="scale" aria-hidden="true"><b></b><i></i></div>
+<div id="nav" hidden></div>
+<div id="menu" role="menu" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="boot"><div><p id="boot-t">Opening the map</p><div id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-labelledby="boot-t"><i></i></div><p id="boot-d"></p></div></div>
+<noscript>Atlas Maps needs JavaScript and WebGL2.</noscript>
+
+<script type="module" src="./assets/main-AM6BIWQI.js"></script>
+</body>
+</html>
