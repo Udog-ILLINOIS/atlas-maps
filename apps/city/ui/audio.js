@@ -14,6 +14,7 @@ export const ENGINES = {
   electric: { cyl: 0, idle: 0, max: 12000, res: [], rough: 0, gain: 0.25 },
 };
 
+const NOISE_HZ = 48000;
 export class GameAudio {
   constructor() { this.ctx = null; this.voices = 0; this.sirens = new Map(); this.cars = new Map(); this.last = {}; this.duck = 1; this.beds = {}; }
   /** Call inside a user gesture. */
@@ -27,7 +28,8 @@ export class GameAudio {
     this.master.connect(this.lim).connect(c.destination);
     this.fx = c.createGain(); this.music = c.createGain(); this.ui = c.createGain();
     this.fx.connect(this.master); this.music.connect(this.master); this.ui.connect(this.master);
-    this.verb = c.createConvolver(); this.verb.buffer = this.impulse(1.6, 3.2); this.verbIn = c.createGain(); this.verbIn.gain.value = 0.35; this.verbIn.connect(this.verb).connect(this.fx);
+    this.verb = c.createConvolver(); const room = () => { this.verb.buffer = this.impulse(1.6, 3.2); }; offline ? room() : setTimeout(room, 60); // the echo comes a moment later, so that no key press waits for it
+    this.verbIn = c.createGain(); this.verbIn.gain.value = 0.35; this.verbIn.connect(this.verb).connect(this.fx);
     this.white = this.noise(2, 0); this.brown = this.noise(4, 1);
     this.applyVolume(); onSetting(k => (k.startsWith('vol') || k === 'muted') && this.applyVolume());
     this.buildBeds();
@@ -42,22 +44,27 @@ export class GameAudio {
   }
   setDuck(v) { if (v !== this.duck) { this.duck = v; this.applyVolume(); } }
   suspend(on) { if (this.ctx) on ? this.ctx.suspend() : this.ctx.resume(); }
-  noise(sec, brown) {
-    const n = this.ctx.sampleRate * sec | 0, b = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = b.getChannelData(0); let l = 0;
+  /** Computes the noise ahead of the first key press, one piece per turn. */
+  prepare() { for (const [i, a] of [[2, 0], [4, 1]].entries()) setTimeout(() => this.noiseData(...a), 40 + i * 40); }
+  noiseData(sec, brown) {
+    const k = sec + '|' + brown, had = (this.pre ??= new Map()).get(k); if (had) return had; const n = NOISE_HZ * sec, d = new Float32Array(n); let l = 0;
     for (let i = 0; i < n; i++) { const w = rand() * 2 - 1; if (brown) { l = (l + 0.02 * w) / 1.02; d[i] = l * 3.5; } else d[i] = w; }
-    const f = this.ctx.sampleRate / 20 | 0; for (let i = 0; i < f; i++) { const k = i / f; d[i] = d[i] * k + d[n - f + i] * (1 - k); } // loop seam
-    return b;
+    const f = NOISE_HZ / 20; for (let i = 0; i < f; i++) { const q = i / f; d[i] = d[i] * q + d[n - f + i] * (1 - q); } // loop seam
+    this.pre.set(k, d); return d;
   }
+  noise(sec, brown) { const d = this.noiseData(sec, brown), b = this.ctx.createBuffer(1, d.length, NOISE_HZ); b.copyToChannel(d, 0); return b; }
   impulse(sec, decay) {
     const n = this.ctx.sampleRate * sec | 0, b = this.ctx.createBuffer(2, n, this.ctx.sampleRate);
     for (let ch = 0; ch < 2; ch++) { const d = b.getChannelData(ch); let lp = 0; for (let i = 0; i < n; i++) { const t = i / n; lp += (rand() * 2 - 1 - lp) * (0.6 - 0.45 * t); d[i] = lp * (1 - t) ** decay * (i < 900 ? i / 900 : 1); } }
     return b;
   }
   // Exhaust pulses through body resonances, one buffer = 8 engine cycles at 3000 rpm. Pitch follows by playbackRate.
-  engineLoop(spec) {
-    this.loops ??= new Map(); if (this.loops.has(spec)) return this.loops.get(spec);
-    const sr = this.ctx.sampleRate, rpm = 3000, cyc = sr * 120 / rpm, n = Math.round(cyc * 8), out = [];
-    for (const load of [0, 1]) {
+  engineLoop(spec) { // computed in the background, half a loop at a time (up to 15 ms each); null until it is there
+    this.loops ??= new Map(); const e = this.loops.get(spec); if (e) return e.length === 2 ? e : null; this.loops.set(spec, []); if (!this.ctx.resume || typeof OfflineAudioContext !== 'undefined' && this.ctx instanceof OfflineAudioContext) { this.engineHalf(spec, 0); this.engineHalf(spec, 1); return this.loops.get(spec); } this.jobs = (this.jobs || Promise.resolve()).then(async () => { for (const load of [0, 1]) { await new Promise(r => setTimeout(r, 40)); this.engineHalf(spec, load); } }); return null;
+  }
+  engineHalf(spec, load) {
+    const sr = this.ctx.sampleRate, rpm = 3000, cyc = sr * 120 / rpm, n = Math.round(cyc * 8), out = this.loops.get(spec);
+    {
       const x = new Float32Array(n), y = new Float32Array(n);
       if (!spec.cyl) { for (let i = 0; i < n; i++) { const p = i / n * TAU; y[i] = Math.sin(p * 240) * 0.3 + Math.sin(p * 720) * 0.12 + Math.sin(p * 1440) * 0.06; } }
       else {
@@ -74,10 +81,9 @@ export class GameAudio {
       }
       let e = 0; for (const v of y) e += v * v; const k = 0.22 / Math.sqrt(e / n || 1); const b = this.ctx.createBuffer(1, n, sr), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = y[i] * k; out.push(b);
     }
-    this.loops.set(spec, out); return out;
   }
   makeEngine(cls) {
-    const c = this.ctx, spec = ENGINES[cls] || ENGINES.sedan, [off, on] = this.engineLoop(spec), g = c.createGain(), lp = c.createBiquadFilter(), pan = c.createStereoPanner(), go = c.createGain(), gn = c.createGain();
+    const c = this.ctx, spec = ENGINES[cls] || ENGINES.sedan, loop = this.engineLoop(spec); if (!loop) return null; const [off, on] = loop, g = c.createGain(), lp = c.createBiquadFilter(), pan = c.createStereoPanner(), go = c.createGain(), gn = c.createGain();
     g.gain.value = 0; lp.type = 'lowpass'; lp.frequency.value = 900; const src = [off, on].map((b, i) => { const s = c.createBufferSource(); s.buffer = b; s.loop = true; s.connect(i ? gn : go); s.start(0, rand() * b.duration); return s; });
     go.connect(lp); gn.connect(lp); lp.connect(g).connect(pan).connect(this.fx);
     return { spec, cls, g, lp, pan, go, gn, src, stop() { g.gain.setTargetAtTime(0, c.currentTime, 0.08); for (const s of src) s.stop(c.currentTime + 0.5); } };
@@ -176,13 +182,13 @@ export class GameAudio {
     this.ear = s.ear; const t = this.ctx.currentTime;
     if (s.car) {
       if (!this.mine || this.mine.cls !== s.car.cls) { this.mine?.stop(); this.mine = this.makeEngine(s.car.cls); }
-      this.setEngine(this.mine, s.car.rpm, s.car.load, 0.5);
+      if (this.mine) this.setEngine(this.mine, s.car.rpm, s.car.load, 0.5);
       const sk = clamp(s.car.skid, 0, 1); this.bed('skid', sk * 0.5, 0.05); this.bed('skid2', sk * sk * 0.22, 0.05); this.beds.skid.b.frequency.setTargetAtTime(1050 + s.car.speed * 14, t, 0.1);
       this.bed('tyre', clamp(s.car.speed / 45, 0, 1) * 0.32); this.bed('wind', clamp((s.car.speed - 14) / 45, 0, 1) ** 1.4 * 0.5);
     } else { if (this.mine) { this.mine.stop(); this.mine = null; } for (const b of ['skid', 'skid2', 'tyre', 'wind']) this.bed(b, 0); }
     // up to 5 other engines, nearest first
     const seen = new Set();
-    for (const v of (s.near || []).slice(0, 5)) { seen.add(v.id); let e = this.cars.get(v.id); if (!e) this.cars.set(v.id, e = this.makeEngine(v.cls)); const pl = this.place(v); this.setEngine(e, 900 + v.speed * 130 % 2600 + 200, 0.35, pl.gain * 0.34, pl.pan, this.doppler(v, pl)); }
+    for (const v of (s.near || []).slice(0, 5)) { seen.add(v.id); let e = this.cars.get(v.id); if (!e) { e = this.makeEngine(v.cls); if (!e) continue; this.cars.set(v.id, e); } const pl = this.place(v); this.setEngine(e, 900 + v.speed * 130 % 2600 + 200, 0.35, pl.gain * 0.34, pl.pan, this.doppler(v, pl)); }
     for (const [id, e] of this.cars) if (!seen.has(id)) { e.stop(); this.cars.delete(id); }
     // sirens: three patterns, doppler from relative velocity
     seen.clear();

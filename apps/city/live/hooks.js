@@ -9,4 +9,8 @@ export const hooks = {
   terrain: null,
   /** async (x, y) -> ((road) => width in metres between kerbs, or 0 for unknown), or null. road: { pts, kind, name, oneway, lanes, w } */
   streets: null,
+  /** (x, y) -> fields, mapped trees, lots, docks and fences of one z14 tile that are known by now, or null (live/ground/places.js) */
+  places: null,
+  /** (field, { g, d, box, at }) -> writes markings and gear of one of tile.fields into a block's buffers (live/ground/fields.js) */
+  fields: null,
 };

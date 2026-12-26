@@ -1,5 +1,5 @@
 // Pedestrians: sidewalk walkers, loiterers, and their reactions (flee, cower, film, phone the police, road rage).
-import { clamp, wrap, dist, headingOf, turnTo, Hash, removeAt, removeOf, hash32, PI } from './util.js';
+import { clamp, wrap, dist, headingOf, turnTo, Hash, removeAt, removeOf, hash32, PI, settle } from './util.js';
 import { PED_DENSITY, RED, GREEN, CYCLE } from './roadnet.js';
 import { RAIL } from './vehicles.js';
 const _p = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 }, _c = { x: 0, z: 0, nx: 0, nz: 0, pen: 0 }, _n = {};
@@ -14,14 +14,15 @@ export class Peds {
   constructor(sim) {
     this.sim = sim; this.net = sim.net; this.list = sim.state.peds; this.hash = new Hash(9, 512, 9); this.target = 125; this.nid = 1; this.tick = 0; this.edges = []; this.wts = []; this.wsum = 0; this.cx = 1e9; this.cz = 1e9; this.noLOD = false; this.civs = 0; this.inRoad = [];
     this.stats = { visSpawn: 0, spawns: 0 };
+    this.wi = 0; sim.net.walkReady = (p) => sim.warp > 0 || !sim.env.ready(p.x[0], p.z[0]) || (sim.env.warmed(p.x[0], p.z[0]) && sim.env.warmed(p.x[p.n - 1], p.z[p.n - 1])); // its walls are sorted out: cheap now
     sim.net.fixWalk = (p) => { // pull sidewalk points out of buildings towards the kerb
       const hw = this.net.halfR(p.edge), off = hw + 1.5; for (let i = 0; i < p.n; i++) { const j = Math.min(p.n - 2, i), h = headingOf(p.x[j + 1] - p.x[j], p.z[j + 1] - p.z[j]), nx = Math.cos(h) * this.net.sd, nz = Math.sin(h) * this.net.sd; for (let k = 0; k < 6; k++) { if (!sim.env.inside(p.x[i] + nx * 0.45, p.z[i] + nz * 0.45)) break; const d = (off - hw + 0.2) / 6; p.x[i] -= nx * d; p.z[i] -= nz * d; } }
     };
   }
   create(x, z, y = 0, kind = 'civ') {
     const r = this.sim.rng, p = { id: this.nid++, x, y, z, heading: r.range(-PI, PI), speed: 0, anim: 'idle', look: hash32(this.nid * 7919 + r.int(1e6)), kind, health: kind === 'cop' ? 130 : 100, mood: 'calm', talk: null, name: undefined,
-      vx: 0, vz: 0, _st: 'idle', _t: undefined, _w: null, _s: 0, _dir: 1, _lat: r.range(-0.7, 0.7), _node: -1, _tx: x, _tz: z, _next: null, _nextEnd: 0, _spd: r.range(1.15, 1.75), _tm: 0, _aware: r.next() > 0.06, _brave: r.next(), _talkT: 0, _cx: 1e9, _cz: 1e9, _polys: null, _think: 0, _road: false, _threat: null, _thx: 0, _thz: 0, _by: null, _call: 0, _wit: null, _hx: 0, _hz: 0, _seen: -99, _path: null, _wait: 0, _cop: null, _dead: 0, _crossE: -1, _seg: 0, _fleeT: 0, _base: null, _own: null, _keep: false, _atk: 0, _hd: 0 };
-    p.heading = r.range(-PI, PI); this.list.push(p); if (kind === 'civ') this.civs++; return p;
+      vx: 0, vz: 0, _st: 'idle', _t: undefined, _w: null, _s: 0, _dir: 1, _lat: r.range(-0.7, 0.7), _node: -1, _tx: x, _tz: z, _next: null, _nextEnd: 0, _spd: r.range(1.15, 1.75), _tm: 0, _aware: r.next() > 0.06, _brave: r.next(), _talkT: 0, _cx: 1e9, _cz: 1e9, _polys: null, _think: 0, _road: false, _threat: null, _thx: 0, _thz: 0, _by: null, _call: 0, _wit: null, _hx: 0, _hz: 0, _seen: -99, _path: null, _wait: 0, _cop: null, _dead: 0, _crossE: -1, _seg: 0, _fleeT: 0, _base: null, _own: null, _keep: false, _atk: 0, _hd: 0, _gy: undefined, _back: undefined, _spdF: undefined, _after: undefined, _bump: undefined, _foe: undefined, _stuck: undefined, _store: undefined, _report: undefined, _re: undefined, _gone: undefined, _held: undefined, _fee: undefined, _hostile: undefined, _carT: undefined, _last: undefined, _stag: undefined, _god: undefined, _inCar: undefined, _aim: undefined, _role: undefined }; // the last ones are set later: one layout for everybody keeps the compiled code valid
+    p.heading = r.range(-PI, PI); this.list.push(settle('person', p)); if (kind === 'civ') this.civs++; return p;
   }
   removeIdx(i) { const p = this.list[i]; if (p.kind === 'civ') this.civs--; if (p._wit) p._wit.done = true; p._gone = true; removeAt(this.list, i); }
   remove(p) { const i = this.list.indexOf(p); if (i >= 0) this.removeIdx(i); }
@@ -35,17 +36,23 @@ export class Peds {
   }
   trySpawn(x, z) {
     const sim = this.sim, r = sim.rng, warp = sim.warp, q = r.next() * this.wsum; let a = 0, b = this.wts.length - 1; if (b < 0) return false; while (a < b) { const m = (a + b) >> 1; if (this.wts[m] < q) a = m + 1; else b = m; }
-    const w = this.net.walk(this.edges[a]); if (!w || w.path.stale) return false; const s = r.range(0, w.path.len); _p.seg = 0; w.path.at(s, _p); const X = _p.px, Z = _p.pz, d = dist(X, Z, x, z); if (d > 190 || d < (warp ? 5 : 45) || (!warp && sim.visible(X, Z, d, 110)) || sim.env.isWater(X, Z, _p.py) || sim.env.inside(X, Z) || !sim.env.ready(X, Z)) return false;
+    const w = warp ? this.net.walk(this.edges[a]) : this.net._walk.get(this.edges[a]); /* warm() lays them out one by one */ if (!w || w.path.stale) return false; const s = r.range(0, w.path.len); _p.seg = 0; w.path.at(s, _p); const X = _p.px, Z = _p.pz, d = dist(X, Z, x, z); if (d > 190 || d < (warp ? 5 : 45) || (!warp && sim.visible(X, Z, d, 110)) || sim.env.isWater(X, Z, _p.py) || sim.env.inside(X, Z) || !sim.env.ready(X, Z)) return false;
     if (d < 80 && !warp && sim.visible(X, Z, d, 80)) this.stats.visSpawn++; this.stats.spawns++;
     const k = r.next(), side = Math.cos(_p.ph) * this.net.sd, sidz = Math.sin(_p.ph) * this.net.sd;
     if (k < 0.72) { const p = this.create(X, Z, _p.py); p._st = 'walk'; p._w = w; p._s = s; p._dir = r.chance(0.5) ? 1 : -1; p.heading = p._dir > 0 ? _p.ph : wrap(_p.ph + PI); if (r.chance(0.08)) p._spd = r.range(2.6, 3.4); return true; }
     const n = k < 0.86 ? 1 : 2 + r.int(3), bx = X + side * 0.5, bz = Z + sidz * 0.5, act = n > 1 ? 'talk' : r.chance(0.6) ? 'phone' : 'sit';
     for (let i = 0; i < n; i++) { const an = (i / n) * 6.283 + r.next(), px = bx + (n > 1 ? Math.sin(an) * 0.75 : 0), pz = bz - (n > 1 ? Math.cos(an) * 0.75 : 0); if (sim.env.inside(px, pz)) continue; const p = this.create(px, pz, _p.py); p._st = 'idle'; p._w = w; p._s = s; p._base = act; p.anim = act === 'talk' ? 'idle' : act; p.heading = n > 1 ? wrap(an + PI) : wrap(_p.ph - (PI / 2) * this.net.sd); p._tm = r.range(15, 70); } return true;
   }
-  populate(x, z) {
-    this.refresh(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.wsum * 3.4) * this.factor());
+  /** One pavement a step is laid out ahead of use, once the walls beside it are sorted out. */
+  warm() {
+    const E = this.edges, net = this.net, env = this.sim.env; for (let n = 0; n < 6 && n < E.length; n++) { const e = E[(this.wi = (this.wi + 1) % E.length)]; if (net._walk.has(e) || !net.hasWalk(e)) continue; const g = net.geom(e); let ok = true; for (let i = 0; ok && i < g.length; i += 2) ok = env.warmed(g[i], g[i + 1]); if (ok) { net.walk(e); return; } }
+  }
+  /** In play the work is spread: k 0..9 is the step within a round of ten. */
+  tend(x, z, k) { this.warm(); if (k === 5) this.populate(x, z, 0); else if (!(k & 1) && this.civs < this.want) this.trySpawn(x, z); }
+  populate(x, z, tries = this.sim.warp ? 900 : 5) {
+    this.refresh(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.wsum * 3.4) * this.factor() * (0.3 + 0.7 * sim.load));
     for (let i = this.list.length - 1; i >= 0; i--) { const p = this.list[i]; if (p._keep || p.kind !== 'civ') continue; const d = dist(p.x, p.z, x, z); if (d > 235 || (d > 60 && this.civs > want + 6 && !p._wit && !sim.visible(p.x, p.z, d, 230)) || (p._st === 'dead' && sim.t - p._dead > 45 && (d > 90 || !sim.visible(p.x, p.z, d, 100))) || (d > 60 && p._stuck > 12 && !sim.visible(p.x, p.z, d, 230))) this.removeIdx(i); }
-    let tries = sim.warp ? 900 : 5; while (this.civs < want && tries-- > 0) this.trySpawn(x, z);
+    while (this.civs < want && tries-- > 0) this.trySpawn(x, z);
   }
 
   // ---- behaviour --------------------------------------------------------------------------------
@@ -149,9 +156,9 @@ export class Peds {
     }
   }
   step(dt) {
-    const T = ++this.tick, L = this.list, pl = this.sim.state.player, R = this.inRoad; R.length = 0;
+    const T = ++this.tick, L = this.list, pl = this.sim.state.player, R = this.inRoad, l = this.sim.load, near = 2500 * l * l + 400 * (1 - l), far = 14400 * l * l + 2500 * (1 - l), slow = l < 0.5 ? 6 : 4; R.length = 0;
     for (let i = L.length - 1; i >= 0; i--) {
-      const p = L[i], dx = p.x - pl.x, dz = p.z - pl.z, d2 = dx * dx + dz * dz, k = this.noLOD || p.kind !== 'civ' ? 1 : d2 < 2500 ? 1 : d2 < 14400 ? 2 : 4; if ((T + p.id) % (k * 4) === 0 && p._st !== 'dead') this.think(p, k * 4 * dt); if ((T + p.id) % k === 0) this.act(p, k * dt); if (p._road && p._st !== 'dead' || p._st === 'down') R.push(p);
+      const p = L[i], dx = p.x - pl.x, dz = p.z - pl.z, d2 = dx * dx + dz * dz, k = this.noLOD || p.kind !== 'civ' ? 1 : d2 < near ? 1 : d2 < far ? 2 : slow; if ((T + p.id) % (k * 4) === 0 && p._st !== 'dead') this.think(p, k * 4 * dt); if ((T + p.id) % k === 0) this.act(p, k * dt); if (p._road && p._st !== 'dead' || p._st === 'down') R.push(p);
     }
   }
 }

@@ -1,0 +1,15 @@
+// What the horizon calls hidden is hidden: checked with plain rays from the eye to random points of the thing, against every wall, in random towns.
+import test from 'node:test'; import assert from 'node:assert/strict'; import { Horizon } from '../apps/city/world/occlude.js';
+let s = 7; const rnd = () => { s = Math.imul(s ^ s >>> 15, 1 | s); s ^= s + Math.imul(s ^ s >>> 7, 61 | s); return ((s ^ s >>> 14) >>> 0) / 4294967296; };
+const town = (turn, tall) => { const H = []; for (let bx = -4; bx < 4; bx++) for (let bz = -4; bz < 4; bz++) for (let k = 0; k < 6; k++) for (const side of [0, 1]) { // blocks of 90 x 60 m, streets 18 m, two rows of houses, some with gaps
+  const gap = rnd() < .3 ? 2 : 0, x = bx * 108 + 9 + k * 15, z = bz * 78 + 9 + side * 38, w = 15 - gap, d = 14 + rnd() * 6, q = [x, z, x + w, z, x + w, z + d, x, z + d], c = Math.cos(turn), n = Math.sin(turn), p = []; for (let i = 0; i < 8; i += 2) p.push(q[i] * c - q[i + 1] * n, q[i] * n + q[i + 1] * c); H.push({ p, top: 5 + rnd() * tall }); } return H; };
+/** Does the ray from the eye reach (x, y, z), or does a wall stand in the way? */
+const seen = (H, e, x, y, z) => { for (const { p, top } of H) for (let i = 0, j = 6; i < 8; j = i, i += 2) { const ax = p[j] - e[0], az = p[j + 1] - e[2], ux = p[i] - p[j], uz = p[i + 1] - p[j + 1], dx = x - e[0], dz = z - e[2], D = dx * uz - dz * ux; if (Math.abs(D) < 1e-9) continue; const t = (ax * uz - az * ux) / D, u = (ax * dz - az * dx) / D; if (t > 0 && t < 1 && u >= 0 && u <= 1 && e[1] + (y - e[1]) * t <= top) return false; } return true; };
+for (const [name, turn, tall, eyeY] of [['low houses, on foot', 0, 6, 1.7], ['towers, turned streets', .4, 90, 1.7], ['from a roof', .2, 12, 20], ['from the air', 0, 10, 120]]) test(name, () => {
+  let hid = 0, real = 0, wrong = 0, rays = 0; for (let run = 0; run < 6; run++) {
+    const H = town(turn, tall), c = Math.cos(turn), n = Math.sin(turn), sx = Math.floor(rnd() * 5 - 2) * 108, sz = (rnd() - .5) * 300, e = [sx * c - sz * n, eyeY, sx * n + sz * c], h = new Horizon(); h.reset(...e); for (const b of H) h.ring(b.p, b.top);
+    const B = []; for (let i = 0; i < 260; i++) { const x = e[0] + (rnd() - .5) * 700, z = e[2] + (rnd() - .5) * 700, w = 5 + rnd() * 60, d = 5 + rnd() * 60, b = [x, z, x + w, z + d]; B.push({ b, top: rnd() * (rnd() < .5 ? 4 : tall), d: Math.hypot(Math.max(b[0] - e[0], 0, e[0] - b[2]), Math.max(b[1] - e[2], 0, e[2] - b[3])) }); } B.sort((p, q) => p.d - q.d);
+    for (const { b, top } of B) { const out = h.hides(b, top); let vis = 0; for (let k = 0; k < 160; k++) { const y = k & 1 ? top : rnd() * top; if (seen(H, e, b[0] + rnd() * (b[2] - b[0]), y, b[1] + rnd() * (b[3] - b[1]))) vis++; } if (!vis) real++; if (out) { hid++; rays += 160; wrong += vis; } }
+  }
+  assert.ok(wrong <= rays * 1e-4, `${wrong} of ${rays} rays reach something called hidden`); if (eyeY < 50) assert.ok(hid > real * .5, `found ${hid} of ${real} hidden boxes`); console.log(`# ${name}: ${hid} of ${real} hidden boxes found, ${wrong} of ${rays} rays got through`);
+});

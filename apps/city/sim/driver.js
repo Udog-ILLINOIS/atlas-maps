@@ -47,6 +47,6 @@ export function drivePath(sim, v, d, vmax, dt, opt = NOOPT) {
   v._str = clamp(ang / gl, -1, 1); if (Math.abs(e) > 0.6) lim = Math.min(lim, 7);
   const err = lim - sp; if (err > 0) { v._thr = clamp(err * 0.5, 0.05, 1); v._brk = 0; if (Math.abs(v._str) > 0.7 && asp > 8) v._thr *= 0.5; } else { v._thr = 0; v._brk = -err < 0.7 ? 0 : clamp(-err * 0.35, 0, 1); }
   if (lim < 0.4) { v._thr = 0; v._brk = 1; v._stay = true; }
-  if (asp < 0.7 && lim > 2.5) { d.stuck += dt; if (d.stuck > 1.6) { d.stuck = 0; d.rev = 1.5; d.revDir = Math.sign(e || 1) * (sim.rng.chance(0.75) ? 1 : -1); } } else if (asp > 2) d.stuck = 0;
+  if (asp < 0.7 && lim > 2.1 /* the crawl round an obstacle is 2.2 */) { d.stuck += dt; if (d.stuck > 1.6) { d.stuck = 0; d.rev = 1.5; d.revDir = Math.sign(e || 1) * (sim.rng.chance(0.75) ? 1 : -1); } } else if (asp > 2) d.stuck = 0;
   return left;
 }

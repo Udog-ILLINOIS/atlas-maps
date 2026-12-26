@@ -16,29 +16,35 @@ const ease = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
 
 export class AtlasMap {
   constructor(canvas, opt = {}) {
-    this.canvas = canvas; this.opt = { labels: true, buildings: true, worker: true, aa: true, fade: 220, cacheBytes: 220e6, labelBudget: 3, ...opt };
+    this.canvas = canvas; this.opt = { labels: true, buildings: true, worker: true, aa: true, fade: 220, cacheBytes: 120e6, govern: true, labelBudget: 3, ...opt };
     this.cam = new Camera(); this.minZoom = 0; this.maxZoom = 20; this.base = null; this.regions = []; this.mv = [0, 0]; this.pre = new Map();
     this.theme = 'light'; this.tiles = new Map(); this.queue = []; this.inflight = new Map(); this.uploads = []; this.listeners = {}; this.overlays = new Map(); this.frameNo = 0; this.need = true; this.lastPlace = 0; this.nextId = 1;
     this.stats = { drawCalls: 0, triangles: 0, tilesLoaded: 0, tilesFailed: 0, tilesCancelled: 0, tilesPrefetched: 0, requested: [], frameCpuMs: [], labelMs: [], labelSliceMs: [], decodeMs: [], buildMs: [], uploadMs: [], bytes: 0, gpuBytes: 0, frames: 0 };
     this.sunAz = null; this.traffic = false; this.animators = new Set(); this.fps = [];
-    this.gl = canvas.getContext('webgl2', { antialias: this.opt.aa, stencil: true, depth: true, alpha: false, powerPreference: 'high-performance', preserveDrawingBuffer: !!this.opt.preserve });
+    this.level = 0; this.raf = 0; this.gaps = [];
+    // on dense screens the shaders' own soft edges are enough, and multisampling there would cost four times 5 million pixels
+    this.gl = canvas.getContext('webgl2', { antialias: this.opt.aa && (window.devicePixelRatio || 1) < 1.5, stencil: true, depth: true, alpha: false, powerPreference: 'default', preserveDrawingBuffer: !!this.opt.preserve });
     if (!this.gl) throw new Error('WebGL2 is not available');
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true; this.emit('lost'); });
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; for (const t of this.tiles.values()) if (t.data) { t.gpu = null; } this.initGL(); this.need = true; this.emit('restored'); });
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.stats.gpuBytes = 0; for (const t of [...this.tiles.values()]) if (t.data) t.gpu = null; else if (t.state === 'ready') this.tiles.delete(t.k); /* asked for again, usually from the browser's cache */ this.initGL(); this.need = true; this.emit('restored'); });
     this.resize(); this.initGL(); this.initWorkers();
-    this.loop = this.loop.bind(this); requestAnimationFrame(this.loop);
+    this.loop = this.loop.bind(this); document.addEventListener('visibilitychange', () => { this.fresh = true; }); this.need = true;
   }
+  /** something changed: draw. At rest no frame is asked for at all. */
+  get need() { return this._need; }
+  set need(v) { this._need = v; if (v) this.wake(); }
+  wake() { if (!this.raf && this.loop !== AtlasMap.prototype.loop) this.raf = requestAnimationFrame(this.loop); }
   on(e, f) { (this.listeners[e] ||= new Set()).add(f); return () => this.listeners[e].delete(f); }
   emit(e, d) { const l = this.listeners[e]; if (l) for (const f of l) f(d); }
   // ---------- workers and tiles
-  initWorkers() {
-    this.workers = []; const n = this.opt.worker ? clamp((navigator.hardwareConcurrency || 4) - 2, 1, 3) : 0;
-    try {
-      for (let i = 0; i < n; i++) { const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.load = 0; w.postMessage({ base: getBase() }); w.onmessage = e => this.onTile(w, e.data); w.onerror = e => { e.preventDefault?.(); this.workerFail(w); }; this.workers.push(w); }
-    } catch { this.workers = []; }
-    this.mode = this.workers.length ? 'worker' : 'main';
+  initWorkers() { this.workers = []; this.most = this.opt.worker && typeof Worker === 'function' ? clamp((navigator.hardwareConcurrency || 4) - 2, 1, 2) : 0; if (this.most) this.hire(); this.mode = this.workers.length ? 'worker' : 'main'; }
+  /** workers start when there is work and leave after a while without */
+  hire() {
+    try { const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' }); w.load = 0; w.postMessage({ base: getBase() }); w.onmessage = e => this.onTile(w, e.data); w.onerror = e => { e.preventDefault?.(); this.workerFail(w); }; this.workers.push(w); return w; } catch { this.most = 0; this.mode = this.workers.length ? 'worker' : 'main'; return null; }
   }
-  workerFail(w) { this.workers = this.workers.filter(x => x !== w); w.terminate(); for (const [id, r] of this.inflight) if (r.w === w) { this.inflight.delete(id); r.t.state = 'idle'; } if (!this.workers.length) this.mode = 'main'; this.need = true; }
+  worker() { const w = this.workers.length ? this.workers.reduce((a, b) => b.load < a.load ? b : a) : null; return (!w || w.load) && this.workers.length < this.most ? this.hire() || w : w; }
+  rest() { clearTimeout(this.restT); this.restT = setTimeout(() => { if (this.inflight.size || this.queue.length) return this.rest(); for (const w of this.workers) w.terminate(); this.workers = []; }, this.opt.rest ?? 20000); }
+  workerFail(w) { this.workers = this.workers.filter(x => x !== w); w.terminate(); for (const [id, r] of this.inflight) if (r.w === w) { this.inflight.delete(id); r.t.state = 'idle'; } if (!this.workers.length) { this.most = 0; this.mode = 'main'; } this.need = true; }
   // ---------- sources: one base that covers the planet, plus regions with their own tiles that win where they exist
   /** base: provider from core/source.js; regions: [{id, bbox, from, open()}], opened the first time the view needs them */
   setSources(base, regions = []) {
@@ -56,10 +62,10 @@ export class AtlasMap {
     if (t.src.kind === 'live') { let hole = null; if (t.z >= 13) { const s = 1 / 2 ** t.z; for (const r of this.regions) if (r.state === 'ready' && t.x * s < r.wb[2] && t.x * s + s > r.wb[0] && t.y * s < r.wb[3] && t.y * s + s > r.wb[1]) { hole = r.wb; t.holed = r.id; } } return { kind: 'live', tpl: t.src.tpl, hole }; }
     return { kind: 'pack', base: t.src.base, omt: t.src.omt, sea: !!t.src.sea?.has(`${t.z}/${t.x}/${t.y}`) };
   }
-  get cap() { return this.base?.kind === 'live' ? 6 : this.workers.length ? this.workers.length * 3 : 1; }
+  get cap() { return this.base?.kind === 'live' ? 6 : this.most ? this.most * 3 : 1; }
   send(t) {
     t.state = 'loading'; t.queued = false; const id = this.nextId++, src = this.spec(t); if (this.opt.log) this.stats.requested.push(t.k + (t.pre ? '*' : ''));
-    if (this.workers.length) { const w = this.workers.reduce((a, b) => b.load < a.load ? b : a); w.load++; this.inflight.set(id, { t, w }); w.postMessage({ id, z: t.z, x: t.x, y: t.y, src }); }
+    const w = this.most ? this.worker() : null; if (w) { w.load++; this.inflight.set(id, { t, w }); w.postMessage({ id, z: t.z, x: t.x, y: t.y, src }); }
     else { const ctl = new AbortController(); this.inflight.set(id, { t, ctl }); import('./tilework.js').then(m => m.loadTile(t.z, t.x, t.y, src, ctl.signal)).then(tile => this.onTile(null, { id, tile }), e => this.onTile(null, ctl.signal.aborted ? { id, cancelled: true } : { id, error: String(e.message || e), status: e.status })); }
   }
   pump() { this.queue.sort((a, b) => a.pr - b.pr); while (this.queue.length && this.inflight.size < this.cap) this.send(this.queue.shift()); }
@@ -70,7 +76,7 @@ export class AtlasMap {
       t.tries++; this.stats.tilesFailed++; t.state = 'idle'; t.failed = t.tries >= 3; const wait = Math.min(30000, 800 * 2 ** (t.tries - 1)) * (.8 + Math.random() * .4); t.retryAt = performance.now() + wait; setTimeout(() => this.need = true, wait + 20);
       if (!t.pre) this.emit('tileerror', { t, error: m.error, status: m.status }); }
     else { t.state = 'ready'; t.failed = false; t.tries = 0; t.data = m.tile; const d = m.tile, s = this.stats; s.tilesLoaded++; s.bytes += d.bytes; push(s.decodeMs, d.decodeMs); push(s.buildMs, d.buildMs); this.uploads.push(t); this.emit('tile', t); }
-    this.need = true; this.pump();
+    this.need = true; this.pump(); if (!this.inflight.size) this.rest();
   }
   upload(t) {
     const t0 = performance.now(), gl = this.gl, d = t.data, g = t.gpu = { bufs: [], vaos: [], bytes: 0 };
@@ -81,7 +87,7 @@ export class AtlasMap {
     if (d.lines.length) { const b = buf(d.lines), n = d.lines.length / 8; const mk = o => vao(() => { gl.bindBuffer(gl.ARRAY_BUFFER, b); at(0, 4, 16, o * 16, 1); at(1, 4, 16, o * 16 + 8, 1); }); g.cn = d.coast; if (d.coast) g.coast = mk(0); g.ln = n - d.coast; if (g.ln) g.line = mk(d.coast); }
     if (d.walls.length) { g.wall = vao(() => { buf(d.walls); at(0, 4, 16, 0, 1); at(1, 4, 16, 8, 1); }); g.wn = d.walls.length / 8; g.roof = vao(() => { buf(d.rv); at(0, 2, 8, 0); at(1, 2, 8, 4); buf(d.ri, gl.ELEMENT_ARRAY_BUFFER); }); g.rn = d.ri.length; g.rt = d.ri.BYTES_PER_ELEMENT === 2 ? gl.UNSIGNED_SHORT : gl.UNSIGNED_INT; }
     if (d.trees.length) { g.tree = vao(() => { buf(d.trees); at(0, 2, 4, 0, 1); }); g.tn = d.trees.length / 2; }
-    t.base = d.base; g.water = d.water; if (!t.lab) { t.lab = d.lab; t.E = d.E; t.og = d.og; t.nums = d.nums; } this.stats.gpuBytes += g.bytes; push(this.stats.uploadMs, performance.now() - t0);
+    t.base = d.base; g.water = d.water; if (!t.lab) { t.lab = d.lab; t.E = d.E; t.og = d.og; t.nums = d.nums; } if (!t.keep) t.data = null; /* the card has it now: no second copy in memory */ this.stats.gpuBytes += g.bytes; push(this.stats.uploadMs, performance.now() - t0);
   }
   /** forget back-off times, e.g. when the connection returns */
   retry() { for (const t of this.tiles.values()) if (t.state === 'idle') { t.retryAt = 0; t.tries = 0; } for (const r of this.regions) r.retryAt = 0; this.need = true; }
@@ -188,16 +194,25 @@ export class AtlasMap {
   }
   setTheme(t) { this.theme = t; this.need = true; this.placeNow = true; this.emit('theme', t); }
   resize() {
-    const c = this.canvas, w = c.clientWidth || 800, h = c.clientHeight || 600, dpr = Math.min(this.opt.maxDpr || 2, window.devicePixelRatio || 1); if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); } this.dpr = dpr; this.cam.w = w; this.cam.h = h;
+    const c = this.canvas, w = c.clientWidth || 800, h = c.clientHeight || 600, dpr = Math.min(this.opt.maxDpr || 2, [2, 1.5, 1, .75][this.level], window.devicePixelRatio || 1); if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); } this.dpr = dpr; this.cam.w = w; this.cam.h = h;
     if (this.sprites && this.sprites.dpr !== Math.max(1, dpr)) { this.sprites = new Sprites(dpr); this.labels.s = this.sprites; this.sprites.dirty = true; }
     this.minZoom = Math.max(0, Math.log2(h / 512) + .001); this.clampCam(); this.cam.update(); this.need = this.placeNow = true;
   }
   clampCam() { const c = this.cam; c.zoom = clamp(c.zoom, this.minZoom, this.maxZoom); c.pitch = clamp(c.pitch, 0, 70); c.x -= Math.floor(c.x); const hh = Math.min(.5, c.h / 2 / 512 / 2 ** c.zoom); c.y = clamp(c.y, hh, 1 - hh); c.bearing = ((c.bearing % 360) + 540) % 360 - 180; }
   loop(now) {
-    requestAnimationFrame(this.loop); const dt = Math.min(100, now - (this.prevT || now)); this.prevT = now;
-    if (this.lost) return; const busyBefore = this.animators.size; for (const f of [...this.animators]) if (f(now, dt) === false) this.animators.delete(f);
-    if (!this.need && !busyBefore && !this.uploads.length) { this.idleT ??= now; return; } this.idleT = null; this.need = false; const t0 = performance.now(); this.render(now, dt); const ms = performance.now() - t0; push(this.stats.frameCpuMs, ms, 2000); this.stats.frames++; push(this.fps, dt, 60); this.emit('frame', ms);
+    this.raf = 0; if (this.lost) return; const raw = this.prevT ? now - this.prevT : 0; if (raw > 0 && raw < 11.5) return this.wake(); // 120 Hz screens: every second one is enough
+    const dt = Math.min(100, raw); this.prevT = now; const busyBefore = this.animators.size; for (const f of [...this.animators]) if (f(now, dt) === false) this.animators.delete(f);
+    if (this._need || busyBefore || this.uploads.length) { if (raw) this.govern(raw, now); this._need = false; const t0 = performance.now(); this.render(now, dt); const ms = performance.now() - t0; push(this.stats.frameCpuMs, ms, 2000); this.stats.frames++; if (raw) push(this.fps, dt, 60); this.emit('frame', ms); }
+    if (this._need || this.animators.size || this.uploads.length) this.wake(); else { this.prevT = 0; this.gaps.length = 0; } // nothing moves: stop until something does
   }
+  /** A machine that cannot keep up gets a cheaper picture: fewer pixels first, then no shadows, outlines and trees, at last flat buildings.
+   *  One frame of more than a second counts as a freeze and goes down two steps at once. raw: ms since the frame before, both drawn while moving. */
+  govern(raw, now) {
+    if (!this.opt.govern || !this.firstPaint) return; if (this.fresh || document.hidden) { this.fresh = false; this.gaps.length = 0; return; }
+    if (raw > 1000) return this.setLevel(this.level + 2, now); if (now < (this.calm || 0)) return; const g = this.gaps; g.push(raw); if (raw > 250 && g.filter(v => v > 250).length >= 3) return this.setLevel(this.level + 1, now); if (g.length < 30) return;
+    const mid = [...g].sort((a, b) => a - b)[15]; g.length = 0; if (mid > 34) { this.good = 0; this.setLevel(this.level + 1, now); } else if (mid < 18 && this.level && !this.tried && ++this.good >= 8 && now - this.dropAt > 60000) { this.tried = true; this.good = 0; this.setLevel(this.level - 1, now); }
+  }
+  setLevel(l, now = performance.now()) { l = clamp(l, 0, 3); this.gaps.length = 0; this.calm = now + 1200; if (l === this.level) return; if (l > this.level) this.dropAt = now; this.level = l; this.resize(); this.emit('level', l); }
   animate(f) { this.animators.add(f); this.need = true; return () => this.animators.delete(f); }
   /** smoothed direction of travel in screen px per frame, for the look-ahead */
   track(now) { const c = this.cam, p = this.lastC; const dz = Math.abs(c.zoom - (this.lastZ ?? c.zoom)), dt = Math.max(1, now - (this.lastZt ?? now)); this.lastZ = c.zoom; this.lastZt = now; this.zv = dt > 1500 ? 0 : Math.max(dz / dt * 1000, (this.zv || 0) * .5 ** (dt / 60)); if (p) { let dx = c.x - p[0]; dx -= Math.round(dx); const vx = dx * c.ws, vy = (c.y - p[1]) * c.ws; if (Math.hypot(vx, vy) > .05) { this.mv = [this.mv[0] * .8 + vx * .2, this.mv[1] * .8 + vy * .2]; this.mvT = now; } else if (now - (this.mvT || 0) > 4000) this.mv = [0, 0]; } this.lastC = [c.x, c.y]; }
@@ -229,10 +244,10 @@ export class AtlasMap {
       lines('line', 'ln');
     }
     // ---- buildings
-    const rise = ease(lin(zoom, 14, 15.2)), doB = this.opt.buildings && zoom > 13; const bset = doB ? main : [], sun = this.sun(th);
+    const rise = this.level > 2 ? 0 : ease(lin(zoom, 14, 15.2)), rich = this.level < 2, doB = this.opt.buildings && zoom > 13; const bset = doB ? main : [], sun = this.sun(th);
     const bUni = (u, q) => { const t = q.t, un = 1 / 2 ** t.z / t.E, X = t.x / 2 ** t.z + q.k; t.b0 ??= now; const r = ease((now - t.b0) / 600); if (r < 1) this.need = true; gl.uniformMatrix4fv(u.uM, false, c.matrix(X, t.y / 2 ** t.z, un, M)); gl.uniform1f(u.uRise, rise * r); if (u.uM2) gl.uniform1f(u.uM2, un * c.ws / c.ppm); gl.uniform1f(u.uFade, q.f); return un; };
     const bCom = (u, col) => { gl.uniform3fv(u.uSun, sun); gl.uniform1f(u.uCap, c.D * c.cp / c.ppm * .32); gl.uniform1f(u.uAmb, th.ambient); gl.uniform3fv(u.uWarm, hex(th.warm || '#ffffff').slice(0, 3)); gl.uniform3fv(u.uCool, hex(th.cool || '#5a5570').slice(0, 3)); gl.uniform3fv(u.uCol, hex(col).slice(0, 3)); gl.uniform4f(u.uShadow, 0, 0, 0, 0); gl.uniform4f(u.uShade, 0, 0, 0, 0); };
-    if (bset.length && th.shadow && rise > .01) {
+    if (bset.length && th.shadow && rise > .01 && (this.level < 1 || rich && dpr > 1)) {
       gl.enable(gl.STENCIL_TEST); gl.stencilFunc(gl.EQUAL, 0, 255); gl.stencilOp(gl.KEEP, gl.KEEP, gl.INCR); const sh = hex(th.shadow), hl = Math.hypot(sun[0], sun[1]), len = Math.min(3.2, hl / sun[2]);
       for (const k of ['WALL', 'ROOF']) { u = use(k); bCom(u, th.wall); gl.uniform4f(u.uShade, sh[0], sh[1], sh[2], .3 * rise); if (k === 'WALL') { gl.uniform1f(u.uEdge, 0); gl.uniform4f(u.uEdgeC, 0, 0, 0, 0); } for (const q of bset) { const g = q.t.gpu; if (!g.wall) continue; const un = bUni(u, q); gl.uniform4f(u.uShadow, 0, 0, 1, len * c.ppm / c.ws / un); gl.bindVertexArray(k === 'WALL' ? g.wall : g.roof); if (k === 'WALL') { gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.wn); count(g.wn * 2); } else { gl.drawElements(gl.TRIANGLES, g.rn, g.rt, 0); count(g.rn / 3); } } }
       gl.disable(gl.STENCIL_TEST);
@@ -243,8 +258,8 @@ export class AtlasMap {
       gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 1);
       u = use('WALL'); bCom(u, th.wall); gl.uniform1f(u.uAO, th.ao); gl.uniform1f(u.uWin, th.win); gl.uniform1f(u.uEdge, 0); gl.uniform4f(u.uEdgeC, 0, 0, 0, 0); if (rise > .01) for (const q of bset) { const g = q.t.gpu; if (!g.wall) continue; bUni(u, q); gl.bindVertexArray(g.wall); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.wn); count(g.wn * 2); }
       u = use('ROOF'); bCom(u, th.roof); for (const q of bset) { const g = q.t.gpu; if (!g.roof) continue; bUni(u, q); gl.bindVertexArray(g.roof); gl.drawElements(gl.TRIANGLES, g.rn, g.rt, 0); count(g.rn / 3); }
-      gl.disable(gl.POLYGON_OFFSET_FILL); const ea = lin(zoom, 14, 15.5) * .8; if (ea > .01) { u = use('WALL'); bCom(u, th.wall); gl.uniform1f(u.uEdge, 1); const e = hex(th.edge); gl.uniform4f(u.uEdgeC, e[0], e[1], e[2], ea); for (const q of bset) { const g = q.t.gpu; if (!g.wall) continue; bUni(u, q); gl.bindVertexArray(g.wall); gl.drawArraysInstanced(gl.LINES, 0, 2, g.wn); count(0); } }
-      const ta = lin(zoom, 15.2, 16.2); if (ta > 0) { u = use('TREE'); gl.uniform3fv(u.uA, hex(th.tree[0]).slice(0, 3)); gl.uniform3fv(u.uB, hex(th.tree[1]).slice(0, 3)); gl.uniform1f(u.uAlpha, ta); gl.uniform1f(u.uR, clamp(2.6 * c.ppm, 1.5, 60)); gl.uniform2f(u.uView, c.w, c.h); gl.uniform1f(u.uD, c.D); for (const q of bset) { const g = q.t.gpu; if (!g.tree) continue; bUni(u, q); gl.uniform1f(u.uRise, rise * ta); gl.bindVertexArray(g.tree); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.tn); count(g.tn * 2); } }
+      gl.disable(gl.POLYGON_OFFSET_FILL); const ea = lin(zoom, 14, 15.5) * .8; if (ea > .01 && rich) { u = use('WALL'); bCom(u, th.wall); gl.uniform1f(u.uEdge, 1); const e = hex(th.edge); gl.uniform4f(u.uEdgeC, e[0], e[1], e[2], ea); for (const q of bset) { const g = q.t.gpu; if (!g.wall) continue; bUni(u, q); gl.bindVertexArray(g.wall); gl.drawArraysInstanced(gl.LINES, 0, 2, g.wn); count(0); } }
+      const ta = lin(zoom, 15.2, 16.2); if (ta > 0 && rich) { u = use('TREE'); gl.uniform3fv(u.uA, hex(th.tree[0]).slice(0, 3)); gl.uniform3fv(u.uB, hex(th.tree[1]).slice(0, 3)); gl.uniform1f(u.uAlpha, ta); gl.uniform1f(u.uR, clamp(2.6 * c.ppm, 1.5, 60)); gl.uniform2f(u.uView, c.w, c.h); gl.uniform1f(u.uD, c.D); for (const q of bset) { const g = q.t.gpu; if (!g.tree) continue; bUni(u, q); gl.uniform1f(u.uRise, rise * ta); gl.bindVertexArray(g.tree); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, g.tn); count(g.tn * 2); } }
       gl.depthMask(false); gl.depthFunc(gl.GREATER); for (const o of this.sorted || []) if (o.visible && o.ghost && rise > 0) overlay(o, true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.DEPTH_TEST);
     }
     if (this.opt.labels) this.drawLabels(now, dt, under, main);

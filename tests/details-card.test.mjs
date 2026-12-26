@@ -1,0 +1,23 @@
+// Place cards in the page with every outside service replaced: what is shown, what is asked, and when nothing may be asked.
+import test from 'node:test'; import assert from 'node:assert/strict'; import { rig } from './helpers/world-rig.mjs';
+const E = q => `<http://www.wikidata.org/entity/${q}>`, tab = r => r.map(l => l.join('\t')).join('\n'), PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+test('a card: article, picture with author and licence, facts, sources; only the opened place; nothing when switched off', async () => {
+  const asked = [], H = { 'access-control-allow-origin': '*' }; let at;
+  const r = await rig({ query: '?at=-87.65,41.95,0,16', w: 1000, h: 760, prep: async p => {
+    await p.route(/wikidata|wikipedia|wikimedia|overpass|overturemaps/, async q => { const u = decodeURIComponent(q.request().url()); asked.push(u); const json = o => q.fulfill({ headers: H, contentType: 'application/json', body: JSON.stringify(o) });
+      if (/overpass/.test(u)) return json({ elements: [{ tags: { name: 'Test Hall', wikidata: 'Q7', opening_hours: 'Mo-Fr 10:00-18:00; Su off', 'addr:housenumber': '12', 'addr:street': 'Broadway', website: 'javascript:alert(1)' } }] });
+      if (/query\.wikidata/.test(u)) return q.fulfill({ headers: H, contentType: 'text/tab-separated-values', body: /wikibase:box/.test(u) ? tab([['?i', '?c', '?n', '?k', '?a'], [E('Q7'), `"Point(${at})"^^<x>`, '"Test Hall"', '9', '0']]) : tab([['?i', '?k', '?v'], [E('Q7'), '"is"', '"concert hall"'], [E('Q7'), '"y"', '"1926-01-01T00:00:00Z"^^<d>'], [E('Q7'), '"arch"', '"A. Builder"'], [E('Q7'), '"img"', '<http://commons.wikimedia.org/wiki/Special:FilePath/Hall.jpg>'], [E('Q7'), '"wp"', '"Test Hall"']]) });
+      if (/en\.wikipedia/.test(u)) return json({ query: { pages: [{ title: 'Test Hall', extract: 'Test Hall is a <img src=x onerror=alert(1)> hall.' }] } });
+      if (/commons\.wikimedia/.test(u)) return json({ query: { pages: [{ title: 'File:Hall.jpg', imageinfo: [{ thumburl: 'https://upload.wikimedia.org/hall.png', descriptionurl: 'https://commons.wikimedia.org/wiki/File:Hall.jpg', extmetadata: { LicenseShortName: { value: 'CC BY 2.0' }, LicenseUrl: { value: 'https://creativecommons.org/licenses/by/2.0' }, Artist: { value: '<b>Someone</b>' } } }] }] } });
+      if (/upload\.wikimedia/.test(u)) return q.fulfill({ headers: H, contentType: 'image/png', body: PNG }); return q.abort(); }); } });
+  try {
+    await r.settled(); await r.p.waitForTimeout(500); assert.deepEqual(asked, [], 'looking at the map asks nobody about places');
+    const c = await r.p.evaluate(() => __atlas.map.cam.lngLat); at = c.join(' '); const show = () => r.p.evaluate(c => { __atlas.app.place({ kind: 'poi', title: 'Test Hall', subtitle: 'Theatre', cat: 'theatre', osm: 'n77', lonlat: c }); }, c); await show();
+    await r.p.waitForFunction(() => document.querySelector('.more img')?.naturalWidth && document.querySelector('.more dl'), null, { timeout: 30000 });
+    const s = await r.p.evaluate(() => { const m = document.querySelector('.more'); return { text: m.innerText, img: m.querySelector('img').src, n: m.querySelectorAll('img').length, bad: [...m.querySelectorAll('a')].filter(a => !/^(https?|tel):/.test(a.href)).length }; });
+    assert.match(s.text, /Photo: Someone, CC BY 2\.0/); assert.match(s.text, /Test Hall is a/); assert.match(s.text, /Mon-Fri 10:00-18:00/); assert.match(s.text, /12 Broadway/); assert.match(s.text, /Built\s+1926/); assert.match(s.text, /A\. Builder/); for (const n of ['OpenStreetMap', 'Wikidata', 'Wikipedia']) assert.match(s.text, new RegExp(n)); assert.equal(s.img, 'https://upload.wikimedia.org/hall.png'); assert.equal(s.n, 1, 'markup in an article stays text'); assert.equal(s.bad, 0, 'no script links');
+    const n = asked.length; await show(); await r.p.waitForFunction(() => document.querySelector('.more dl')); await r.p.waitForTimeout(800); assert.deepEqual(asked.slice(n).filter(u => !/upload|overturemaps/.test(u)), [], 'the second time comes from the store (Overture is refused in this test, so it has nothing to store)');
+    await r.p.evaluate(() => { __atlas.app.details.on = false; }); const k = asked.length; await r.p.evaluate(c => __atlas.app.place({ kind: 'poi', title: 'Other Hall', cat: 'theatre', osm: 'n78', lonlat: c }), c); await r.p.waitForTimeout(1000); assert.equal(asked.length, k, 'switched off: nobody is asked'); assert.equal(await r.p.evaluate(() => document.querySelector('.more').children.length), 0);
+    assert.deepEqual(r.errors, []);
+  } finally { await r.close(); }
+});

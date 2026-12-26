@@ -79,9 +79,9 @@ export class Hud {
     // aim
     this.show('cross', !!v.aim); if (v.aim) { this.set('sp', Math.round(v.spread || 4), x => e.cross.style.setProperty('--sp', x + 'px')); this.set('hot', !!v.hot, on => e.cross.classList.toggle('hot', on)); }
     this.hurtV = Math.max(0, this.hurtV - dt * 1.6); this.set('hu', Math.round(this.hurtV * 20) / 20, x => { e.hurt.style.opacity = x; });
-    // minimap: redraw at most 30 times a second
+    // minimap: at most 20 pictures a second, and only when something on it moved
     const on = settings.minimap === 'on' || (settings.minimap === 'dynamic' && (v.inCar || w.show || v.nav)); this.set('mmOn', on, x => { this.mm.parentElement.hidden = !x; });
-    this.mapT += dt; if (on && this.mapT > 0.031) { this.map.draw(v.map, this.mapT); this.mapT = 0; }
+    this.mapT += dt; if (on && this.mapT > 0.045) { this.map.show(v.map(), Math.min(0.25, this.mapT)); this.mapT = 0; }
   }
   resize() { this.map.resize(); const t = this.root.classList.contains('istouch'), c = this.e.coach; if (t && c.parentElement !== this.e.low) this.e.low.prepend(c); else if (!t && c.parentElement !== this.el) this.el.append(c); }
 }

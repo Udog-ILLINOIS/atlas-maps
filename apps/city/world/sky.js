@@ -48,21 +48,22 @@ export class Sky {
     this.lutScene = new THREE.Scene(); const m = new THREE.Mesh(tri, this.lutMat); m.frustumCulled = false; this.lutScene.add(m); this.cam = new THREE.Camera();
     this.inv = { value: new THREE.Matrix4() };
     // clouds live in a hemispherical map that is redrawn a strip at a time and cross-faded, so the march can be long and the screen stays clean
-    const CN = this.cn = q.clouds > 6 ? 1536 : 1024; this.cl = [0, 1, 2].map(() => new THREE.WebGLRenderTarget(CN, CN, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })); this.cl0 = { value: this.cl[0].texture }; this.cl1 = { value: this.cl[1].texture }; this.clk = { value: 1 }; this.strip = 0; this.stale = 3; this.ct = { value: new THREE.Vector4() }; this.drift = [0, 0]; this.latch = () => this.ct.value.set(this.drift[0], this.drift[1], this.cur.cover, this.cur.over);
+    this.q = q; const CN = this.cn = q.clouds; this.cl = [0, 1, 2].map(() => new THREE.WebGLRenderTarget(CN, CN, { type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter })); this.cl0 = { value: this.cl[0].texture }; this.cl1 = { value: this.cl[1].texture }; this.clk = { value: 1 }; this.strip = 0; this.stale = 3; this.steps = { value: q.march }; this.beat = 0; this.ct = { value: new THREE.Vector4() }; this.drift = [0, 0]; this.latch = () => this.ct.value.set(this.drift[0], this.drift[1], this.cur.cover, this.cur.over);
     this.cloudMat = material('clouds', 'in vec3 position;out vec2 vN;void main(){vN=position.xy;gl_Position=vec4(position.xy,0.,1.);}', /* glsl */`
-in vec2 vN; uniform vec4 uCT;
+in vec2 vN; uniform vec4 uCT; uniform float uSteps;
 float cl(vec2 p){ float a=nz(p*.045).r,b=nz(p*.17+.37).a,e=nz(p*.61+.11).r; return a*.68+b*.24+e*.08; }
-void main(){ float r2=dot(vN,vN); if(r2>1.02){ oC=vec4(0.,0.,0.,1.); return; } vec3 d=normalize(vec3(2.*vN.x,max(1.-r2,.004),2.*vN.y)); float sd=dot(d,uTrueSun); vec3 c=skyL(d); vec3 cc=vec3(0.); float T=1.;
+float cl2(vec2 p){ return nz(p*.045).r*.68+nz(p*.17+.37).a*.24+.04; }
+void main(){ float r2=dot(vN,vN); if(r2>1.02){ oC=vec4(0.); return; } vec3 d=normalize(vec3(2.*vN.x,max(1.-r2,.004),2.*vN.y)); float sd=dot(d,uTrueSun); vec3 c=skyL(d); vec3 cc=vec3(0.); float T=1.;
     float inv=1./d.y; vec2 w0=uCT.xy; float jit=.25+.5*ign(gl_FragCoord.xy);
     float cov=.66-uCT.z*.42; vec2 sdir=normalize(uSunDir.xz+1e-4); float lowsun=1.-smoothstep(.0,.5,uSunDir.y);
     vec3 li=uSunCol*mix(.92,.12,uNight)+uNight*vec3(.004,.005,.008), am=(uAmbSky*.62+uAmbHor*.30)*mix(1.,.45,uNight)+uGlow*.35;
-    for(int i=0;i<28;i++){
-      float h=(float(i)+jit)/28.; float t=(1.15+h*.75)*inv; if(t>30.) break; vec2 p=d.xz*t+w0;
+    float dt=28./uSteps; for(int i=0;i<28;i++){ if(float(i)>=uSteps) break;
+      float h=(float(i)+jit)/uSteps; float t=(1.15+h*.75)*inv; if(t>30.) break; vec2 p=d.xz*t+w0;
       float dn=cl(p*1.1)-cov-h*h*.20-smoothstep(.12,.0,h)*.05;
-      if(dn>0.){ float dd=clamp(dn*9.,0.,1.); dd*=.45+1.1*nz(p*.9+h*.4).a; float s2=clamp((cl(p*1.1+sdir*.16)-cov-h*h*.2)*7.,0.,1.)*.6+clamp((cl(p*1.1+sdir*.07)-cov-h*h*.2)*8.,0.,1.)*.4;
-        float shade=exp(-s2*2.0-(1.-h)*1.1*(1.-lowsun)); float a=1.-exp(-dd*.95);
+      if(dn>0.){ float dd=clamp(dn*9.,0.,1.); dd*=.45+1.1*nz(p*.9+h*.4).a; float s2=clamp((cl2(p*1.1+sdir*.16)-cov-h*h*.2)*7.,0.,1.)*.6+clamp((cl2(p*1.1+sdir*.07)-cov-h*h*.2)*8.,0.,1.)*.4;
+        float shade=exp(-s2*2.0-(1.-h)*1.1*(1.-lowsun)); float a=1.-exp(-dd*.95*dt);
         float ph=.62+1.7*pow(max(sd,0.),6.); vec3 col=li*(shade*ph+.12)+am*(.55+.45*h); col*=1.-.55*uCT.w; float fa=exp(-max(t-3.,0.)*.075); col=mix(c,col,fa); cc+=T*a*col; T*=1.-a; if(T<.02) break; }
-    } oC=vec4(cc,T); }`, { depthTest: false, depthWrite: false, uniforms: { uCT: this.ct } }); this.cloudScene = new THREE.Scene(); const cm = new THREE.Mesh(tri, this.cloudMat); cm.frustumCulled = false; this.cloudScene.add(cm);
+    } oC=vec4(cc,1.-T); }`, { depthTest: false, depthWrite: false, uniforms: { uCT: this.ct, uSteps: this.steps } }); this.cloudScene = new THREE.Scene(); const cm = new THREE.Mesh(tri, this.cloudMat); cm.frustumCulled = false; this.cloudScene.add(cm);
     this.mat = material('sky', `in vec3 position;out vec2 vN;void main(){vN=position.xy;gl_Position=vec4(position.xy,1.,1.);}`, /* glsl */`
 in vec2 vN; uniform mat4 uInv;
 uniform sampler2D uCl0,uCl1; uniform float uClK;
@@ -74,10 +75,10 @@ void main(){
   float sd=dot(d,uTrueSun); vec3 sc=uSunCol*day; float up=smoothstep(-.012,.004,d.y);
   float disc=smoothstep(.99990,.99996,sd)*up;
   vec3 cc=vec3(0.); float T=1.;
-  if(d.y>.0){ vec2 q=d.xz/(1.+d.y)*.5+.5; vec4 k=mix(textureLod(uCl0,q,0.),textureLod(uCl1,q,0.),uClK); float hz=smoothstep(.012,.06,d.y); cc=k.rgb*hz; T=mix(1.,k.a,hz);
+  if(d.y>.0){ vec2 q=d.xz/(1.+d.y)*.5+.5; vec4 k=mix(textureLod(uCl0,q,0.),textureLod(uCl1,q,0.),uClK); float hz=smoothstep(.012,.06,d.y); cc=k.rgb*hz; T=1.-k.a*hz;
     float inv=1./max(d.y,.01); vec2 w0=uWind*uTime*.012; vec3 li=uSunCol*1.15+uNight*vec3(.02,.022,.03), am=uAmbSky*.8+uAmbHor*.45+uGlow*.9;
     q=d.xz*inv*.05+w0*.02; float ci=nz(q*vec2(1.,2.6)).r*nz(q*3.1+.2).a; float a=smoothstep(.30,.75,ci)*.42*(1.-uOvercast)*smoothstep(.03,.22,d.y); c=mix(c,li*(.55+.8*pow(max(sd,0.),4.))+am*.6,a);
-    float over=uOvercast*.9; vec3 deck=c*(.55+.75*nz(d.xz*inv*.05+w0*.03).r); c=mix(c,deck,over*.8);
+    if(uOvercast>.01){ float over=uOvercast*.9; vec3 deck=c*(.55+.75*nz(d.xz*inv*.05+w0*.03).r); c=mix(c,deck,over*.8); }
   }
   c+=disc*sc*26.*(1.-uOvercast); c=c*T+cc; c+=sc*(.05*pow(max(sd,0.),180.)+.10*pow(max(sd,0.),1800.))*up*(.3+.7*T)*(1.-uOvercast);
   if(d.y<0.){ c=mix(c,uAmbGnd*.6,smoothstep(0.,-.1,d.y)*.4); }
@@ -87,10 +88,12 @@ void main(){
   }
   setWeather(w) { this.name = WEATHER[w] ? w : 'clear'; this.to = WEATHER[this.name]; }
   snap() { this.cur = { ...this.to }; this.stale = 2; }
-  clouds() { // call once per frame with the light uniforms up to date
-    const r = this.r, N = 24, old = r.getRenderTarget(), draw = (i, y, h) => { const t = this.cl[i]; t.scissorTest = true; t.scissor.set(0, y, this.cn, h); r.setRenderTarget(t); r.render(this.cloudScene, this.cam); };
-    if (this.stale > 0) { this.stale--; this.latch(); draw(0, 0, this.cn); draw(1, 0, this.cn); this.cl0.value = this.cl[0].texture; this.cl1.value = this.cl[1].texture; this.clk.value = 1; this.strip = 0; r.setRenderTarget(old); return; }
-    if (this.strip === 0) this.latch(); const h = Math.ceil(this.cn / N); if (this.strip < N) draw(2, this.strip * h, h); this.strip++; this.clk.value = Math.min(1, this.strip / N); if (this.strip >= N) { const [a, b, c] = this.cl; this.cl = [b, c, a]; this.cl0.value = this.cl[0].texture; this.cl1.value = this.cl[1].texture; this.clk.value = 0; this.strip = 0; } r.setRenderTarget(old);
+  /** The graphics context came back empty: bake both tables again at the next frame. */
+  restored() { this.lastSun.set(9, 9, 9); this.stale = 2; }
+  clouds() { // call once per frame with the light uniforms up to date. The wind moves the clouds slowly: a new map takes 64 strips, one every second or third frame, and is blended in meanwhile
+    const r = this.r, N = 64, q = this.q; this.steps.value = q.march; if (q.clouds !== this.cn) { this.cn = q.clouds; for (const t of this.cl) t.setSize(this.cn, this.cn); this.stale = 1; } if (this.stale <= 0 && this.beat++ % q.cloudBeat) return; const old = r.getRenderTarget(), draw = (i, y, h) => { const t = this.cl[i]; t.scissorTest = true; t.scissor.set(0, y, this.cn, h); r.setRenderTarget(t); r.render(this.cloudScene, this.cam); };
+    if (this.stale > 0) { this.stale = 0; this.latch(); draw(1, 0, this.cn); this.cl0.value = this.cl[1].texture; this.cl1.value = this.cl[1].texture; this.clk.value = 1; this.strip = 0; r.setRenderTarget(old); return; }
+    if (this.strip === 0) this.latch(); const h = this.cn / N; if (this.strip < N) draw(2, this.strip * h, h); this.strip++; this.clk.value = Math.min(1, this.strip / N); if (this.strip >= N) { const [a, b, c] = this.cl; this.cl = [b, c, a]; this.cl0.value = this.cl[0].texture; this.cl1.value = this.cl[1].texture; this.clk.value = 0; this.strip = 0; } r.setRenderTarget(old);
   }
   /** Sun position for Miami in mid spring, solar noon 13:20 local. */
   static sun(sec, out) { const ha = (sec / 3600 - 13.33) * Math.PI / 12, dec = 14 * Math.PI / 180, lat = 25.785 * Math.PI / 180; const e = -Math.cos(dec) * Math.sin(ha), n = Math.sin(dec) * Math.cos(lat) - Math.cos(dec) * Math.sin(lat) * Math.cos(ha), u = Math.sin(dec) * Math.sin(lat) + Math.cos(dec) * Math.cos(lat) * Math.cos(ha); return out.set(e, u, -n).normalize(); }

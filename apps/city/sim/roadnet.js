@@ -1,5 +1,5 @@
 // Road network for the game: lanes, junction connectors, signals, sidewalks and an own A* — built lazily from the router's raw graph.
-import { clamp, headingOf, wrap, dist, hash32, segHit, PI } from './util.js';
+import { clamp, headingOf, wrap, dist, hash32, segHit, PI, settle } from './util.js';
 
 import { indexRoads } from './roadindex.js';
 import { NODES, EDGES, DATA } from './widths.js';
@@ -22,7 +22,7 @@ export class Path {
     this.x = Float32Array.from(xs); this.z = Float32Array.from(zs); this.y = new Float32Array(n); this.cum = new Float32Array(n);
     for (let i = 1; i < n; i++) this.cum[i] = this.cum[i - 1] + Math.hypot(xs[i] - xs[i - 1], zs[i] - zs[i - 1]);
     this.len = Math.max(0.01, this.cum[n - 1]);
-    this.edge = -1; this.lane = 0; this.node = -1; this.next = null; this.conf = null; this.cars = []; this.speed = 10; this.turn = 0; this.level = 0; this.resv = 0; this.to = null; this.from = null; this.touched = 0;
+    this.edge = -1; this.lane = 0; this.node = -1; this.next = null; this.conf = null; this.cars = []; this.speed = 10; this.turn = 0; this.level = 0; this.resv = 0; this.to = null; this.from = null; this.touched = 0; this.stale = false; this.ang = 0; this.step = false; this.stop = undefined; this.fork = null; this.foul = null; this.inWay = undefined; settle('path', this);
   }
   /** Position at s written into o.{px,py,pz,ph}; o.seg is a search hint. */
   at(s, o) {
@@ -67,7 +67,7 @@ export class RoadNet {
     if (this.bad.size) for (const k of this.bad) if (dirty.has(Math.floor(k / 2e5)) || dirty.has(k % 2e5)) this.bad.delete(k);
     this.stale = this.stale.filter((p) => !dirty.has(p.edge) && !(p.to && dirty.has(p.to.edge)));
     // connectors and conflicts that lead onto a changed road (its kept neighbours) are worked out again on demand
-    for (const L of this._lanes) if (L) for (const p of L) if (p?.next) { if (p.next.some((c) => dirty.has(c.to.edge))) p.next = null; else for (const c of p.next) if (c.conf && c.conf.some((o) => dirty.has(o.edge) || dirty.has(o.to.edge))) c.conf = null; }
+    for (const L of this._lanes) if (L) for (const p of L) if (p?.next) { if (p.next.some((c) => dirty.has(c.to.edge))) p.next = null; else for (const c of p.next) if (c.conf && c.conf.some((o) => dirty.has(o.edge) || dirty.has(o.to.edge))) { c.conf = c.foul = null; p.inWay = undefined; } }
     const old = this.clusters; this._ends.clear(); this._size(); this._index(); this._signals(old, dirty);
   }
   /** Centreline of an edge as Float32Array of x,z in travel direction. */
@@ -221,7 +221,7 @@ export class RoadNet {
     if (lv > 0 || this.length(e) > 60) for (let i = 0; i < xs.length - 1; i++) { const d = Math.hypot(xs[i + 1] - xs[i], zs[i + 1] - zs[i]); if (d > 24) { const k = Math.ceil(d / 20), nx = [], nz = []; for (let j = 1; j < k; j++) { nx.push(xs[i] + ((xs[i + 1] - xs[i]) * j) / k); nz.push(zs[i] + ((zs[i + 1] - zs[i]) * j) / k); } xs.splice(i + 1, 0, ...nx); zs.splice(i + 1, 0, ...nz); i += k - 1; } }
     const p = new Path(0, xs, zs); p.edge = e; p.lane = l; p.node = this.g.edgeTo[e]; p.level = lv; p.speed = Math.max(4, this.g.edgeSpeed[e]); this._heights(p, lv); return (a[l] = p);
   }
-  repair(max) { const L = this.stale; for (let k = 0; k < max && L.length; k++) { this.si = (this.si + 1) % L.length; const p = L[this.si]; if (p.kind === 1) { if (!p.from.stale && !p.to.stale) { p.stale = false; for (let i = 0; i < p.n; i++) p.y[i] = p.from.y[p.from.n - 1] + (p.to.y[0] - p.from.y[p.from.n - 1]) * (i / (p.n - 1)); this._step(p); } } else { L[this.si] = L[L.length - 1]; L.length--; this._heights(p, p.level); continue; } if (!p.stale) { L[this.si] = L[L.length - 1]; L.length--; } } }
+  repair(max) { const L = this.stale; for (let k = 0; k < max && L.length; k++) { this.si = (this.si + 1) % L.length; const p = L[this.si]; if (p.kind === 2 && this.walkReady && !this.walkReady(p)) continue; if (p.kind === 1) { if (!p.from.stale && !p.to.stale) { p.stale = false; for (let i = 0; i < p.n; i++) p.y[i] = p.from.y[p.from.n - 1] + (p.to.y[0] - p.from.y[p.from.n - 1]) * (i / (p.n - 1)); this._step(p); } } else { L[this.si] = L[L.length - 1]; L.length--; this._heights(p, p.level); continue; } if (!p.stale) { L[this.si] = L[L.length - 1]; L.length--; } } }
   /** Connectors leaving a lane: one per legal next edge reachable from it. */
   connectors(p) {
     if (p.next) return p.next;
@@ -277,6 +277,14 @@ export class RoadNet {
         if (hit) out.push(o);
       }
     }
+  }
+
+  /** Would a car waiting at the end of lane p stand in the way of another road's cars? */
+  inWay(p) { if (p.inWay !== undefined) return p.inWay; let r = false; for (const c of this.connectors(p)) for (const o of this.conflicts(c)) if (o.edge !== p.edge && this.fouls(o).includes(p)) r = true; return (p.inWay = r); }
+  /** Lanes of other roads whose waiting car would stand in the way of connector c (slip roads that meet at a flat angle). */
+  fouls(c) {
+    if (c.foul) return c.foul; const out = (c.foul = []), C = this.conflicts(c), m = { seg: 0 };
+    for (const o of C) { const L = o.from; if (L.edge === c.edge || out.includes(L)) continue; m.seg = 0; L.at(L.len, m); const sx = Math.sin(m.ph), cz = Math.cos(m.ph); let hit = false; for (let k = 0.5; k < 5 && !hit; k += 1) { const x = m.px - sx * k, z = m.pz + cz * k; for (let j = 0; j < c.n - 1; j++) { const dx = c.x[j + 1] - c.x[j], dz = c.z[j + 1] - c.z[j], t = clamp(((x - c.x[j]) * dx + (z - c.z[j]) * dz) / (dx * dx + dz * dz || 1), 0, 1); if ((c.x[j] + dx * t - x) ** 2 + (c.z[j] + dz * t - z) ** 2 < 3.6) { hit = true; break; } } } if (hit) out.push(L); } return out;
   }
 
   /** Distance along connector c at which connector q (from the same lane) is a car's width away. */

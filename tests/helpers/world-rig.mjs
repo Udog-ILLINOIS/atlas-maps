@@ -23,7 +23,7 @@ export async function rig({ source = 'own', port = 20000 + Math.floor(Math.rando
       log.push({ z, x, y, n, t: Date.now() }); if (delay) await new Promise(o => setTimeout(o, delay)); await r.fulfill(b.length ? { headers: cors, contentType: 'application/x-protobuf', body: b } : { status: 204, headers: cors });
     } catch { await r.abort().catch(() => {}); }
   });
-  await prep?.(p); const t0 = Date.now(); await p.goto(`http://127.0.0.1:${port}/apps/maps/index.html${query}`); await p.waitForFunction(() => window.__atlas?.map?.firstPaint, null, { timeout: 60000 }); const firstMs = Date.now() - t0;
+  await prep?.(p); const t0 = Date.now(); await p.goto(`http://127.0.0.1:${port}/apps/maps/index.html${/govern=/.test(query) ? query : (query ? query + '&' : '?') + 'govern=0'}`); await p.waitForFunction(() => window.__atlas?.map?.firstPaint, null, { timeout: 60000 }); const firstMs = Date.now() - t0;
   await p.evaluate(() => { // one record per frame: what is in view, and whether ground without any drawn tile had a stand-in in memory
     const m = __atlas.map, F = window.__frames = [], old = m.schedule.bind(m);
     m.schedule = now => { const o = old(now), c = m.cam, q = c.footprint(0), D = [...[o.base, ...o.reg].flatMap(s => [...s.main, ...s.under])], ready = [...m.tiles.values()].filter(t => t.gpu); let bare = 0, lazy = 0, n = 0;

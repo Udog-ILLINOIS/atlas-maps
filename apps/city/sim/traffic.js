@@ -1,5 +1,5 @@
 // Civilian traffic: cars ride lane paths with IDM + MOBIL, reserve junction connectors, and only become rigid bodies when touched.
-import { clamp, wrap, dist, headingOf, removeOf, approach } from './util.js';
+import { clamp, wrap, dist, headingOf, removeOf, approach, settle } from './util.js';
 import { LANE_W, DENSITY, RED, AMBER, GREEN } from './roadnet.js';
 import { TYPES, pickType, RAIL, LOOSE, PARKED } from './vehicles.js';
 import { drivePath, resetDrive } from './driver.js';
@@ -17,12 +17,14 @@ export class Traffic {
     this.stats = { redStops: 0, redRuns: 0, spawns: 0, despawns: 0, laneChanges: 0, maxFollowerBrake: 0, rage: 0, visSpawn: 0, visDespawn: 0, unstick: 0 }; this.parked = []; this.spots = new Set(); this.lots = new Lots(sim);
   }
   /** 24 h demand curve for moving traffic. */
+  /** Under load, cars nobody looks at move at 15 Hz. */
+  unseen(n, pl) { const d = dist(n.v.x, n.v.z, pl.x, pl.z); return d > 45 && !this.sim.visible(n.v.x, n.v.z, d, 1e9); }
   timeFactor() { const h = this.sim.state.time / 3600, g = (c, w, a) => a * Math.exp(-(((((h - c + 36) % 24) - 12) / w) ** 2)); return clamp(0.32 + g(8, 2, 0.6) + g(17.5, 3, 0.72) + g(13, 3.5, 0.42) + g(22, 2.6, 0.38), 0.2, 1.1); }
   create(path, s, type, speed) {
     const sim = this.sim, r = sim.rng, t = TYPES[type]; path.at(s, _p); const v = sim.vehicles.create(type, _p.px, _p.pz, _p.ph, _p.py); v._mode = RAIL; v.driver = 'npc'; v.occupants = 1; if (type === 'taxi') v.color = 0xf2b51d;
     // s is the front axle; ov is the front overhang
-    const n = { v, id: v.id, path, s, seg: 0, spd: speed, acc: 0, thinkA: 0, dtT: 0, q: [], ci: 0, held: [], heldAt: [], odo: 0, lat: 0, latT: 0, a: r.range(1.7, 2.5), b: 2.6, T: r.range(1.0, 1.5), s0: r.range(2.0, 2.7), v0: r.range(0.88, 1.12), wait: 0, block: 0, reason: '', red: false, stopRed: false, mood: 'calm', moodT: 0, temper: r.next(), stopped: null, state: 'rail', stun: 0, rx: 0, rz: 0, len: t.length, ov: (t.length - t.L) / 2 + 0.05, px: 0, pz: 0, py: 0, ph: 0, lcT: r.range(1, 5), laneT: 0, dodge: 0, hit: null, hold: false, old: null, drv: null, stuck: 0, plan: [], hornT: 0, dead: false, boot: false, reacted: -99, rjT: 0, left: false };
-    v._npc = n; n.rx = _p.px - Math.sin(_p.ph) * t.L; n.rz = _p.pz + Math.cos(_p.ph) * t.L; this.insert(n); this.extend(n); this.place(n, 0); this.cars.push(n); this.stats.spawns++; return n;
+    const n = { v, id: v.id, path, s, seg: 0, spd: speed, acc: 0, thinkA: 0, dtT: 0, q: [], ci: 0, held: [], heldAt: [], odo: 0, lat: 0, latT: 0, a: r.range(1.7, 2.5), b: 2.6, T: r.range(1.0, 1.5), s0: r.range(2.0, 2.7), v0: r.range(0.88, 1.12), wait: 0, block: 0, reason: '', red: false, stopRed: false, mood: 'calm', moodT: 0, temper: r.next(), stopped: null, state: 'rail', stun: 0, rx: 0, rz: 0, len: t.length, ov: (t.length - t.L) / 2 + 0.05, px: 0, pz: 0, py: 0, ph: 0, lcT: r.range(1, 5), laneT: 0, dodge: 0, hit: null, hold: false, old: null, drv: null, stuck: 0, plan: [], hornT: 0, dead: false, boot: false, reacted: -99, rjT: 0, left: false, dy: undefined, dyT: 0, owe: 0, freeT: 0, siren: -99, deadT: undefined };
+    v._npc = settle('driver', n); n.rx = _p.px - Math.sin(_p.ph) * t.L; n.rz = _p.pz + Math.cos(_p.ph) * t.L; this.insert(n); this.extend(n); this.place(n, 0); this.cars.push(n); this.stats.spawns++; return n;
   }
   insert(n) { const c = n.path.cars; let i = c.length; c.push(n); while (i > 0 && c[i - 1].s > n.s) { c[i] = c[i - 1]; i--; } c[i] = n; }
   leave(n) { const c = n.path.cars, i = c.indexOf(n); if (i >= 0) { for (let k = i; k < c.length - 1; k++) c[k] = c[k + 1]; c.length--; } }
@@ -56,7 +58,7 @@ export class Traffic {
     let p = n.path, d = -n.s, i = 0, k = p.cars.indexOf(n) + 1, best = 1e9; _lead.npc = null;
     if (p.kind === 1) best = this.fork(n, p, d, n.s, best);
     else if (n.old && Math.abs(n.lat) > 0.9 && n.old.edge === p.edge) { const L = n.old.cars; for (let j = 0; j < L.length; j++) if (L[j].s > n.s) { const o = L[j], g = d + o.s - (o.len - o.ov) - n.ov; best = g; this.setLead(n, o, d); break; } } // still half in the lane we are leaving
-    if (p.kind === 0) { const A = this.net._lanes[p.edge]; for (let l = p.lane - 1; l <= p.lane + 1; l += 2) { const q = A[l]; if (q) for (let j = 0; j < q.cars.length; j++) { const o = q.cars[j]; if (o.old !== p || o.s <= n.s || Math.abs(o.lat) < 0.8) continue; const g = d + o.s - (o.len - o.ov) - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } } } // someone still pulling out of our lane
+    if (p.kind === 0) { const A = this.net._lanes[p.edge]; for (let l = p.lane - 1; l <= p.lane + 1; l += 2) { const q = A[l]; if (q) for (let j = 0; j < q.cars.length; j++) { const o = q.cars[j]; if (o.s <= n.s || o.lat * this.net.sd * (p.lane - l) < 0.8) continue; const g = d + o.s - (o.len - o.ov) - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } } } // someone still pulling out of our lane, or going round something and sticking into it
     for (;;) {
       if (k < p.cars.length) { const o = p.cars[k]; if (d + o.s - (o.len - o.ov) - n.ov < best) this.setLead(n, o, d); return true; }
       if (best < 1e9) return true; if (p.kind === 0 && n.q[i] && p.next) best = this.fork(n, n.q[i], d + p.len, -1, best);
@@ -64,7 +66,7 @@ export class Traffic {
     }
   }
   fork(n, c, d, from, best) {
-    const L = c.from.next; if (!L) return best; /* the roads grew while this car was crossing */ for (let j = 0; j < L.length; j++) { const q = L[j]; if (q === c) continue; let at = c.fork?.get(q); if (at === undefined) at = this.net.forkAt(c, q); for (let k = 0; k < q.cars.length; k++) { const o = q.cars[k], tail = o.s - (o.len - o.ov); if (o.s <= from || tail > at) continue; const g = d + tail - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } } return best;
+    const L = c.from.next; if (!L) return best; /* the roads grew while this car was crossing */ for (let j = 0; j < L.length; j++) { const q = L[j]; if (q === c) continue; let at = c.fork?.get(q); if (at === undefined) at = this.net.forkAt(c, q); for (let k = 0; k < q.cars.length; k++) { const o = q.cars[k], tail = o.s - (o.len - o.ov); if (o.s <= from || tail > at) continue; const g = d + tail - n.ov; if (g < best) { best = g; this.setLead(n, o, d); } break; } const o = q.to !== c.to && q.to.cars[0]; if (o) { const tail = q.len + o.s - (o.len - o.ov), g = d + tail - n.ov; if (q.len > from && tail < at && g < best) { best = g; this.setLead(n, o, d + q.len); } } /* already on its next road, the tail still in the fork */ } return best;
   }
   setLead(n, o, d) { _lead.npc = o; _lead.gap = d + o.s - (o.len - o.ov) - n.ov; _lead.v = o.spd; return true; }
 
@@ -72,10 +74,12 @@ export class Traffic {
   wide(n, c) {
     const net = this.net, u = c.node, big = n.len > 8; for (let i = net.firstIn[u]; i < net.firstIn[u + 1]; i++) { const e = net.inEdges[i]; if (e === c.edge) continue; for (let l = net.lanes(e) - 1; l >= 0; l--) { const N = net.lane(e, l).next; if (N) for (const k of N) if (k.resv > 0 && k.to.edge === c.to.edge && (big || this.cars.some((m) => m.len > 8 && m.held.includes(k)))) return true; } } return false;
   }
+  rolling(c, n) { for (let i = 0; i < this.cars.length; i++) { const m = this.cars[i]; if (m !== n && m.spd > 1 && m.held.includes(c)) return true; } return false; }
   canEnter(n, c, depth) {
     const net = this.net, to = c.to, late = n.wait, sig = net.phase[c.edge], conf = net.conflicts(c), cl = net.cls[c.edge]; n.reason = '';
     if (late < 30 && to.cars.length) { const l0 = to.cars[0], rear = l0.s - (l0.len - l0.ov); if (l0.spd < 2.5 && rear < n.len + 2.5) { n.reason = 'exit'; return false; } } // never block the box
-    for (let i = 0; i < conf.length; i++) { const o = conf[i]; let held = o.resv; if (held) for (let h = 0; h < n.held.length; h++) if (n.held[h] === o) held--; if (held > 0 && late < 38) { n.reason = 'resv'; return false; } }
+    for (let i = 0; i < conf.length; i++) { const o = conf[i]; let held = o.resv; if (held) for (let h = 0; h < n.held.length; h++) if (n.held[h] === o) held--; if (held > 0 && (late < 38 || this.rolling(o, n))) { n.reason = 'resv'; return false; } } // patience ends only in a standoff
+    if (late < 38) { const F = net.fouls(c); for (let i = 0; i < F.length; i++) { const f = F[i], L = f.cars, m = L[L.length - 1]; if ((m && m !== n && m.ci === 0 && f.len - m.s < 3) || (f.len < 8 && this.feeding(f))) { n.reason = 'resv'; return false; } } } // someone waits, or is about to, at a line so close that we would scrape along them
     if (late < 38 && net.lanes(to.edge) > 1 && this.wide(n, c)) { n.reason = 'wide'; return false; }
     if (late < 14) for (let i = 0; i < conf.length; i++) {
       const o = conf[i]; if (o.edge === c.edge) continue; let yieldTo;
@@ -85,7 +89,7 @@ export class Traffic {
       if (!yieldTo) continue; const need = c.len / Math.max(3, Math.min(c.speed, n.spd + 3)) + 1.6, L = o.from.cars;
       for (let k = L.length - 1; k >= 0; k--) { const m = L[k]; if (m === n || m.q[0] !== o) continue; const d = o.from.len - m.s; if (d > 60) break; if ((m.spd < 1 && d > 4) || (m.spd < 0.5 && m.reason === 'exit')) continue; if (d / Math.max(2, m.spd) < need) { n.reason = 'yield'; return false; } }
     }
-    if (depth && to.len < n.len + 4) { const nx = n.q[n.q.indexOf(c) + 1]; if (nx) { if (late < 12 && net.signal(nx.edge, this.sim.t) !== GREEN) { n.reason = 'red2'; return false; } if (!this.canEnter(n, nx, depth - 1)) return false; } }
+    if (depth && to.len < n.len + 4) { const nx = n.q[n.q.indexOf(c) + 1]; if (nx) { if (late < (net.inWay(to) ? 38 : 12) && net.signal(nx.edge, this.sim.t) !== GREEN) { n.reason = 'red2'; return false; } if (!this.canEnter(n, nx, depth - 1)) return false; } }
     return true;
   }
   uncommit(n, i) { for (let k = i; k < n.ci; k++) { const h = n.held.lastIndexOf(n.q[k]); if (h >= 0 && n.heldAt[h] === HELD) { n.held[h].resv--; n.held.splice(h, 1); n.heldAt.splice(h, 1); } } n.ci = i; }
@@ -199,7 +203,7 @@ export class Traffic {
     }
     if (n.red && n.spd < 0.3) n.stopRed = true;
     for (let i = 0; i < n.held.length; i++) if (n.heldAt[i] <= n.odo) { n.held[i].resv--; for (let k = i; k < n.held.length - 1; k++) { n.held[k] = n.held[k + 1]; n.heldAt[k] = n.heldAt[k + 1]; } n.held.length--; n.heldAt.length--; i--; }
-    if (n.dodge > 0 && (n.dodge -= dt) <= 0) n.latT = 0; if (n.lat !== n.latT) n.lat = approach(n.lat, n.latT, (n.dodge > 0 || n.hit ? 0.5 + n.spd * 0.5 : Math.min(1.7, 0.1 + n.spd * 0.22)) * dt);
+    if (n.dodge > 0 && (n.dodge -= dt) <= 0) n.latT = 0; if (n.lat !== n.latT) n.lat = approach(n.lat, n.latT, (n.dodge > 0 || n.hit ? n.spd * 0.55 : Math.min(1.7, n.spd * 0.25)) * dt); // only while rolling: a standing car cannot slide sideways
     if (n.laneT > 0) { n.laneT -= dt; if (n.laneT <= 0) v.indicator = 0; } else { const c = n.path.kind === 1 ? n.path : n.path.len - n.s < 35 ? n.q[0] : null; v.indicator = c && (c.turn === 1 || c.turn === -1) ? c.turn * net.sd : 0; }
     this.place(n, dt);
   }
@@ -243,20 +247,26 @@ export class Traffic {
     if (d < 80 && !warp && sim.visible(X, Z, d, 80)) this.stats.visSpawn++;
     const n = this.create(p, s, type, p.speed * (warp ? sim.rng.range(0.2, 0.8) : 0.8)); let g = p.len - s; if (this.leader(n, 60)) g = Math.min(g, _lead.gap - 2); n.spd = Math.min(n.spd, Math.sqrt(3.6 * Math.max(0, g - 3))); return true; // never faster than it can stop
   }
-  populate(x, z) {
-    this.refreshEdges(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.cap) * this.timeFactor() * (1 - 0.15 * sim.env.wet));
+  /** In play the work is spread: k 0..9 is the step within a round of ten. */
+  tend(x, z, k) { if (k === 0) this.populate(x, z, 0); else if (k & 1 && this.cars.length < this.want) this.trySpawn(x, z, 70); if (this.tick % 30 === 7) this.leaveKerb(x, z); this.parkedCars(x, z, 2); }
+  populate(x, z, tries = this.sim.warp ? 600 : 5) {
+    this.refreshEdges(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.cap) * this.timeFactor() * (1 - 0.15 * sim.env.wet) * (0.35 + 0.65 * sim.load)), out = 80 + 90 * sim.load;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const n = this.cars[i]; if (n.v._mission) continue; const d = dist(n.v.x, n.v.z, x, z), vis = sim.visible(n.v.x, n.v.z, d, DESPAWN - 30);
-      if (d > DESPAWN || (!vis && d > (sim.live ? 30 : 60) && (n.wait > 42 || n.stuck > 8 || n.dead)) || (!vis && d > 170 && this.cars.length > want + 6)) { if (n.wait > 42) this.stats.unstick++; this.despawn(n); }
+      if (d > DESPAWN || (!vis && d > (sim.live ? 30 : 60) && (n.wait > 42 || n.stuck > 8 || n.dead)) || (!vis && d > out && this.cars.length > want + 6)) { if (n.wait > 42) this.stats.unstick++; this.despawn(n); }
     }
-    let tries = sim.warp ? 600 : 5; while (this.cars.length < want && tries-- > 0) this.trySpawn(x, z, sim.warp ? 14 : 70); if (sim.warp) this.lots.step(x, z); if (sim.warp || this.tick % 30 === 0) this.parkedCars(x, z);
+    while (this.cars.length < want && tries-- > 0) this.trySpawn(x, z, sim.warp ? 14 : 70); if (sim.warp) { this.lots.step(x, z); this.leaveKerb(x, z); this.parkedCars(x, z, this.edges.length); }
   }
   /** Kerbside cars on small streets. A fixed hash decides which slots are taken, so they are there when you return. */
-  parkedCars(x, z) {
+  leaveKerb(x, z) {
+    const L = this.parked, V = this.sim.vehicles; for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || v._mode !== PARKED) { L.splice(i, 1); continue; } if (dist(v.x, v.z, x, z) > 190) { this.spots.delete(v._spot); V.remove(v); L.splice(i, 1); } }
+    if (L.length <= this.kerbCap() || this.sim.warp) return; let far = -1, fd = 60; for (let i = 0; i < L.length; i++) { const d = dist(L[i].x, L[i].z, x, z); if (d > fd && !this.sim.visible(L[i].x, L[i].z, d, 1e9)) { fd = d; far = i; } } if (far >= 0) { const v = L[far]; this.spots.delete(v._spot); V.remove(v); L.splice(far, 1); } // less load asked for: one at a time, out of sight
+  }
+  kerbCap() { return Math.round((this.net.g.edgePark ? 60 : 34) * (0.4 + 0.6 * this.sim.load)); }
+  parkedCars(x, z, some) {
     const net = this.net, sim = this.sim, L = this.parked, V = sim.vehicles, E = this.edges, warp = sim.warp;
-    for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || v._mode !== PARKED) { L.splice(i, 1); continue; } if (dist(v.x, v.z, x, z) > 190) { this.spots.delete(v._spot); V.remove(v); L.splice(i, 1); } }
-    const G = net.g.edgePark, CAP = G ? 60 : 34; let made = 0; for (let k = 0; k < (warp ? E.length : Math.min(E.length, 40)) && L.length < CAP; k++) {
-      const e = E[(k + this.tick) % E.length], c = net.cls[e]; if ((c < 4 && !(G && G[e])) || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const strip = G ? G[e] : 0; if (G && !strip && net.g.edgeHalf[e] > 0 && c < 6) continue; /* measured, and no room to park */ const w = net.walk(e); if (!w || w.path.stale) continue; const p = w.path, n = Math.floor(p.len / 8);
+    const G = net.g.edgePark, CAP = this.kerbCap(); let made = 0; for (let k = 0; k < Math.min(E.length, some) && L.length < CAP; k++) {
+      const e = E[(this.kerbI = ((this.kerbI ?? 0) + 1) % E.length)], c = net.cls[e]; if ((c < 4 && !(G && G[e])) || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const strip = G ? G[e] : 0; if (G && !strip && net.g.edgeHalf[e] > 0 && c < 6) continue; /* measured, and no room to park */ const w = warp ? net.walk(e) : net._walk.get(e); if (!w || w.path.stale) continue; const p = w.path, n = Math.floor(p.len / 8);
       for (let j = 1; j < n && L.length < CAP; j++) {
         const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > (strip ? 48 : 13) || this.spots.has(key)) continue; _p.seg = 0; p.at(j * 8, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
         const inn = strip ? 1.5 + strip / 2 : 0.75, X = _p.px - Math.cos(_p.ph) * inn * net.sd, Z = _p.pz - Math.sin(_p.ph) * inn * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
@@ -266,12 +276,13 @@ export class Traffic {
   }
   step(dt) {
     const T = ++this.tick, C = this.cars, pl = this.sim.state.player; if (T % 6 === 0) this.updateSignals(); this.lots.step(pl.x, pl.z);
-    for (let i = 0; i < C.length; i++) { const n = C[i]; if (n.state !== 'rail') continue; const dx = n.v.x - pl.x, dz = n.v.z - pl.z, d2 = dx * dx + dz * dz, k = this.noLOD ? 1 : d2 < 3600 ? 2 : d2 < 22500 ? 4 : 8; n.dtT = k * dt; if ((T + n.id) % k === 0 || !n.boot) { n.boot = true; this.think(n); } }
-    for (let i = C.length - 1; i >= 0; i--) { const n = C[i]; if (n.v.horn > 0) n.v.horn -= dt; if (n.state === 'rail') this.move(n, dt); else this.looseThink(n, dt); }
+    const load = this.sim.load, near = 3600 * load + 900 * (1 - load), far = 22500 * load + 4900 * (1 - load);
+    for (let i = 0; i < C.length; i++) { const n = C[i]; if (n.state !== 'rail') continue; const dx = n.v.x - pl.x, dz = n.v.z - pl.z, d2 = dx * dx + dz * dz, k = this.noLOD ? 1 : d2 < near ? 2 : d2 < far ? 4 : 8; n.dtT = k * dt; if ((T + n.id) % k === 0 || !n.boot) { n.boot = true; this.think(n); } }
+    for (let i = C.length - 1; i >= 0; i--) { const n = C[i]; if (n.v.horn > 0) n.v.horn -= dt; if (n.state === 'rail') { if (load < 1 && !(n.owe > 0.045) && this.unseen(n, pl)) { n.owe = (n.owe || 0) + dt; continue; } this.move(n, dt + (n.owe || 0)); n.owe = 0; } else this.looseThink(n, dt); }
   }
 }
 /** Hand an occupied rigid car (driver back in his seat) to the traffic brain. */
 Traffic.prototype.adopt = function (v) {
-  const r = this.sim.rng, t = v._t; const n = { v, id: v.id, path: null, s: 0, seg: 0, spd: 0, acc: 0, thinkA: 0, dtT: 0, q: [], ci: 0, held: [], heldAt: [], odo: 0, lat: 0, latT: 0, a: 2, b: 2.6, T: 1.3, s0: 2.3, v0: 1, wait: 0, block: 0, reason: '', red: false, stopRed: false, mood: 'calm', moodT: 0, temper: r.next() * 0.5, stopped: null, state: 'loose', stun: 0.5, rx: 0, rz: 0, len: t.length, ov: (t.length - t.L) / 2 + 0.05, px: v.x, pz: v.z, py: v.y, ph: v.heading, lcT: 2, laneT: 0, dodge: 0, hit: null, hold: false, old: null, drv: null, stuck: 0, plan: [], hornT: 0, dead: false, boot: false, reacted: -99, rjT: 0, left: false };
-  v._npc = n; v._mode = LOOSE; v.driver = 'npc'; v._stay = false; this.cars.push(n); return n;
+  const r = this.sim.rng, t = v._t; const n = { v, id: v.id, path: null, s: 0, seg: 0, spd: 0, acc: 0, thinkA: 0, dtT: 0, q: [], ci: 0, held: [], heldAt: [], odo: 0, lat: 0, latT: 0, a: 2, b: 2.6, T: 1.3, s0: 2.3, v0: 1, wait: 0, block: 0, reason: '', red: false, stopRed: false, mood: 'calm', moodT: 0, temper: r.next() * 0.5, stopped: null, state: 'loose', stun: 0.5, rx: 0, rz: 0, len: t.length, ov: (t.length - t.L) / 2 + 0.05, px: v.x, pz: v.z, py: v.y, ph: v.heading, lcT: 2, laneT: 0, dodge: 0, hit: null, hold: false, old: null, drv: null, stuck: 0, plan: [], hornT: 0, dead: false, boot: false, reacted: -99, rjT: 0, left: false, dy: undefined, dyT: 0, owe: 0, freeT: 0, siren: -99, deadT: undefined };
+  v._npc = settle('driver', n); v._mode = LOOSE; v.driver = 'npc'; v._stay = false; this.cars.push(n); return n;
 };

@@ -1,5 +1,5 @@
 // Vehicle classes and physics: two-axle slip model with weight transfer and a friction circle, OBB contacts, damage.
-import { clamp, wrap, approach, Hash, removeAt, inPoly, PI, TAU } from './util.js';
+import { clamp, wrap, approach, Hash, removeAt, inPoly, PI, TAU, settle } from './util.js';
 
 // drive = share of engine force on the front axle (1 FWD, 0 RWD, .4 AWD). a/b = CG to front/rear axle. top in m/s, P in W.
 // muF/muR: peak tyre friction. stiff: slip curve steepness. steer: max road-wheel angle (rad).
@@ -38,8 +38,10 @@ export class VehicleSys {
       id: this.nid++, type, x, y: 0, z, heading, pitch: 0, roll: 0, steer: 0, wheelSpin: 0, speed: 0, health: t.hp, maxHealth: t.hp, color: s.rng.pick(COLORS), siren: false, driver: null, brake: false, reversing: false, indicator: 0, horn: 0, smoke: 0, fire: 0, wreck: false, lights: false, rpm: 0, gear: 1, slip: 0, surface: 'road', occupants: 0, dents: [0, 0, 0, 0],
       // internals (underscored fields are private to the sim)
       _t: t, _mode: LOOSE, vx: 0, vz: 0, vy: 0, w: 0, _ax: 0, _ay: 0, _thr: 0, _brk: 0, _str: 0, _hb: false, _rev: false, _cx: 1e9, _cz: 1e9, _polys: null, _sleep: 0, _level: 0, _npc: null, _cop: null, _hitT: -99, _stolen: false, _plate: s.rng.int(1e6), _own: null, _surfT: 0, _mu: 1, _lastHitBy: null, _air: false, _mission: false, _rollv: 0, _pitchv: 0, _gf: 0, _gr: 0, _gp: 0, _gq: 0,
+      // set later: declared here so that every car keeps one layout (each new layout throws the compiled code for all cars away)
+      _stay: undefined, _abandon: undefined, _av: undefined, _gy: undefined, _sink: undefined, _sunk: undefined, _edge: undefined, _cl: undefined, _spot: undefined, _force: undefined, _patrol: undefined, _limp: undefined, _crT: undefined, _leanT: undefined, _assist: undefined, _left: undefined, _broken: undefined, _loot: undefined, _target: undefined, _warned: undefined, _wreckT: undefined, _free: undefined, _gone: undefined, alarm: undefined, upgrades: undefined,
     };
-    v.y = y ?? s.env.height(x, z, 0); if (!t.boat) { this.lean(v); v.pitch = v._gp; v.roll = v._gq; } this.list.push(v); return v;
+    v.y = y ?? s.env.height(x, z, 0); if (!t.boat) { this.lean(v); v.pitch = v._gp; v.roll = v._gq; } this.list.push(settle('car', v)); return v;
   }
   remove(v) { const i = this.list.indexOf(v); if (i >= 0) removeAt(this.list, i); if (v._npc) this.sim.traffic.detach(v); v._gone = true; }
   rebuild() { this.hash.build(this.list); this.loose.length = this.awake.length = 0; for (let i = 0; i < this.list.length; i++) { const v = this.list[i]; if (v._mode === RAIL) continue; this.loose.push(v); if (v._mode !== PARKED) this.awake.push(v); } }

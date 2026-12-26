@@ -4,6 +4,7 @@ const NONE = [];
 const SURF = { road: 'road', bridge: 'road', walk: 'sidewalk', pier: 'sidewalk', sand: 'sand', water: 'water', land: 'grass' };
 export const MU = { road: 1, sidewalk: 0.98, grass: 0.74, sand: 0.5, water: 0.3, dirt: 0.7 };
 let rayId = 0; // global: polygons are shared by every sim of a world
+const RING = []; for (let a = -7; a <= 7; a++) for (let b = -7; b <= 7; b++) if (a * a + b * b < 50) RING.push([a, b]); RING.sort((p, q) => p[0] * p[0] + p[1] * p[1] - q[0] * q[0] - q[1] * q[1]); RING.splice(0, RING.length, ...RING.flat());
 export class Env {
   constructor(sim, { colliders, water, ground }) {
     this.sim = sim; this.col = colliders ?? { query: () => NONE }; this.water = water ?? { isWater: () => false }; this.ground = ground ?? { height: () => 0 }; this.wet = 0; this.losQueries = 0;
@@ -25,8 +26,17 @@ export class Env {
   cell(ix, iz) {
     const k = ix * 65536 + iz; let c = this._cells.get(k); if (c && !this.uncached) return c;
     const raw = this.col.query(ix * 32 + 16, iz * 32 + 16, 23), list = [];
-    for (const p of raw) { let q = p._bb ? p : null; if (!q) { let a = 1e9, b = -1e9, d = 1e9, e = -1e9; const s = p.poly; for (let i = 0; i < s.length; i += 2) { if (s[i] < a) a = s[i]; if (s[i] > b) b = s[i]; if (s[i + 1] < d) d = s[i + 1]; if (s[i + 1] > e) e = s[i + 1]; } q = p; try { p._bb = [a, d, b, e]; } catch { q = { poly: s, h: p.h, mh: p.mh, _bb: [a, d, b, e] }; } } if ((q.mh || 0) < 16 && !this.spans(q)) list.push(q); }
-    if (this._cells.size > 3000) this._cells.clear(); if (this.ready(ix * 32, iz * 32) && this.ready(ix * 32 + 32, iz * 32 + 32)) this._cells.set(k, list); return list;
+    for (const p of raw) { const q = this.boxed(p); if ((q.mh || 0) < 16 && !this.spans(q)) list.push(q); }
+    if (this._cells.size > 3000) for (const j of this._cells.keys()) { this._cells.delete(j); if (this._cells.size <= 2400) break; } /* the oldest go, not all at once */ if (this.ready(ix * 32, iz * 32) && this.ready(ix * 32 + 32, iz * 32 + 32)) this._cells.set(k, list); return list;
+  }
+  boxed(p) { if (p._bb) return p; let a = 1e9, b = -1e9, d = 1e9, e = -1e9; const s = p.poly; for (let i = 0; i < s.length; i += 2) { if (s[i] < a) a = s[i]; if (s[i] > b) b = s[i]; if (s[i + 1] < d) d = s[i + 1]; if (s[i + 1] > e) e = s[i + 1]; } try { p._bb = [a, d, b, e]; return p; } catch { return { poly: s, h: p.h, mh: p.mh, _bb: [a, d, b, e] }; } }
+  warmed(x, z) { return this._cells.has(Math.floor(x / 32) * 65536 + Math.floor(z / 32)); }
+  /** Sorting out one cell can take milliseconds downtown (does this wall stand in a lane?). So the cells within 220 m are done ahead of time, nearest first, one wall a step. */
+  warm(x, z) {
+    const W = (this._warm ??= { x: 1e9, z: 1e9, i: 0, k: 0, raw: null, a: 0, b: 0, rest: 0 }), px = Math.floor(x / 32), pz = Math.floor(z / 32);
+    if (W.raw) { while (W.k < W.raw.length) { const q = this.boxed(W.raw[W.k++]); if ((q.mh || 0) < 16 && q._span === undefined) { this.spans(q); return; } } W.raw = null; this.cell(W.a, W.b); return; }
+    if (px !== W.x || pz !== W.z) { W.x = px; W.z = pz; W.i = W.rest = 0; } if (W.rest > 0) { W.rest--; return; }
+    for (let n = 0; n < 12; n++) { if (W.i >= RING.length) { W.i = 0; W.rest = 30; return; } const a = px + RING[W.i], b = pz + RING[W.i + 1]; W.i += 2; if (this._cells.has(a * 65536 + b) || !this.ready(a * 32, b * 32) || !this.ready(a * 32 + 32, b * 32 + 32)) continue; W.raw = this.col.query(a * 32 + 16, b * 32 + 16, 23); W.k = 0; W.a = a; W.b = b; return; }
   }
   /** Map data has a few buildings over streets and parapets across ramps. Whatever a driving lane passes through is no obstacle. */
   spans(q) {

@@ -11,7 +11,8 @@ export const ACTIONS = {
   phone: ['Phone', ['KeyP']], map: ['Map', ['KeyM']], focus: ['Slow time (hold)', ['KeyX']],
 };
 const DEF = {
-  quality: 'auto', resScale: 1, sensitivity: 1, invertY: false, subtitles: true, spokenDispatch: false, reducedMotion: false, difficulty: 'normal',
+  quality: 'auto', resScale: 1, frameRate: 'auto', slowOk: false, // slowOk: the player chose to play on although this computer is too slow
+  sensitivity: 1, invertY: false, subtitles: true, spokenDispatch: false, reducedMotion: false, difficulty: 'normal',
   colourSafe: false, units: 'mph', minimap: 'on', turnHints: true, autoSignal: true, dayMinutes: 48,
   volMaster: 0.8, volFx: 0.9, volMusic: 0.6, muted: false, station: 0, touch: 'auto',
   keys: Object.fromEntries(Object.entries(ACTIONS).map(([k, v]) => [k, v[1]])),

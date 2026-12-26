@@ -135,7 +135,9 @@ function readGeom(r, type) {
   flush(); return type === 1 ? [Int32Array.from(pts)] : geom;
 }
 
-export function decodeTile(buf) {
+export const decodeTile = buf => { const g = decodeTileG(buf); let r; while (!(r = g.next()).done); return r.value; };
+/** The same in small steps, for background work in slices */
+export function* decodeTileG(buf) {
   const out = {}, r = new Reader(buf instanceof Uint8Array ? buf : new Uint8Array(buf));
   while (r.p < r.end) {
     const t = r.varint(); if (t !== 26) { r.skip(t & 7); continue; }
@@ -145,8 +147,8 @@ export function decodeTile(buf) {
       if (f === 1) name = L.str(); else if (f === 2) raw.push(L.sub()); else if (f === 3) keys.push(L.str());
       else if (f === 4) vals.push(readValue(L.sub())); else if (f === 5) extent = L.varint(); else L.skip(u & 7);
     }
-    const features = [];
-    for (const F of raw) {
+    const features = []; let step = 0; yield;
+    for (const F of raw) { if (!(++step & 63)) yield;
       const props = {}; let type = 0, id, g;
       while (F.p < F.end) {
         const u = F.varint(), f = u >> 3;

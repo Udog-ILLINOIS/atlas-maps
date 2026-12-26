@@ -53,12 +53,14 @@ export const api = {
 // overlay lines made here are relative to the middle of Miami (see setLine's ox, oy)
 export const MIA = [(-80.2 + 180) / 360, .5 - Math.log((1 + Math.sin(25.785 * Math.PI / 180)) / (1 - Math.sin(25.785 * Math.PI / 180))) / (4 * Math.PI)];
 export class Brain {
-  constructor(worker = true) {
-    this.id = 1; this.wait = new Map(); this.seq = {}; const init = { base: getBase(), ov: MIA };
-    if (worker) try { this.w = new Worker(new URL('./brain-worker.js', import.meta.url), { type: 'module' }); this.w.onmessage = ({ data: m }) => { const p = this.wait.get(m.id); this.wait.delete(m.id); p && (m.err ? p[1](Object.assign(new Error(m.err), { code: m.code })) : p[0](m.v)); }; this.w.onerror = () => { const w = [...this.wait.values()]; this.wait.clear(); this.w = null; api.init(init); for (const [ok, no, f, a] of w) api[f](a).then(ok, no); }; } catch { this.w = null; }
-    this.call('init', init);
+  constructor(worker = true) { this.id = 1; this.wait = new Map(); this.seq = {}; this.can = worker; this.init = { base: getBase(), ov: MIA }; if (!worker) api.init(this.init); }
+  /** the worker starts with the first question and leaves after two idle minutes, unless it holds Miami's search index or road graph */
+  start() {
+    try { const t = this.w = new Worker(new URL('./brain-worker.js', import.meta.url), { type: 'module' }); t.onmessage = ({ data: m }) => { const p = this.wait.get(m.id); this.wait.delete(m.id); p && (m.err ? p[1](Object.assign(new Error(m.err), { code: m.code })) : p[0](m.v)); this.rest(); }; t.onerror = () => { const w = [...this.wait.values()]; this.wait.clear(); this.can = false; this.w = null; api.init(this.init); for (const [ok, no, f, a] of w) api[f](a).then(ok, no); }; t.postMessage({ id: 0, f: 'init', a: this.init }); }
+    catch { this.can = false; this.w = null; api.init(this.init); }
   }
-  call(f, a = {}) { if (!this.w) return api[f](a); return new Promise((ok, no) => { const id = this.id++; this.wait.set(id, [ok, no, f, a]); this.w.postMessage({ id, f, a }); }); }
+  rest() { clearTimeout(this.t); if (!this.held) this.t = setTimeout(() => { if (this.w && !this.wait.size) { this.w.terminate(); this.w = null; } }, 120000); }
+  call(f, a = {}) { if (!this.w && this.can) this.start(); if (!this.w) return api[f](a); if (f === 'loadSearch' || f === 'loadRouter') this.held = true; clearTimeout(this.t); return new Promise((ok, no) => { const id = this.id++; this.wait.set(id, [ok, no, f, a]); this.w.postMessage({ id, f, a }); }); }
   /** like call, but resolves to undefined when a newer request on the same channel has been made: stale answers never win */
   async latest(ch, f, a) { const n = this.seq[ch] = (this.seq[ch] || 0) + 1; const v = await this.call(f, a); return this.seq[ch] === n ? v : undefined; }
   drop(ch) { this.seq[ch] = (this.seq[ch] || 0) + 1; }

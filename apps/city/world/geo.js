@@ -12,5 +12,9 @@ export class Geo {
     this.a[s] = nx * 127; this.a[s + 1] = ny * 127; this.a[s + 2] = nz * 127; this.b[s] = b0; this.b[s + 1] = b1; this.b[s + 2] = b2; this.b[s + 3] = b3; this.c[s] = c0; this.c[s + 1] = c1; this.c[s + 2] = c2; this.c[s + 3] = c3; return i;
   }
   /** Triangles are ordered by layer so later layers win on coplanar ground. */
-  done(color) { let k = 0; for (const t of this.t) k += t.length; const idx = this.n > 65535 ? new Uint32Array(k) : new Uint16Array(k); k = 0; for (const t of this.t) { idx.set(t, k); k += t.length; } const n = this.n, o = { n, pos: this.p.slice(0, n * 3), uv: this.u.slice(0, n * 2), nrm: this.a.slice(0, n * 4), dat: this.b.slice(0, n * 4), idx }; if (color) o.col = this.c.slice(0, n * 4); return o; }
+  /** relief: layer 0 is raised ground that lies over the flat layers (a beach) */
+  done(color, relief) { let k = 0; for (const t of this.t) k += t.length; const idx = this.n > 65535 ? new Uint32Array(k) : new Uint16Array(k); k = 0; for (const t of this.t) { idx.set(t, k); k += t.length; }
+    if (!color) for (let i = relief ? this.t[0].length : 0, j = k - 3; i < j; i += 3, j -= 3) for (let e = 0; e < 3; e++) { const v = idx[i + e]; idx[i + e] = idx[j + e]; idx[j + e] = v; } // ground: top layer first (paint, street, lawn), so what lies under a street is never shaded. Its material keeps the first of two equal depths
+    const from = []; if (!color && !relief) for (let l = 9, s = 0; l >= 0; l--) { from[l] = s; s += this.t[l].length; } // from[l]: where layer l begins. Far away a draw may start later and leave out the thinnest things: railings (9), street paint (8)
+    const n = this.n, o = { n, pos: this.p.slice(0, n * 3), uv: this.u.slice(0, n * 2), nrm: this.a.slice(0, n * 4), dat: this.b.slice(0, n * 4), idx }; if (from.length) o.from = from; if (color) o.col = this.c.slice(0, n * 4); return o; }
 }

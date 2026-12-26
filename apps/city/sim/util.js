@@ -26,6 +26,14 @@ export class RNG {
 }
 export const hash32 = (n) => { n = Math.imul(n ^ (n >>> 16), 0x45d9f3b); n = Math.imul(n ^ (n >>> 16), 0x45d9f3b); return (n ^ (n >>> 16)) >>> 0; };
 
+const INT = new Set('id type kind seg _seg ci color occupants gear _sleep _level _plate _dir _node _nextEnd _crossE edge lane node n turn level resv touched _edge'.split(' ')), settled = new Set();
+/** The engine compiles for the kind of value each field has held so far (whole number, fraction, one sort of object) and throws the code away when another comes along. So the first car, person and
+ *  path of a page run through all of them at once, and get their values back: nothing changes later in play. */
+export function settle(name, o) {
+  if (settled.has(name)) return o; settled.add(name); const all = [0.5, {}, [], 'a'];
+  for (const k of Object.keys(o)) { const v = o[k], t = typeof v; if (INT.has(k) || t === 'boolean') continue; if (t === 'number') o[k] = v + 0.5; else if (v === undefined) for (const q of all) o[k] = q; else { o[k] = {}; o[k] = []; } o[k] = v; } return o;
+}
+
 /** Spatial hash rebuilt each step from an array of {x,z}. Intrusive linked lists in typed arrays: no allocation. */
 export class Hash {
   constructor(cell, cap = 512, bits = 10) {

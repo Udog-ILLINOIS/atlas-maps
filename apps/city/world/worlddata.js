@@ -219,7 +219,7 @@ export function* solveRoadsG(tile, around) {
   yield; for (const i of reach) if (hard(i)) { U[i] = 0; h.push(0, i); }
   yield; while (h.size) { const [d, i] = h.pop(); if (d > U[i]) continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) { const e = d + a[k + 1] * SLOPE; if (e < U[a[k]] && e < 24) { U[a[k]] = e; h.push(e, a[k]); } } }
   // over a valley a deck keeps the line between its two ends, a tunnel does the same under a hill
-  const G = hooks.terrain ? Float32Array.from(X, (x, i) => surf(x, Z[i])) : null, g = i => G ? G[i] : 0, L = new Map(), LB = 560, s1 = new Map(), s2 = new Map(); yield; {
+  const G = hooks.terrain ? new Float32Array(N) : null; if (G) for (let i = 0; i < N; i++) { G[i] = surf(X[i], Z[i]); if (!(i & 7)) yield; } const g = i => G ? G[i] : 0, L = new Map(), LB = 560, s1 = new Map(), s2 = new Map(); yield; {
     const q = new Heap(), lab = []; for (let i = 0; i < N; i++) if (fl[i]) { const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (!fl[a[k]]) { lab.push([i, i]); q.push(0, lab.length - 1); break; } }
     while (q.size) { const [d, v] = q.pop(), [i, s] = lab[v]; if (d > LB) continue; const a1 = s1.get(i); if (!a1) s1.set(i, [d, s]); else if (a1[1] !== s && !s2.has(i)) s2.set(i, [d, s]); else continue; const a = adj[i]; for (let k = 0; k < a.length; k += 2) if (fl[a[k]] && !s2.has(a[k])) { lab.push([a[k], s]); q.push(d + a[k + 1], lab.length - 1); } }
     yield; for (const [i, [d1, a]] of s1) { const c = s2.get(i); L.set(i, c ? (g(a) * c[0] + g(c[1]) * d1) / (d1 + c[0]) : g(a) + (g(i) - g(a)) * d1 / LB); }
@@ -343,6 +343,14 @@ function index(p) { // bins as CSR
   [p.po, p.pl] = bin(p.bh.length, i => ringBox(p.bv.subarray(p.bo[i], p.bo[i + 1])));
   return p;
 }
+/** Distance to the nearest of many segments [ax, az, bx, bz, ...], for many points close together: only what can be nearest within a 32 m block is looked at. Exact. */
+export function nearestSeg(L) {
+  const S = 32, r = S * Math.SQRT1_2 + .01, d = new Float64Array(L.length >> 2); let bx = NaN, bz = NaN, C = [];
+  return (x, z) => {
+    const u = Math.floor(x / S), v = Math.floor(z / S); if (u !== bx || v !== bz) { bx = u; bz = v; const cx = (u + .5) * S, cz = (v + .5) * S; let m = 1e9; for (let i = 0; i < L.length; i += 4) { const e = d[i >> 2] = segDist(cx, cz, L[i], L[i + 1], L[i + 2], L[i + 3]); if (e < m) m = e; } C = []; for (let i = 0; i < L.length; i += 4) if (d[i >> 2] <= m + 2 * r) C.push(L[i], L[i + 1], L[i + 2], L[i + 3]); }
+    let m = 1e9; for (let i = 0; i < C.length; i += 4) { const e = segDist(x, z, C[i], C[i + 1], C[i + 2], C[i + 3]); if (e < m) m = e; } return m;
+  };
+}
 /** Beach and near-shore sea bed: a height grid shared by mesh and physics. null where the land is flat. */
 export function* beachFieldG(box, T) {
   const reach = [box[0] - 170, box[1] - 170, box[2] + 170, box[3] + 170], bs = [], sh = [];
@@ -353,11 +361,11 @@ export function* beachFieldG(box, T) {
   if (!sh.length) return null;
   const n = HF_N + 1, H = new Float32Array(n * n), be = []; let any = false;
   yield; for (const p of bs) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; be.push(r[i], r[i + 1], r[j], r[j + 1]); }
-  const D2 = (L, x, z) => { let m = 1e9; for (let i = 0; i < L.length; i += 4) { const d = segDist(x, z, L[i], L[i + 1], L[i + 2], L[i + 3]); if (d < m) m = d; } return m; };
-  yield; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { yield;
+  const toShore = nearestSeg(sh), toEdge = nearestSeg(be);
+  yield; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { if (!(i & 15)) yield;
     const x = box[0] + (box[2] - box[0]) * i / HF_N, z = box[1] + (box[3] - box[1]) * j / HF_N;
     let land = false; for (const t of T.around) { if (land) break; if (x < t.box[0] || x >= t.box[2] || z < t.box[1] || z >= t.box[3]) continue; for (const p of t.earth) if (inPoly(p.rings, x, z)) { land = true; break; } }
-    const ds = D2(sh, x, z), inB = bs.some(p => inPoly(p.rings, x, z)), db = D2(be, x, z);
+    const ds = toShore(x, z), inB = bs.some(p => inPoly(p.rings, x, z)), db = toEdge(x, z);
     let h; if (land) { const slope = Math.min(.5, WATER_Y - .15 + ds * .062 - Math.max(0, ds - 34) * .012), b = inB ? smooth(0, 9, Math.max(0, Math.min(db, 40)) + 0) : 0; h = inB ? (ds < 30 ? slope * Math.max(b, smooth(40, 14, ds)) : slope * b) : 0; if (inB) any = true; }
     else h = WATER_Y - .15 - Math.min(4.5, ds * .055);
     H[j * n + i] = h;
@@ -444,7 +452,7 @@ const MAIN = new Set(['trunk', 'primary', 'secondary', 'tertiary']);
 export function guessSignals(solved) { const out = []; for (const J of solved.joints) { const n = new Set(); let dx = 0, dz = 0; for (const [r, k, d] of J.arms) if (MAIN.has(r.kind) && !r.link) { n.add(r.name || r.kind); const x = r.pts[2 * (k + d)] - J.x, z = r.pts[2 * (k + d) + 1] - J.z, l = Math.hypot(x, z) || 1; dx = Math.max(dx, Math.abs(x / l)); dz = Math.max(dz, Math.abs(z / l)); } if (n.size > 1 && dx > .4 && dz > .4) out.push({ x: J.x, z: J.z }); } return out; }
 /** Loads tiles and derives cells. `read(path)` returns an ArrayBuffer (core/load.js loadBin by default). */
 export class WorldData {
-  constructor({ read, keep = 24, run, tile } = {}) { this.src = tile; this.run = run || drain; this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
+  constructor({ read, keep = 24, solved = 6, run, tile } = {}) { this.solved = solved; this.src = tile; this.run = run || drain; this.read = read; this.raw = new Map(); this.done = new Map(); this.keep = keep; this.phys = new PhysIndex(); this.loading = new Map(); }
   get colliders() { return this.phys.colliders; } get water() { return this.phys.water; } get ground() { return this.phys.ground; }
   async init() { if (this.src) return this; if (!this.read) { const m = await import('../../../core/load.js'); this.read = m.loadBin; } if (!this.index) { const m = await import('../../../core/load.js'); try { this.index = new Set((await m.loadJSON('tiles/index.json')).tiles); } catch { this.index = null; } } return this; }
   async rawTile(tx, ty) {
@@ -459,7 +467,7 @@ export class WorldData {
       const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around }; if (hooks.terrain) { const a = around[0].box, b = around[8].box; await hooks.terrain.load([a[0], a[1], b[2], b[3]]); }
       T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); if (T.tile.live) T.signals = guessSignals(T.solved); T.parapets = await this.run(buildParapetsG(T.solved)); return T;
     })();
-    p.catch(() => this.done.delete(k)); this.done.set(k, p); if (this.done.size > 6) this.done.delete(this.done.keys().next().value); return p;
+    p.catch(() => this.done.delete(k)); this.done.set(k, p); if (this.done.size > this.solved) this.done.delete(this.done.keys().next().value); return p;
   }
   async cell(cx, cy) { const T = await this.tile(cx >> 3, cy >> 3); return buildCellPhys(cx, cy, T); }
   /** Make physics available within r metres of a point. */

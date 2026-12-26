@@ -9,18 +9,21 @@ const SHADED_ROAD = [.165, .16, .153], SHADED_SOIL = [.20, .19, .165], UNDER_TRE
 const pct = (a, p) => { if (!a.length) return 0; a.sort((x, y) => x - y); return a[Math.min(a.length - 1, a.length * p | 0)]; };
 
 /** How this photo was exposed, read off things whose real colour is known: worn streets are grey, the brightest roofs are white, the deepest shade is black.
- *  rgb: linear, 3 per pixel; mask: classes -> { dark: [r,g,b], gain: [r,g,b], ref, g } */
-export function calibrate(rgb, mask) {
+ *  rgb: linear, 3 per pixel; mask: classes, lawn: 1 where the map says grass -> { dark: [r,g,b], gain: [r,g,b], ref, g, lush } */
+const whole = g => { let r; while (!(r = g.next()).done); return r.value; };
+export const calibrate = (...a) => whole(calibrateG(...a));
+export function* calibrateG(rgb, mask, lawn = null) {
   const n = mask.length, st = Math.max(1, n / 60000 | 0), Y = [], roads = [], roofs = []; for (let i = 0; i < n; i += st) if (mask[i] !== WATER) Y.push(rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2]);
-  const lo = pct(Y, .006), dark = [0, 0, 0]; let k = 0; for (let i = 0; i < n; i += st) if (mask[i] !== WATER && rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2] <= lo) { for (let c = 0; c < 3; c++) dark[c] += rgb[3 * i + c]; k++; } for (let c = 0; c < 3; c++) dark[c] = k ? Math.min(.12, dark[c] / k * .9) : 0;
-  const lum = i => .2126 * (rgb[3 * i] - dark[0]) + .7152 * (rgb[3 * i + 1] - dark[1]) + .0722 * (rgb[3 * i + 2] - dark[2]);
+  yield; const lo = pct(Y, .006), dark = [0, 0, 0]; let k = 0; for (let i = 0; i < n; i += st) if (mask[i] !== WATER && rgb[3 * i] + rgb[3 * i + 1] + rgb[3 * i + 2] <= lo) { for (let c = 0; c < 3; c++) dark[c] += rgb[3 * i + c]; k++; } for (let c = 0; c < 3; c++) dark[c] = k ? Math.min(.12, dark[c] / k * .9) : 0;
+  yield; const lum = i => .2126 * (rgb[3 * i] - dark[0]) + .7152 * (rgb[3 * i + 1] - dark[1]) + .0722 * (rgb[3 * i + 2] - dark[2]);
   for (let i = 0; i < n; i += st) { if (mask[i] === ROAD) roads.push([lum(i), i]); else if (mask[i] === ROOF) roofs.push(lum(i)); }
   let all = roads.length > 150 ? roads : null; if (!all) { all = []; for (let i = 0; i < n; i += st) if (mask[i] !== WATER) all.push([lum(i), i]); }
-  all.sort((a, b) => a[0] - b[0]); const p80 = all[all.length * .8 | 0]?.[0] || .2, sun = all.filter(q => q[0] > p80 * .45), gain = [1, 1, 1]; let ref = Math.max(sun[sun.length >> 1]?.[0] || .2, .02);
+  yield; all.sort((a, b) => a[0] - b[0]); yield; const p80 = all[all.length * .8 | 0]?.[0] || .2, sun = all.filter(q => q[0] > p80 * .45), gain = [1, 1, 1]; let ref = Math.max(sun[sun.length >> 1]?.[0] || .2, .02);
   if (all === roads) { const m = [0, 0, 0]; let w = 0; for (const [l, i] of sun) { const r = rgb[3 * i] - dark[0], g = rgb[3 * i + 1] - dark[1], b = rgb[3 * i + 2] - dark[2]; if (g > r * 1.12 && g > b * 1.12 || l > ref * 2) continue; m[0] += r / l; m[1] += g / l; m[2] += b / l; w++; } if (w > 40) for (let c = 0; c < 3; c++) gain[c] = clamp((WARM[c] / (m[c] / w)) ** .85, .72, 1.45); }
-  const top = Math.max(roofs.length > 300 ? pct(roofs, .97) : pct(all.map(q => q[0]), .985), ref * 1.3), g = 1.45, road = clamp(WHITE_ROOF * (ref / top) ** g, .13, .27); let L = 0; const lawn = [0, 0, 0]; // pale concrete streets stay paler than asphalt
-  for (let i = 0; i < n; i += st) if (mask[i] === OPEN) { const r = Math.max(0, rgb[3 * i] - dark[0]) * gain[0], q = Math.max(0, rgb[3 * i + 1] - dark[1]) * gain[1], b = Math.max(0, rgb[3 * i + 2] - dark[2]) * gain[2], y = .2126 * r + .7152 * q + .0722 * b, v = leaf(r, q, b); if (y < ref * .25 || v < .6) continue; L++; lawn[0] += r / y; lawn[1] += q / y; lawn[2] += b / y; }
-  const under = UNDER_TREE.map((v, c) => L > 60 ? v * .4 + .6 * .13 * lawn[c] / L : v); return { dark, gain, ref, g, road, under };
+  yield; const top = Math.max(roofs.length > 300 ? pct(roofs, .97) : pct(all.map(q => q[0]), .985), ref * 1.3), g = 1.45, road = clamp(WHITE_ROOF * (ref / top) ** g, .13, .27); yield; let L = 0, open = 0, leafy = 0, grass = 0, green = 0; const turf = [0, 0, 0]; // pale concrete streets stay paler than asphalt
+  for (let i = 0; i < n; i += st) if (mask[i] === OPEN) { const r = Math.max(0, rgb[3 * i] - dark[0]) * gain[0], q = Math.max(0, rgb[3 * i + 1] - dark[1]) * gain[1], b = Math.max(0, rgb[3 * i + 2] - dark[2]) * gain[2], y = .2126 * r + .7152 * q + .0722 * b, v = leaf(r, q, b); if (y > ref * .1) { open++; leafy += v; if (lawn?.[i]) { grass++; green += v; } } if (y < ref * .25 || v < .6) continue; L++; turf[0] += r / y; turf[1] += q / y; turf[2] += b / y; }
+  const under = UNDER_TREE.map((v, c) => L > 60 ? v * .4 + .6 * .13 * turf[c] / L : v);
+  /* how green this country is: half of all open ground in Chicago or Atlanta, a tenth in Phoenix. Only where things grow may a brown lawn be the photo's season */ const lush = Math.max(step(.22, .42, leafy / (open + 1)), grass > open * .03 ? step(.22, .42, green / grass) : 0); return { dark, gain, ref, g, road, under, lush };
 }
 /** Photo colours -> albedo, in place. */
 export function correct(rgb, K) {
@@ -42,19 +45,26 @@ export function fill(c, w, W, H) {
 /** 0..1: how leafy a colour is */
 export const leaf = (r, g, b) => step(.352, .385, g / (r + g + b + 1e-6)) * step(.9, 1.02, g / (r + 1e-6));
 
+/** Mapped grass as in summer, like the trees and fields around it: photos are often taken in spring or after a dry month. Light and dark, fresh and dry stay
+ *  apart, within what a mown lawn can look like; bare earth and paving stay as they are. */
+export function summer(r, g, b, lush = 1) {
+  const y = .2126 * r + .7152 * g + .0722 * b, a = r / (g + 1e-6), u = b / (g + 1e-6), w = lush * (1 - step(1.1, 1.24, a)) * (1 - step(.74, .9, u)) * step(.01, .04, y); if (w <= 0) return [r, g, b];
+  const A = .65 + .19 * clamp((a - .68) / .42, 0, 1), B = .36 + .12 * clamp((u - .4) / .4, 0, 1), q = clamp(.155 * (y / .148) ** .6, .105, .21) / (.2126 * A + .7152 + .0722 * B); return [r + (A * q - r) * w, g + (q - g) * w, b + (B * q - b) * w];
+}
 /** Window of albedo + classes -> ground colour of its inner part. win: { W, H, rgb, mask, m: margin, n: inner size }; trust 0..1 -> Uint8Array n*n*4 */
-export function groundTint({ W, H, rgb, mask, m, n }, trust = 1, under = UNDER_TREE) {
+export const groundTint = (...a) => whole(groundTintG(...a));
+export function* groundTintG({ W, H, rgb, mask, lawn, m, n }, trust = 1, under = UNDER_TREE, lush = 0) {
   const N = W * H, wg = new Float32Array(N), wr = new Float32Array(N), c = new Float32Array(rgb), next = (p, i, j, k) => i && mask[p - 1] === k || i < W - 1 && mask[p + 1] === k || j && mask[p - W] === k || j < H - 1 && mask[p + W] === k;
   for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
-    const p = j * W + i, k = mask[p]; if (k === ROOF || k === WATER) continue; const r = rgb[3 * p], g = rgb[3 * p + 1], b = rgb[3 * p + 2], y = .2126 * r + .7152 * g + .0722 * b, gr = leaf(r, g, b); let v = 1;
+    if (!i && !(j & 31)) yield; const p = j * W + i, k = mask[p]; if (k === ROOF || k === WATER) continue; const r = rgb[3 * p], g = rgb[3 * p + 1], b = rgb[3 * p + 2], y = .2126 * r + .7152 * g + .0722 * b, gr = leaf(r, g, b); let v = 1;
     const shade = (1 - step(.04, .10, y)) * (1 - gr); if (shade > .05) { const T = k === ROAD ? SHADED_ROAD : SHADED_SOIL, s = (1 + shade * 2.2) * .4; for (let q = 0; q < 3; q++) c[3 * p + q] += (rgb[3 * p + q] * s + T[q] * .6 - c[3 * p + q]) * shade; v *= 1 - .95 * shade; } // in the shade one sees little: mostly what such ground usually is
     const crown = gr && gr * (1 - step(.10, .20, y)) * step(.09, .24, rough(rgb, W, H, i, j)); if (crown > .05) { for (let q = 0; q < 3; q++) c[3 * p + q] += (under[q] - c[3 * p + q]) * crown * .85; v *= 1 - .8 * crown; }
     if (gr > .3 && y < .10) { const s = 1 + gr * (Math.sqrt(.11 / Math.max(y, .02)) - 1); c[3 * p] *= s; c[3 * p + 1] *= s; c[3 * p + 2] *= s; } // grass is never that dark: exposure
     if (k === ROAD) { wr[p] = v * (1 - gr) * (1 - step(.7, 1.6, Math.max(r, g, b) / (Math.min(r, g, b) + .02) - 1)); continue; } // no road is bright red: a car
     if (next(p, i, j, ROOF)) v *= .25; else if (next(p, i, j, ROAD)) v *= .1; else if (i > 1 && mask[p - 2] === ROAD || i < W - 2 && mask[p + 2] === ROAD || j > 1 && mask[p - 2 * W] === ROAD || j < H - 2 && mask[p + 2 * W] === ROAD) v *= .3 + .7 * gr; wg[p] = v; // beside a wall the pixel holds some roof, beside a road its kerb
   }
-  const G = settle(c, wg, W, H, .55), R = settle(c, wr, W, H, .3), o = new Uint8Array(n * n * 4), sg = spread(wg, W, H, 6), sr = spread(wr, W, H, 6);
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const p = (j + m) * W + i + m, q = (j * n + i) * 4, road = mask[p] === ROAD, S = road ? R : G, y = .2126 * S[3 * p] + .7152 * S[3 * p + 1] + .0722 * S[3 * p + 2], e = y > .3 ? (.3 + (y - .3) * .3) / y : 1; /* gravel and concrete in the sun burn out in a photo */ o[q] = srgb8(S[3 * p] * e); o[q + 1] = srgb8(S[3 * p + 1] * e); o[q + 2] = srgb8(S[3 * p + 2] * e); o[q + 3] = 255 * trust * step(.01, .14, (road ? sr : sg)[p]); }
+  yield; const G = yield* settle(c, wg, W, H, .55); yield; const R = yield* settle(c, wr, W, H, .3); yield; const o = new Uint8Array(n * n * 4), sg = spread(wg, W, H, 6), sr = spread(wr, W, H, 6);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const p = (j + m) * W + i + m, q = (j * n + i) * 4, road = mask[p] === ROAD, S = road ? R : G, y = .2126 * S[3 * p] + .7152 * S[3 * p + 1] + .0722 * S[3 * p + 2], e = y > .3 ? (.3 + (y - .3) * .3) / y : 1; /* gravel and concrete in the sun burn out in a photo */ let r = S[3 * p] * e, g = S[3 * p + 1] * e, b = S[3 * p + 2] * e; if (lush > 0 && lawn?.[p] && !road) [r, g, b] = summer(r, g, b, lush); o[q] = srgb8(r); o[q + 1] = srgb8(g); o[q + 2] = srgb8(b); o[q + 3] = 255 * trust * step(.01, .14, (road ? sr : sg)[p]); }
   return o;
 }
 /** How uneven the brightness is around a pixel: tree crowns are, lawns are not. */
@@ -68,10 +78,10 @@ export function crowns({ W, H, rgb, mask }, m) {
   return out;
 }
 /** Two passes: what differs a lot from the colour around it (a car, a painted line, a van's roof) loses its weight in the second. Lawns next to paving stay. */
-function settle(c, w, W, H, tol) {
-  const S = blur(fill(c, w, W, H), W, H, 4), v = w.slice();
+function* settle(c, w, W, H, tol) {
+  const f = fill(c, w, W, H); yield; const S = blur(f, W, H, 4), v = w.slice(); yield;
   for (let p = 0; p < v.length; p++) if (v[p] > 0) { const a = c[3 * p], b = c[3 * p + 1], d = c[3 * p + 2], A = S[3 * p], B = S[3 * p + 1], C = S[3 * p + 2], e = Math.abs(Math.log((a + b + d + .02) / (A + B + C + .02))), sat = Math.max(a, b, d) / (Math.min(a, b, d) + .02) - Math.max(A, B, C) / (Math.min(A, B, C) + .02); v[p] *= 1 - (1 - leaf(a, b, d)) * .95 * Math.max(step(tol * .6, tol * 1.5, e), step(.8, 1.8, sat)); }
-  return blur(fill(c, v, W, H), W, H, 1);
+  yield; const e = fill(c, v, W, H); yield; return blur(e, W, H, 1);
 }
 function blur(a, W, H, r) { // box, both ways, 3 channels
   const n = 2 * r + 1, t = new Float32Array(a.length), o = new Float32Array(a.length);

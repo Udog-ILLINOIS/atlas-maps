@@ -116,7 +116,11 @@ bool leafCut(int f,vec2 u,float px){ if(f==3){ float a=abs(u.x-.5)*2.; float r=f
 const FS = CUT + /* glsl */`
 in vec2 vUV; flat in int vFl; in vec3 vP,vN,vC; flat in float vSt,vSd;
 void main(){
-  if(vP.y<uClipY||leafCut(vFl,vUV,fwidth(vUV.y)*8.)) discard; vec3 N=normalize(vN),P=vP,V=normalize(uEye-P); bool leaf=vFl==3||vFl==4; if(!leaf&&!gl_FrontFacing) N=-N; vec3 c=vC; float on=lampOn(),iE=1./uExposure;
+
+#ifdef CUT
+  if(leafCut(vFl,vUV,fwidth(vUV.y)*8.)) discard;
+#endif
+  vec3 N=normalize(vN),P=vP,V=normalize(uEye-P); bool leaf=vFl==3||vFl==4; if(!leaf&&!gl_FrontFacing) N=-N; vec3 c=vC; float on=lampOn(),iE=1./uExposure;
   if(vFl==2){ put(fogIt(c*(mix(.35,5.5,on))*mix(1.,iE,on)+c*uAmbSky*.4,P),1.); return; }
   if(vFl>=5&&vFl<=7){ bool a=int(vSt+.5)==vFl-5; float r=smoothstep(1.,.4,length(vUV-.5)); put(fogIt(a?c*c*iE*7.:c*.035*uAmbSky,P),1.); return; }
   float sh=shadow(P,leaf?uSunDir*2.:N)*cloudShade(P);
@@ -129,8 +133,8 @@ void main(){
 const SIGS = [P.SIGNAL, P.SIGNAL_POST, P.SIGNAL_ARM], isSig = k => SIGS.includes(k);
 export class PropField {
   constructor(scene, q, shadowScene) {
-    this.shadowScene = shadowScene; this.q = q; this.mat = material('prop', VS, FS, { side: THREE.DoubleSide, defines: { SH_TAPS: Math.min(q.taps, 4) } }); this.dep = depthMaterial('prop', VS, { fs: CUT + 'in vec2 vUV;flat in int vFl;void main(){if(leafCut(vFl,vUV,0.))discard;o=vec4(1.);}', side: THREE.DoubleSide });
-    this.group = new THREE.Group(); scene.add(this.group); this.types = []; const add = (kind, tree, build, dist, cast) => { const g = build(new Kit()).geometry(), cap = 64, t = { kind, tree, dist, cast, cap: 0, n: 0, g }; this.grow(t, cap); t.mesh = new THREE.Mesh(g, this.mat); t.mesh.frustumCulled = false; t.mesh.matrixAutoUpdate = false; t.mesh.userData = { cast, depth: this.dep }; t.mesh.name = tree ? 'trees' : 'props'; t.mesh.visible = false; this.group.add(t.mesh); this.types.push(t); if (cast && shadowScene) { t.sh = new THREE.Mesh(g, this.dep); t.sh.frustumCulled = false; t.sh.matrixAutoUpdate = false; t.sh.visible = false; t.sh.name = t.mesh.name; shadowScene.add(t.sh); } return t; };
+    this.shadowScene = shadowScene; this.q = q; const side = THREE.DoubleSide; this.mat = material('prop', VS, FS, { side }); this.leaf = material('leaf', VS, FS, { side, defines: { CUT: 1 } }); /* only leaves have holes */ this.dep = depthMaterial('prop', VS, { side }); this.depLeaf = depthMaterial('leaf', VS, { fs: CUT + 'in vec2 vUV;flat in int vFl;void main(){if(leafCut(vFl,vUV,0.))discard;o=vec4(1.);}', side });
+    this.group = new THREE.Group(); scene.add(this.group); this.types = []; const add = (kind, tree, build, dist, cast) => { const g = build(new Kit()).geometry(), cap = 64, t = { kind, tree, dist, cast, cap: 0, n: 0, g }; this.grow(t, cap); const cut = tree || kind === P.PLANTER, dep = cut ? this.depLeaf : this.dep; t.mesh = new THREE.Mesh(g, cut ? this.leaf : this.mat); t.mesh.frustumCulled = false; t.mesh.matrixAutoUpdate = false; t.mesh.userData = { cast, depth: dep }; t.mesh.name = tree ? 'trees' : 'props'; t.mesh.renderOrder = tree && this.types.length % 3 === 2 ? 16 : 3; /* distant trees after the buildings that hide them */ t.mesh.visible = false; this.group.add(t.mesh); this.types.push(t); if (cast && shadowScene) { t.sh = new THREE.Mesh(g, dep); t.sh.frustumCulled = false; t.sh.matrixAutoUpdate = false; t.sh.visible = false; t.sh.name = t.mesh.name; shadowScene.add(t.sh); } return t; };
     this.tree = TREES.map((l, k) => l.map((f, i) => add(k, true, f, 0, i < 2))); this.prop = {}; for (const k in PROPS) this.prop[k] = add(+k, false, kit => { PROPS[k](kit); return kit; }, 0, ![P.BOLLARD].includes(+k)); this.cells = new Set(); this.sig = new Map();
   }
   grow(t, cap) { t.cap = cap; t.a = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); t.b = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); t.a.setUsage(THREE.DynamicDrawUsage); t.b.setUsage(THREE.DynamicDrawUsage); t.g.setAttribute('iA', t.a); t.g.setAttribute('iB', t.b); }

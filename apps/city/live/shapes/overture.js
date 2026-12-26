@@ -1,12 +1,16 @@
 // Overture Maps buildings (footprints, parts, heights, class, names) streamed from the public PMTiles archive, one z14 tile at a time,
 // as features in the form live/tiles.js already understands. Any failure returns null and the map falls back to its own buildings.
-import { decodeTile } from '../../../../core/mvt.js';
+import { decodeTileG } from '../../../../core/mvt.js';
 import { PMTiles } from './pmtiles.js';
+import { once } from '../cache.js';
+import { slices } from '../budget.js';
+/** whose work this is, see budget.js */
+export const lane = { kind: 'street' };
 
 const HOST = 'https://overturemaps-extras-us-west-2.s3.amazonaws.com', KNOWN = '2026-12-16.0', FLOOR = 3.3;
 export const ATTRIBUTION = '© OpenStreetMap contributors, Overture Maps Foundation (ODbL)';
 const wait = (p, ms) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(new Error('timeout')), ms); })]).finally(() => clearTimeout(t)); };
-const range = async (url, o, l) => { const r = await fetch(url, { headers: { Range: `bytes=${o}-${o + l - 1}` }, credentials: 'omit', signal: AbortSignal.timeout(40000) }); if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status); if (r.status === 200 && +r.headers.get('content-length') > l * 4) { r.body?.cancel(); throw new Error('no range support'); } return new Uint8Array(await r.arrayBuffer()); };
+const range = (url, o, l) => once(`range|${url}|${o}|${l}`, () => fetchRange(url, o, l)), fetchRange = async (url, o, l) => { const r = await fetch(url, { headers: { Range: `bytes=${o}-${o + l - 1}` }, credentials: 'omit', signal: AbortSignal.timeout(40000) }); if (r.status !== 206 && r.status !== 200) throw new Error('HTTP ' + r.status); if (r.status === 200 && +r.headers.get('content-length') > l * 4) { r.body?.cancel(); throw new Error('no range support'); } return new Uint8Array(await r.arrayBuffer()); };
 
 /** Releases live about 60 days, so the newest is looked up in the bucket's own listing; the date we know is only the second choice. */
 export async function release(getText = async u => (await fetch(u, { credentials: 'omit' })).text()) {
@@ -22,7 +26,8 @@ export const archive = () => open();
 
 const num = v => v === undefined || v === null || v === '' || !isFinite(+v) ? undefined : +v, hex = s => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s) ? s : typeof s === 'string' && /^#[0-9a-f]{3}$/i.test(s) ? '#' + [...s.slice(1)].map(c => c + c).join('') : undefined;
 /** Decoded archive tile -> [{ type: 3, geom, props: { render_height, render_min_height, colour, hide_3d, o } }], geometry in 0..4096. */
-export function features(L) {
+export const features = L => { const g = featuresG(L); let r; while (!(r = g.next()).done); return r.value; };
+export function* featuresG(L) {
   const out = [], B = L.building?.features || [], P = L.building_part?.features || [], k = 4096 / (L.building?.extent || L.building_part?.extent || 4096), ps = new Map();
   for (const f of P) { if (f.type !== 3 || f.props.is_underground) continue; const c = ps.get(f.props.building_id); if (c) c.push(f); else ps.set(f.props.building_id, [f]); }
   const area = g => { let s = 0; for (const r of g) { let a = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) a += r[j] * r[i + 1] - r[i] * r[j + 1]; s += a / 2; } return Math.abs(s); };
@@ -34,7 +39,7 @@ export function features(L) {
     const props = { o: { uid: p.id, parent: q?.id, bid: q?.id || p.id, name: p['@name'] || q?.['@name'] || '', class: p.class || q?.class || '', subtype: p.subtype || q?.subtype || '', floors: fl, h: h0, mapH: h !== undefined, src: p['@height_source'], roof: p.roof_shape ? { shape: p.roof_shape, h: num(p.roof_height), dir: num(p.roof_direction), across: p.roof_orientation === 'across', colour: hex(p.roof_color), material: p.roof_material } : p.roof_color ? { colour: hex(p.roof_color), material: p.roof_material } : null, material: p.facade_material || q?.facade_material } };
     const c = hex(p.facade_color) || hex(q?.facade_color); if (c) props.colour = c; if (h !== undefined) props.render_height = h; if (mh) props.render_min_height = Math.min(mh, h ?? 1e9); if (hide) props.hide_3d = true; return { type: 3, geom: g, props };
   };
-  for (const f of B) {
+  let step = 0; for (const f of B) { if (!(++step & 31)) yield;
     if (f.type !== 3 || f.props.is_underground) continue; const parts = ps.get(f.props.id); let hide = false;
     // parts replace the whole when they stand on the ground and cover it; loose parts (a scoreboard on a stand) are added to it
     if (parts) { let low = 0, all = 0; const A = area(f.geom); for (const p of parts) { const a = area(p.geom); all += a; if (bottom(p) < 5) low += a; } hide = low > A * .7 || low > A * .35 && all > A * .9; if (hide) { const top = Math.max(...parts.map(p => num(p.props.height) ?? 0)); for (const p of parts) if (num(p.props.height) === undefined && !num(p.props.num_floors) && !top && num(f.props.height)) p.props.height = f.props.height; } for (const p of parts) if (hide || num(p.props.height) || num(p.props.num_floors)) { const o = conv(p, f), m = bottom(p); if (m > 2) rest(p, m, parts, hide ? null : f, o.props); out.push(o); } }
@@ -48,16 +53,18 @@ export const retry = { waits: [500, 3000, 8000, 20000, 45000] }; // ms before ea
 const pause = ms => new Promise(r => { setTimeout(r, ms).unref?.(); });
 /** One tile until it is here; `fail` hears about every failed try. */
 async function load(x, y, fail) {
-  for (let i = 0; ; i++) try { const a = await open(), u = await a.tile(14, x, y); return u ? features(decodeTile(u)) : []; } catch (e) { fail(i); if (i >= retry.waits.length) throw e; await pause(retry.waits[i]); }
+  for (let i = 0; ; i++) try { const a = await open(), u = await a.tile(14, x, y); if (!u) return []; const L = await slices(lane.kind, decodeTileG(u)); return await slices(lane.kind, featuresG(L)); } catch (e) { fail(i); if (i >= retry.waits.length) throw e; await pause(retry.waits[i]); }
 }
+/** Tiles that came in time are read once and then live on as the world's own objects: only the newest stays here as well (3 MB each). */
+const trim = () => { const l = [...memo].filter(([, e]) => e.here && !e.given); for (const [k] of l.slice(0, -1)) memo.delete(k); };
 /** Buildings of one z14 tile, or null when there are none or the archive does not answer within ms. Never throws. A slow tile is still fetched: see late(). */
 export function overtureTile(x, y, ms = 12000) {
   const k = x + '/' + y; let e = memo.get(k);
   if (!e) {
     e = { given: false, late: null }; stats.asked++; let no; const bad = new Promise((_, n) => { no = n; }); bad.catch(() => {});
     // two failures in a row: the world is drawn without, now
-    const all = load(x, y, i => { if (i >= 1) { dead = Date.now() + 20000; no(new Error('unreachable')); } }), keep = () => { memo.delete(k); memo.set(k, e); if (memo.size > 24) memo.delete(memo.keys().next().value); };
-    const got = all.then(f => { dead = 0; e.here = true; e.p = Promise.resolve(f.length ? f : null); if (e.given) { stats.late++; keep(); } return f; });
+    const all = load(x, y, i => { if (i >= 1) { dead = Date.now() + 20000; no(new Error('unreachable')); } }), keep = () => { memo.delete(k); memo.set(k, e); if (memo.size > 24) memo.delete(memo.keys().next().value); trim(); };
+    const got = all.then(f => { dead = 0; e.here = true; if (!e.given) setTimeout(trim, 0); e.p = Promise.resolve(f.length ? f : null); if (e.given) { stats.late++; keep(); } return f; });
     e.late = got.then(f => e.given && f.length > 0, () => { if (e.given) stats.lost++; if (memo.get(k) === e) memo.delete(k); return false; });
     e.p = wait(Promise.race([got, bad]), dead > Date.now() ? Math.min(ms, 1500) : ms).then(f => f.length ? f : null, () => { e.given = true; stats.fallback++; return null; });
     keep();

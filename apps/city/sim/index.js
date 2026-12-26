@@ -25,7 +25,7 @@ const NOINPUT = {};
 export class Sim {
   constructor({ graph, colliders, water, ground, seed = 1, difficulty = 'normal', start = 'marisol', at = null, story = true, live = graph.live === true, time = 9.5 * 3600, month = 5, lat = LAT0 }) {
     this.live = live; if (live) story = false;
-    this.rng = new RNG(seed); this.seed = seed; this.t = 0; this.tick = 0; this.nextId = 1; this.god = false; this.quiet = false; this.warp = 0; this.playerVehicle = null; this.lastCar = null; this.night = false; this.profile = false; this.prof = {}; this.noPatrol = false; this.roadUsers = []; this._waitGround = 0;
+    this.rng = new RNG(seed); this.seed = seed; this.t = 0; this.tick = 0; this.nextId = 1; this.god = false; this.quiet = false; this.warp = 0; this.playerVehicle = null; this.lastCar = null; this.night = false; this.profile = false; this.load = 1; this.prof = {}; this.noPatrol = false; this.roadUsers = []; this._waitGround = 0;
     this.state = { t: 0, time, day: 1, weather: 'clear', wet: 0, difficulty, player: null, protagonists: [], vehicles: [], peds: [], projectiles: [], pickups: [], heli: null, blocks: [], signals: [], wanted: { stars: 0, state: 'clear', style: 'none', heat: 0, searchArea: null, timer: 0, timerMax: 0, hidden: true, outside: false, arrest: 0, known: { face: false, outfit: false, vehicle: false, weapon: false, partner: false, cctv: false }, knownVehicle: null, knownOutfit: null, zones: [] }, prompt: null, mission: null, jobs: [], blips: [], stores: [], shop: null, feed: [], stats: { crimes: 0, cash: 0, distance: 0, cars: 0, shots: 0, hits: 0, kills: 0, busted: 0, wasted: 0, missions: 0, robberies: 0, collectibles: 0, collectiblesTotal: 0, topSpeed: 0, nearMisses: 0, escapes: 0, maxStars: 0 }, fade: 0, flash: 0, cam: null, events: [] };
     this.street = new StreetLife(this); this.garage = new Garage(this); this.garage.sync(); this.sky = live ? new Weather(this, { lat, month }) : null; this.stats = this.state.stats; this.setDifficulty(difficulty);
     this.env = new Env(this, { colliders, water, ground }); this.net = new RoadNet(graph, this.env.ground); this.vehicles = new VehicleSys(this); this.vehicles.types = TYPES; this.traffic = new Traffic(this); this.peds = new Peds(this); this.phone = new Phone(this); this.player = new Player(this); this.police = new Police(this); this.places = new Places(this); this.loops = new Loops(this, story);
@@ -46,6 +46,8 @@ export class Sim {
     this.net.grow(D); T.cx = P.cx = 1e9; this.places._flat?.clear(); for (const p of P.list) if (p._re) { p._re = false; if (p._st === 'walk' || p._st === 'wait' || p._st === 'link' || p._st === 'cross' || p._st === 'join') P.toWalk(p); }
     for (const q of this.places.all) if (D.has(q.edge)) { const s = this.places.kerb(q.x, q.z, 5, 140); if (s) q.edge = s.edge; } this.state.signals.length = 0; T.refreshEdges(pl.x, pl.z); this.setPlaces(null); this.grown = (this.grown ?? 0) + 1; return moved;
   }
+  /** How much of a crowd to keep, 0..1 (1: everything). Less means fewer cars, people and parked cars, and rarer updates for those far off or out of sight. Any time; it takes effect where nobody looks. */
+  setLoad(x) { this.load = clamp(+x || 0, 0, 1); }
   setDifficulty(d) { this.diff = DIFF[d] ?? DIFF.normal; this.state.difficulty = d in DIFF ? d : 'normal'; }
   emit(type, data) { const E = this.state.events; if (E.length >= 256) E.splice(0, 64); const e = data ?? {}; e.type = type; e.t = this.t; E.push(e); }
   drainEvents() { const e = this.state.events.slice(); this.state.events.length = 0; return e; }
@@ -94,7 +96,8 @@ export class Sim {
     this.police.step(dt, input); if (P) lap('police');
     const L = this.vehicles.loose; for (let i = 0; i < L.length; i++) this.vehicles.step(L[i], dt); if (P) lap('vehiclePhysics'); this.vehicles.contacts(); if (P) lap('vehicleContacts');
     this.peds.step(dt); this.peds.contacts(); if (P) lap('peds');
-    if (this.tick % 10 === 0 || this.warp) { if (this.warp) this.peds.hash.build(S.peds); if (this.traffic.enabled !== false) this.traffic.populate(p.x, p.z); if (this.peds.enabled !== false) this.peds.populate(p.x, p.z); this.cleanup(); this.net.repair(60); if (this.warp) this.warp--; } if (P) lap('population');
+    if (!this.warp) { const k = this.tick % 10; this.env.warm(p.x, p.z); if (this.traffic.enabled !== false) this.traffic.tend(p.x, p.z, k); if (this.peds.enabled !== false) this.peds.tend(p.x, p.z, k); if (k === 3) this.cleanup(); this.net.repair(6); }
+    else { this.peds.hash.build(S.peds); if (this.traffic.enabled !== false) this.traffic.populate(p.x, p.z); if (this.peds.enabled !== false) this.peds.populate(p.x, p.z); this.cleanup(); this.net.repair(60); this.warp--; } if (P) lap('population');
     this.loops.step(dt, input); this.street.step(dt); this.phone.step(dt); const J = S.projectiles; for (let i = J.length - 1; i >= 0; i--) if ((J[i].life -= dt) <= 0) { J[i] = J[J.length - 1]; J.length--; } if (P) lap('loops');
   }
   cleanup() { // abandoned and wrecked cars go when nobody looks

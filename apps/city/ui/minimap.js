@@ -8,6 +8,12 @@ export function arrowPath(g, q) { g.beginPath(); g.moveTo(0, -q * 1.15); g.lineT
 export class Minimap {
   constructor(canvas) { this.cv = canvas; this.g = canvas.getContext('2d'); this.scale = 0.6; this.ms = 0; }
   resize() { const r = this.cv.getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); const w = Math.round(r.width * d), h = Math.round(r.height * d); if (w && (this.cv.width !== w || this.cv.height !== h)) { this.cv.width = w; this.cv.height = h; } this.d = d; }
+  /** Draws only if the picture would differ: moved 15 cm, turned a third of a degree, or something on it changed. */
+  show(s, dt) {
+    const q = v => Math.round(v * 6.7), a = s.area, z = s.zones || [], small = this.cv.width / (this.d || 1) < 170 ? 0.72 : 1, want = (s.inCar ? 0.62 - Math.min(1, s.speed / 40) * 0.3 : 0.95) * small; let k = `${q(s.x)},${q(s.z)},${Math.round(s.yaw * 180)},${Math.round(s.heading * 180)},${this.cv.width},${this.cv.height},${+!!s.hidden}${+!!s.seen}${+!!settings.colourSafe}`;
+    if (a) k += `;${q(a.x)},${q(a.z)},${q(a.r)}${s.seen ? Math.round(s.pulse * 8) : ''}`; for (const o of z) k += `;${q(o.x)},${q(o.z)},${q(o.r)}`; for (const b of s.blips || []) k += `|${q(b.x)},${q(b.z)}${b.icon || ''}${b.kind || ''}`;
+    if (k === this.key && s.nav?.route === this.route && !this.missing && Math.abs(want - this.scale) < 0.004) { this.kept = (this.kept || 0) + 1; return; } this.key = k; this.route = s.nav?.route; this.draws = (this.draws || 0) + 1; this.draw(s, dt);
+  }
   // s: {x,z,yaw,heading,speed,inCar,nav,area:{x,z,r},zones,blips,seen,hidden,pulse}
   draw(s, dt) {
     const t0 = performance.now(), g = this.g, W = this.cv.width, H = this.cv.height, d = this.d || 1; if (!W) return;

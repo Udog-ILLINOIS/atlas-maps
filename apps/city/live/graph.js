@@ -3,6 +3,7 @@
 //   LiveGraph  raw -> the R.graph shape of core/router.js, and GROWS (in the worker; the page adopts a snapshot of it): a road that is already there keeps its number, so cars,
 //              police and missions on it never notice. Only the far rim changes. grow() says what did, RoadNet.grow() follows.
 // The origin of the local frame (core/geo.js setOrigin) must be set, to the same value, in both places before anything is built.
+import { mapTile } from './cache.js';
 import { decodeTile } from '../../../core/mvt.js';
 import { toLocal, fromLocal, setOrigin, LON0, LAT0 } from '../../../core/geo.js';
 import { C, CLASSES, FLAG } from '../../../core/roadgraph.js';
@@ -150,7 +151,7 @@ export class LiveGraph {
     this.tiles = R.tiles; this.pois = R.pois; this.version++; this.count = A; return { dirty, dead, first, kept: A - (dirty.size - dead.size), ms: performance.now() - t0 };
   }
 }
-const fetchTile = (tpl) => async (z, x, y) => { let err; for (let i = 0; i < 4; i++) { try { const r = await fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { credentials: 'omit' }); if (r.status === 404 || r.status === 204) return null; if (r.ok) return await r.arrayBuffer(); err = new Error('HTTP ' + r.status); } catch (e) { err = e; } await new Promise((r) => setTimeout(r, 300 << i)); } throw err; };
+const fetchTile = (tpl) => async (z, x, y) => { let err; for (let i = 0; i < 4; i++) { try { return await mapTile(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y)); } catch (e) { err = e; } await new Promise((r) => setTimeout(r, 300 << i)); } throw err; };
 /** What the worker answers to (graph-worker.js) and what runs here when there is no worker. */
 export function roadServer(get = null) { let R = get && new Roads(get), g = new LiveGraph(); return async (q) => { if (q.origin) { setOrigin(q.origin[0], q.origin[1]); R = new Roads(fetchTile(q.tpl)); g = new LiveGraph(); return null; } g.leftHand = !!q.left; const raw = await R.build(q.tiles), P = g.grow(raw), t0 = performance.now(), S = g.snapshot(P, raw.ms); S.ms = { ...raw.ms, grow: P.ms, pack: performance.now() - t0 }; return S; }; }
 /** The road graph around a place, and the means to keep it around a moving player.

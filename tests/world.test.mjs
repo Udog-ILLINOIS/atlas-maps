@@ -55,3 +55,12 @@ test('no outside connection: the page uses what came with it, says so only where
     await r.p.click('#q'); await r.p.keyboard.type('reykjav'); await r.p.waitForFunction(() => /Reykjav\u00edk/.test(document.querySelector('#sugg').innerText), null, { timeout: 15000 }); assert.deepEqual(r.errors, []);
   } finally { await r.close(); }
 });
+test('at rest nothing runs: no frames, no tile workers; a freeze lowers the detail at once', async () => {
+  const r = await rig({ query: '?at=-87.65,41.95,0,15&govern=1', w: 480, h: 320 }); try {
+    await r.settled(); await r.p.evaluate(() => { const m = __atlas.map; m.opt.rest = 500; m.setLevel(0); m.opt.govern = false; m.rest(); }); await r.settled(); await r.p.waitForTimeout(1500);
+    const a = await r.p.evaluate(async () => { const m = __atlas.map, n = m.stats.frames, o = window.requestAnimationFrame; let asked = 0; window.requestAnimationFrame = f => { asked++; return o.call(window, f); }; await new Promise(k => setTimeout(k, 1500)); window.requestAnimationFrame = o; return { drawn: m.stats.frames - n, asked, workers: m.workers.length, copies: [...m.tiles.values()].filter(t => t.data).length }; }); assert.deepEqual(a, { drawn: 0, asked: 0, workers: 0, copies: 0 });
+    await r.p.evaluate(() => { __atlas.map.cam.zoom = 13; __atlas.map.need = true; }); await r.settled(); assert.ok(await r.p.evaluate(() => __atlas.map.visible.every(q => q.t.gpu)), 'workers come back when tiles are wanted');
+    const l = await r.p.evaluate(() => { const m = __atlas.map, L = [m.level]; m.opt.govern = true; m.fresh = false; const t = performance.now(); m.govern(1300, t); L.push(m.level); m.calm = 0; for (let i = 0; i < 40; i++) m.govern(50, t + 2000 + i * 50); L.push(m.level); m.calm = 0; for (let i = 0; i < 400; i++) m.govern(10, t + 5000 + i * 10); L.push(m.level); const w = m.canvas.width; m.setLevel(0); return [...L, w < m.canvas.width]; }); assert.deepEqual(l, [0, 2, 3, 3, true], 'freeze: two steps; slow: one more; quick again within a minute: stays');
+    assert.deepEqual(r.errors, []);
+  } finally { await r.close(); }
+});

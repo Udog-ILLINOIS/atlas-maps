@@ -5,16 +5,19 @@ import { LiveSource } from '../tiles.js';
 import { cellAt, tileBox, inPoly } from '../../world/worlddata.js';
 import { hooks } from '../hooks.js';
 import { Backoff } from '../backoff.js';
-import { overtureTile, missing } from './overture.js';
+import { overtureTile, missing, lane } from './overture.js'; lane.kind = 'detail';
 import { sources } from './providers.js';
 import { localise, gather, mercBox } from './points.js';
-import { loft } from './loft.js';
+import { loftG } from './loft.js';
 import { drum, roundness } from './drum.js';
 import { seating } from './draw.js';
 import { pack } from './pack.js';
-import { measure } from './measure.js';
+import { measureG } from './measure.js';
 import { Store } from './store.js';
 import { findTrees } from '../ground/trees.js';
+import { heavy, slices, setUrgent } from '../budget.js';
+import { sign } from '../cache.js';
+const post = (m, t) => self.parts.ground ? postMessage({ scan: m }, t || []) : postMessage(m, t || []); // beside the photos in one worker: survey-worker.js
 
 const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 30;
 // two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
@@ -43,35 +46,42 @@ async function run() {
   try { while (true) {
     await calm(); if (!srcAt || Math.hypot(focus.x - srcAt.x, focus.z - srcAt.z) > 900) { const at = { x: focus.x, z: focus.z }, S = await sources(...fromLocal(focus.x, -focus.z)); if (S.failed && !S.length) { if (!src?.length) { stats.why = SILENT; break; } } else { src = S; srcAt = at; stats.source = src.map(s => s.id).join(' '); } }
     if (!src.length) { stats.why = 'no open scan here'; break; } const w = await next(); if (!w) { stats.why = 'done'; break; } if (w === 'budget') { stats.why = w; break; } if (w.later) { stats.why = SILENT; break; }
+    setUrgent(dist(tileBox(17, w.i, w.j), focus.x, focus.z) < (w.p === 1 ? 90 : 30) || stars.has(key(w.i, w.j)) && w.p === 1); // the buildings next to the player and the landmarks make a place: they come even when frames are late
     try { if (!await work(w)) break; delete w.D.fail?.[w.kind + w.p]; } catch (e) { if (e.name === 'AbortError') throw e; const F = w.D.fail ||= {}, k = w.kind + w.p; stats.failed = (stats.failed || 0) + 1; if (e.until) F[k] = { until: e.until, get open() { return Date.now() >= this.until; } }; else (F[k] = F[k]?.fail ? F[k] : new Backoff()).fail(); if (!e.down) console.warn('shapes', e); } // this piece stays wanted and is tried again later; others go on
-  } } catch (e) { if (e.name !== 'AbortError') { stats.why = String(e.message || e); console.warn('shapes', e); } } finally { busy = false; stats.bytes = spent; postMessage({ stats }); }
+  } } catch (e) { if (e.name !== 'AbortError') { stats.why = String(e.message || e); console.warn('shapes', e); } } finally { busy = false; setUrgent(false); stats.bytes = spent; post({ stats }); }
 }
 const SILENT = 'scan server not answering, trying again';
 async function work({ i, j, p, kind, D, todo }) {
   const s = src[0], id = `${VERSION}|${s.id}|${i}/${j}/${kind}${p}`, box = tileBox(17, i, j), old = await store.get(id); target = box;
-  const finish = got => { for (const q of todo) { D.seen.set(q.id, p); if (got[q.id]) D.shapes[q.id] = got[q.id]; } D.had[kind + p] = true; if (got.trees?.length) postMessage({ cell: [i, j], trees: got.trees }); emit(i, j, D, todo); return true; }; if (old) { stats.cached++; return finish(old); }
+  const finish = got => { for (const q of todo) { D.seen.set(q.id, p); if (got[q.id]) D.shapes[q.id] = got[q.id]; } D.had[kind + p] = true; if (got.trees?.length) post({ cell: [i, j], trees: got.trees }); emit(i, j, D, todo); return true; }; if (old) { stats.cached++;
+    // the finer pass of an earlier visit is taken in the same step: a building never goes back to its rough form first
+    const next = p === 1 && await store.get(`${VERSION}|${s.id}|${i}/${j}/${kind}2`), put = (o, n) => { for (const q of todo) { D.seen.set(q.id, n); if (n === 2 && (D.shapes[q.id]?.loft || D.shapes[q.id]?.inner)) delete D.shapes[q.id]; if (o[q.id]) D.shapes[q.id] = o[q.id]; } D.had[kind + n] = true; if (o.trees?.length) post({ cell: [i, j], trees: o.trees }); };
+    put(old, p); if (next) { stats.cached++; put(next, 2); } emit(i, j, D, todo); return true; }
   const lat = fromLocal(0, -(box[1] + box[3]) / 2)[1], got = {}; let res = null; for (const q of todo) q.want = [q.box[0] - 9, q.box[1] - 9, q.box[2] + 9, q.box[3] + 9];
   // everything tall is looked at as a whole first, with all its parts, in whatever cell they are
-  const every = [...(await tile(i >> 3, j >> 3)).values()].flat(), group = new Map(), tall = new Map(); for (const q of every) if (q.o?.parent) { const l = group.get(q.o.parent); if (l) l.push(q); else group.set(q.o.parent, [q]); } { for (const q of todo) { const id = q.o?.bid || q.id; if (tall.has(id) || !q.o) continue; const L = every.filter(p => p.o?.bid === id), H = L.reduce((m, p) => p.mapH ? Math.max(m, p.h) : m, 0); if (H < 45) { tall.set(id, null); continue; } const b = [1e9, 1e9, -1e9, -1e9]; for (const p of L) { b[0] = Math.min(b[0], p.box[0] - 9); b[1] = Math.min(b[1], p.box[1] - 9); b[2] = Math.max(b[2], p.box[2] + 9); b[3] = Math.max(b[3], p.box[3] + 9); } const k = id + '/' + p, had = lofts.get(k); tall.set(id, { L, H, b, k }); if (had === undefined) q.want = b; } } for (const q of todo) if (!tall.get(q.o?.bid || q.id) && tiers(q, group.get(q.o?.parent))) q.want = null; /* drawn from the map: no points needed */ const ask = todo.filter(q => q.want); if (!ask.length) { stats.mapped = (stats.mapped || 0) + todo.length; return finish(got); } abort = new AbortController();
+  const home = await tile(i >> 3, j >> 3), { every, group, whole, byId } = home.sorted ||= sorted(home), tall = new Map(); { for (const q of todo) { const id = q.o?.bid || q.id; if (tall.has(id) || !q.o) continue; const L = whole.get(id) || [], H = L.reduce((m, p) => p.mapH ? Math.max(m, p.h) : m, 0); if (H < 45) { tall.set(id, null); continue; } const b = [1e9, 1e9, -1e9, -1e9]; for (const p of L) { b[0] = Math.min(b[0], p.box[0] - 9); b[1] = Math.min(b[1], p.box[1] - 9); b[2] = Math.max(b[2], p.box[2] + 9); b[3] = Math.max(b[3], p.box[3] + 9); } const k = id + '/' + p, had = lofts.get(k); tall.set(id, { L, H, b, k }); if (had === undefined) q.want = b; } } for (const q of todo) if (!tall.get(q.o?.bid || q.id) && tiers(q, group.get(q.o?.parent))) q.want = null; /* drawn from the map: no points needed */ const ask = todo.filter(q => q.want); if (!ask.length) { stats.mapped = (stats.mapped || 0) + todo.length; return finish(got); } abort = new AbortController();
   let lost = null; for (const c of src) { const e = c.ept; if (e.rest && !e.rest.open) { lost = new Error(c.id); lost.until = e.rest.until; continue; } try { await e.init(); e.rest = null; } catch (x) { if (x.down) throw x; (e.rest ||= new Backoff()).fail(); lost = Object.assign(x, { until: e.rest.until }); continue; } const fine = e.depthFor(STEP[2], lat), depth = Math.min(fine, e.depthFor(STEP[p], lat)), b0 = e.bytes, N = (await e.find(ask.map(q => ({ box: mercBox(q.want), depth: q.depth = p === 2 && e.big && big(q) ? Math.max(depth, e.depthFor(e.big)) : depth })))).filter(n => n.d >= Math.min(depth, e.least ?? fine - 1)); spent += e.bytes - b0; if (N.length) { res = { e, N, depth }; break; } }
   if (!res && lost) throw lost; if (!res) { stats.rejected += todo.length; return finish(got); }
   const { e, N, depth } = res, cost = N.reduce((a, n) => a + (e.open.has(n.key) ? 0 : n.n * (n.size ? n.size / n.n : BPP)), 0); if (cost > budget()) { (D.need ||= {})[kind + p] = cost; return true; } /* something cheaper may still fit */ if (self.WORKLOG) self.WORKLOG({ i, j, p, kind, cost, n: N.length, depth, ask: ask.map(q => [q.o?.name, q.A | 0, q.h]) }); const b0 = e.bytes;
-  const L = await Promise.all(limit(N, 6, async n => { await calm(); const p = await e.load(n.key, abort.signal, 60); if (!p) return null; if (!p.local) { p.local = localise(p); p.x = p.y = p.z = null; } return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
-  for (const t of tall.values()) if (t) { let r = lofts.get(t.k); if (r === undefined) { if (hold) await calm(); r = null; try { const top = t.L.reduce((a, b) => b.A > a.A ? b : a), s = loft(top, t.L.map(q => q.rings[0]), gather(L, t.b), { spacing: e.spacing(depth, lat), known: t.H, used: t.L.some(q => q.o.floors || q.o.class || q.o.subtype) }); if (s) r = { s, own: top.id, hide: s.crown ? new Set(t.L.filter(q => q.h > s.crown + 2 && over(q, s.loft[0].r[0]) > .6).map(q => q.id)) : null }; if (r?.hide && !r.hide.has(r.own)) { const o = t.L.filter(q => r.hide.has(q.id)).sort((a, b) => b.A - a.A)[0]; r = o ? { ...r, own: o.id } : null; } if (!r) r = drums(t.L, L, e.spacing(depth, lat)); } catch (err) { console.warn('loft', t.k, err); } lofts.set(t.k, r); if (lofts.size > 300) lofts.delete(lofts.keys().next().value); } t.r = r; }
+  const L = await Promise.all(limit(N, 6, async n => { await calm(); const p = await e.load(n.key, abort.signal, 60); if (!p) return null; if (!p.local) await heavy('detail', () => { if (p.local) return; p.local = localise(p); p.x = p.y = p.z = null; }); return p.local; })), t0 = performance.now(); spent += e.bytes - b0;
+  await slices('detail', (function* () {
+  for (const t of tall.values()) if (t) { let r = lofts.get(t.k); if (r === undefined) { yield; r = null; try { const top = t.L.reduce((a, b) => b.A > a.A ? b : a), pts = gather(L, t.b); yield; const s = yield* loftG(top, t.L.map(q => q.rings[0]), pts, { spacing: e.spacing(depth, lat), known: t.H, used: t.L.some(q => q.o.floors || q.o.class || q.o.subtype) }); if (s) r = { s, own: top.id, hide: s.crown ? new Set(t.L.filter(q => q.h > s.crown + 2 && over(q, s.loft[0].r[0]) > .6).map(q => q.id)) : null }; if (r?.hide && !r.hide.has(r.own)) { const o = t.L.filter(q => r.hide.has(q.id)).sort((a, b) => b.A - a.A)[0]; r = o ? { ...r, own: o.id } : null; } yield; if (!r) r = drums(t.L, L, e.spacing(depth, lat)); } catch (err) { console.warn('loft', t.k, err); } lofts.set(t.k, r); if (lofts.size > 300) lofts.delete(lofts.keys().next().value); } t.r = r; }
   todo.sort((a, b) => b.A - a.A); for (const q of todo) {
     let T = tall.get(q.o?.bid || q.id)?.r; if (Array.isArray(T)) T = T.find(r => r.hide.has(q.id)); if (D.shapes[q.id]?.loft || D.shapes[q.id]?.inner) delete D.shapes[q.id]; /* the thin pass may have seen a taper where there is none */ if (T && (!T.hide || T.hide.has(q.id))) { got[q.id] = q.id === T.own ? T.s : { ...NONE, h: q.h }; stats.lofts = (stats.lofts || 0) + (q.id === T.own ? 1 : 0); continue; }
-    if (hold) await calm();
+    yield;
     if (q.o?.parent && q.peak === undefined) { q.peak = 0; for (const p of group.get(q.o.parent)) if (p !== q && p.A <= q.A && p.A > q.A * .04 && p.h > q.h && within(p, q)) q.peak = Math.max(q.peak, p.h); } // tiers stacked on this one belong to what the scan shows
-    if (inner(q, every, { ...D.shapes, ...got })) { got[q.id] = { ...NONE, h: q.h }; continue; }
+    if (inner(q, byId, got) || inner(q, byId, D.shapes, got)) { got[q.id] = { ...NONE, h: q.h }; continue; }
     if (tiers(q, group.get(q.o?.parent))) { stats.mapped = (stats.mapped || 0) + 1; continue; }
-    const pts = beside(q, gather(L, q.want)); let r = null; if (pts.n > 12) try { r = measure(q, pts, { spacing: e.spacing(q.depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
+    const pts = beside(q, gather(L, q.want)); let r = null; if (pts.n > 12) try { r = yield* measureG(q, pts, { spacing: e.spacing(q.depth, lat) }); } catch (err) { console.warn('shape', q.id, err); }
     if (r && SPORT.test(q.o?.class || '')) { const f = field(q, every); if (f) r.field = f; let a = 0, n = 0; const seats = seating(r, q.rings); for (const f of r.faces) if (f.p) { n += f.A; if (seats.has(f)) a += f.A; } r.stands = a > n * .3; }
     if (r) { got[q.id] = r; stats.shapes++; for (const f of r.faces) stats.tris += f.t.length / 3; stats.tris += r.edges.length / 7 * 2; } else stats.rejected++;
-  }
-  if (kind === 'a' && p === 2) try { const m = await tile(i >> 3, j >> 3), B = [...m.values()].flat().filter(q => q.box[0] < box[2] && q.box[2] > box[0] && q.box[1] < box[3] && q.box[3] > box[1]), t1 = performance.now(); got.trees = findTrees({ box, pts: gather(L, box), buildings: B, roads: m.ways, ground: null }); stats.trees = (stats.trees || 0) + got.trees.length / 5; stats.treeMs = (stats.treeMs || 0) + performance.now() - t1; } catch (err) { console.warn('trees', err); }
+  } })(), calm);
+  if (kind === 'a' && p === 2) try { const m = await tile(i >> 3, j >> 3); await heavy('detail', () => { const B = [...m.values()].flat().filter(q => q.box[0] < box[2] && q.box[2] > box[0] && q.box[1] < box[3] && q.box[3] > box[1]), t1 = performance.now(); got.trees = findTrees({ box, pts: gather(L, box), buildings: B, roads: m.ways, ground: null }); stats.trees = (stats.trees || 0) + got.trees.length / 5; stats.treeMs = (stats.treeMs || 0) + performance.now() - t1; }); } catch (err) { console.warn('trees', err); }
   stats.ms += performance.now() - t0; stats.cells++; stats['pass' + p] = (stats['pass' + p] || 0) + 1; if ((await tile(i >> 3, j >> 3)).sure) store.put(id, got); return finish(got);
 }
 /** The map draws many towers as a stack of overlapping parts. The scan sees the finished stack, so what lies on a measured outline is not drawn again. */
+/** The buildings of a tile, and by the whole they are part of */
+function sorted(m) { const every = [...m.values()].flat(), group = new Map(), whole = new Map(), byId = new Map(), add = (M, k, q) => { const l = M.get(k); if (l) l.push(q); else M.set(k, [q]); }; for (const q of every) { if (q.o?.parent) add(group, q.o.parent, q); if (q.o?.bid !== undefined) add(whole, q.o.bid, q); add(byId, String(q.id), q); } return { every, group, whole, byId }; }
 const NONE = { v: new Float32Array(0), faces: [], edges: new Float32Array(0), colliders: [], open: 0, inner: true };
 /** Somebody has drawn this one tier by tier in the map: finer than a scan from the air. */
 const tiers = (q, all) => { const id = q.o?.parent; if (!id || SPORT.test(q.o.class || '') /* stands slope, the map has them flat */) return false; const H = new Set(); for (const p of all) if (p.o?.parent === id && p.o.loose && p.A > 60) return false; for (const p of all) if (p.o?.parent === id && p.mapH) { if (p.mh > 2) return true; H.add(Math.round(p.h / 3)); } return H.size >= 4; };
@@ -92,17 +102,18 @@ function field(q, all) {
 }
 const SPORT = /stadium|grandstand|arena|sports/, middle = r => { let a = 0, x = 0, z = 0; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const k = (r[j] - r[0]) * (r[i + 1] - r[1]) - (r[i] - r[0]) * (r[j + 1] - r[1]); a += k; x += k * (r[j] + r[i] - 2 * r[0]) / 3; z += k * (r[j + 1] + r[i + 1] - 2 * r[1]) / 3; } return [r[0] + x / (a || 1), r[1] + z / (a || 1)]; };
 const over = (q, ring) => share(q, { rings: [ring] }), lofts = new Map();
-const inner = (q, all, got) => all.some(p => p !== q && p.A >= q.A && got[p.id] && !got[p.id].inner && within(q, p));
+/** newer: shapes that count instead of the ones in got */
+const inner = (q, byId, got, newer) => { for (const id in got) { if (got[id].inner || newer?.[id]) continue; for (const p of byId.get(id) || []) if (p !== q && p.A >= q.A && within(q, p)) return true; } return false; };
 const within = (q, p) => q.box[0] > p.box[0] - 1 && q.box[1] > p.box[1] - 1 && q.box[2] < p.box[2] + 1 && q.box[3] < p.box[3] + 1 && share(q, p) > .8;
 const share = (q, p) => { const b = q.box; let n = 0, k = 0; for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) { const x = b[0] + (b[2] - b[0]) * (i + .5) / 8, z = b[1] + (b[3] - b[1]) * (j + .5) / 8; if (inPoly(q.rings, x, z)) { n++; if (inPoly(p.rings, x, z)) k++; } } return n ? k / n : 0; };
 const limit = (L, n, f) => { let k = 0; const out = L.map(() => { let ok, no; const p = new Promise((a, b) => { ok = a; no = b; }); p.catch(() => {}); return { p, ok, no }; }), go = async () => { while (k < L.length) { const i = k++; try { out[i].ok(await f(L[i])); } catch (e) { out[i].no(e); } } }; for (let i = 0; i < n; i++) go(); return out.map(o => o.p); };
 /** A cell gets its own shapes; neighbours only those with open ground that reach into them (they change where one can walk). */
 function emit(i, j, D, todo) {
   const send = new Map([[key(i, j), [i, j, D]]]); for (const q of todo) { const s = D.shapes[q.id]; if (!s || !(s.open > .02)) continue; const a = cellAt(q.box[0], q.box[1]), b = cellAt(q.box[2], q.box[3]); for (let x = a[0]; x <= b[0]; x++) for (let y = a[1]; y <= b[1]; y++) { if (x === i && y === j) continue; const k = key(x, y), E = done.get(k) || { had: {}, shapes: {}, seen: new Map() }; done.set(k, E); E.shapes[q.id] = s; send.set(k, [x, y, E]); } }
-  stats.bytes = spent; for (const [x, y, E] of send.values()) if (Object.keys(E.shapes).length) { const p = pack(E.shapes); postMessage({ cell: [x, y], shapes: p, star: todo.some(star) }, [p.pack.buffer]); } postMessage({ stats }); if (focus) for (const k of [...done.keys()]) if (dist(tileBox(17, ...k.split('/').map(Number)), focus.x, focus.z) > 2500) done.delete(k);
+  stats.bytes = spent; for (const [x, y, E] of send.values()) if (Object.keys(E.shapes).length) { const p = pack(E.shapes), g = sign(p); if (E.sent === g) continue; E.sent = g; /* nothing new: no new mesh */ post({ cell: [x, y], shapes: p, star: todo.some(star) }, [p.pack.buffer]); } post({ stats }); if (focus) for (const k of [...done.keys()]) if (dist(tileBox(17, ...k.split('/').map(Number)), focus.x, focus.z) > 2500) done.delete(k);
 }
-self.onmessage = ({ data: m }) => {
-  if (m.init) { setOrigin(...m.init.origin); S = new LiveSource({ parallel: 2, ...m.init }); store = new Store(m.init.origin.join(',')); started = Date.now(); spent = 0; return; }
+(self.parts ||= {}).scan = self.onmessage = ({ data: m }) => {
+  if (m.init) { setOrigin(...m.init.origin); S = new LiveSource({ parallel: 2, ...m.init }); S.lazy = true; store = new Store(m.init.origin.join(',')); started = Date.now(); spent = 0; return; }
   if (m.hold !== undefined) { hold = m.hold; if (!hold) for (const r of held.splice(0)) r(); }
   if (m.focus) { const now = Date.now(); if (Math.hypot(m.focus.vx, m.focus.vz) < 2) stats.still += Math.min(5, (now - (asked || now)) / 1000); asked = now; if (focus) moved += Math.min(200, Math.hypot(m.focus.x - focus.x, m.focus.z - focus.z)); focus = m.focus; if (busy && target && dist(target, focus.x, focus.z) > 1100) abort?.abort(); run(); }
 };

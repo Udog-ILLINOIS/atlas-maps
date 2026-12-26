@@ -1,4 +1,5 @@
 // Draws vector tiles into 512 px bitmaps. Runs in map-worker.js, or on the page when workers are not allowed.
+import { mapTile } from '../live/cache.js';
 import { decodeTile } from '../../../core/mvt.js';
 import { loadBin, loadJSON, setBase } from '../../../core/load.js';
 import { tileToLocal, setOrigin, lonLatToTile, worldToLonLat } from '../../../core/geo.js';
@@ -17,7 +18,7 @@ const DEFW = { service: 4, residential: 7, tertiary: 9, secondary: 11, primary: 
 let index, live = null; const cache = new Map();
 /** Draw the live planet instead of our own Miami tiles; also moves the metric frame. */
 export function setLive(o) { live = o.live; setOrigin(...o.origin); cache.clear(); }
-export async function liveTile(tpl, z, x, y) { const r = await fetch(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y), { credentials: 'omit' }); if (r.status === 404 || r.status === 204) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return new Uint8Array(await r.arrayBuffer()); }
+export async function liveTile(tpl, z, x, y) { const b = await mapTile(tpl.replace('{z}', z).replace('{x}', x).replace('{y}', y)); return b && new Uint8Array(b); }
 
 async function tile(z, x, y) {
   const k = `${z}/${x}/${y}`; let t = cache.get(k);

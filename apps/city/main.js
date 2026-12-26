@@ -19,7 +19,11 @@ import { Radio, STATIONS } from './ui/radio.js';
 import { spawn } from './ui/spawn.js';
 import { Interp } from './ui/interp.js';
 import { dispatchLine, newsLine } from './ui/dispatch.js';
-import { Governor, GpuTimer, START, chipOf, ratioOf } from './ui/governor.js';
+import { Governor, LADDER, START, STALL, startOf, loadOf, isSoftware, ratioOf } from './ui/governor.js';
+import { Pacer, Fences, GpuTimer, probe, stepsOf } from './ui/pace.js';
+import { probeScene } from './ui/probe-scene.js';
+import { Health } from './ui/health.js';
+import { setPressure } from './live/budget.js';
 import { Bot } from './ui/bot.js';
 import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
 import { openLive, LIVE_CREDIT } from '../../core/source.js';
@@ -32,7 +36,7 @@ const ui = document.getElementById('ui'), canvas = document.getElementById('view
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const AT = parseAt(location.search); // set: free roam at that spot. Not set: the story in Miami.
 const G = { mode: 'boot', overlay: null, sim: null, world: null, roads: null, places: [], frame: 0, slow: 1, acc: 0, tips: new Set() };
-const stats = { fps: 0, cpu: 0, simMs: 0, worldMs: 0, uiMs: 0, dropped: 0, worst: 0, hist: new Float32Array(600), n: 0, boot: {} };
+const stats = { fps: 0, cpu: 0, simMs: 0, worldMs: 0, uiMs: 0, frames: 0, rested: 0, dropped: 0, worst: 0, hist: new Float32Array(600), n: 0, boot: {} };
 
 loadSettings();
 const input = new Input(canvas), audio = new GameAudio(), radio = new Radio(audio), nav = new Nav(), interp = new Interp();
@@ -60,17 +64,35 @@ const shop = new Shop(ui, { state: S, buy: id => { const r = G.sim.buy(id); even
 const renderer = (() => { try { return new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' }); } catch { return null; } })();
 const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.25, 9000), rig = new CameraRig(camera);
 const touchy = matchMedia('(pointer: coarse)').matches;
-// Automatic quality: a modest start, then up or down by measured time (ui/governor.js).
-const chip = (() => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return chipOf(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return 'integrated'; } })(), software = chip === 'software';
-const auto = new Governor({ level: touchy && !software ? START.touch : START[chip], max: touchy ? 5 : undefined }), gpu = renderer && new GpuTimer(renderer.getContext());
-const qualityOf = () => (settings.quality === 'auto' ? auto.now.q : settings.quality);
-const pixelRatio = () => (settings.quality === 'auto' ? ratioOf(auto.now, devicePixelRatio, innerWidth, innerHeight) : Math.min(touchy ? 1.6 : 2, devicePixelRatio || 1)) * settings.resScale;
-function govern(dt, cpu) {
-  const ms = gpu.read(); if (settings.quality !== 'auto' || G.overlay || G.hold || rig.busy || document.hidden) return auto.hold(1); const q = auto.now.q;
-  if (auto.frame(dt * 1000, cpu, ms, Math.abs(S().player.speed || 0) < 2 && !S().wanted.stars)) { if (auto.now.q !== q) G.world.setQuality(auto.now.q); resize(); }
+// Automatic quality: starts low, measures this machine with our own street, then up or down by measured time (ui/governor.js, ui/pace.js).
+const gpuName = () => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return 'unknown'; } };
+const chip = gpuName(), software = isSoftware(chip), health = new Health(), before = health.open(chip), TOP = touchy ? 6 : LADDER.length - 1;
+const auto = new Governor({ level: startOf({ trouble: before.trouble, software, saved: before.saved, max: TOP }), max: TOP, wary: !!before.trouble }), gpu = renderer && new GpuTimer(renderer.getContext()), pacer = new Pacer(), fences = renderer && new Fences(renderer.getContext());
+const isAuto = () => settings.quality === 'auto' || G.simple, fpsOf = l => (G.simple ? 20 : settings.frameRate === 'auto' ? l.fps : settings.frameRate === 'max' ? 1000 : +settings.frameRate);
+auto.wantOf = l => 1000 / pacer.hz * stepsOf(pacer.hz, fpsOf(l));
+const qualityOf = () => (isAuto() ? auto.now.q : settings.quality);
+const pixelRatio = () => (isAuto() ? ratioOf(auto.now, devicePixelRatio, innerWidth, innerHeight) * (G.simple ? 0.75 : 1) : Math.min(touchy ? 1.6 : 2, devicePixelRatio || 1)) * settings.resScale;
+/** Hands the present rung to the city, the streets and the picture. Compiles nothing. */
+function setPicture() { const w = G.world; if (!w) return; if (w.quality !== qualityOf()) w.setQuality(qualityOf()); if (w.options) w.options.dynamicRes = false; w.setSize(innerWidth, innerHeight, pixelRatio()); G.sim?.setLoad?.(isAuto() ? loadOf(auto.level) : 1); G.wake = performance.now(); }
+function govern(gap, cpu) {
+  const ms = gpu.x ? gpu.read() : (m => (m == null ? null : m * 0.7))(fences.take()); // without a timer: from handing a frame over to its end, which includes some waiting
+  if (fences.lost !== (G.lostWas || 0)) { G.lostWas = fences.lost; gap = Math.max(gap, STALL); } // a frame that took the chip more than a second is a stall, although our own code went on
+  if (G.overlay || G.hold || G.blur || rig.busy || document.hidden) { auto.hold(1); setPressure(0); return; }
+  const n = auto.stalls; setPressure(clamp((gap / auto.wantOf(auto.now) - 1.15) * 0.8, 0, 1)); const moved = auto.frame(gap, cpu, ms, Math.abs(S().player.speed || 0) < 2 && !S().wanted.stars);
+  if (auto.stalls > n) { health.stall(); perf.stalls.push([Math.round(performance.now()), Math.round(gap)]); if (perf.stalls.length > 20) perf.stalls.shift(); }
+  if (moved && isAuto()) setPicture(); if (isAuto() && !G.thin && loadOf(auto.level) < 1 && auto.since > 15) { G.thin = 1; hud.toast('To keep up on this computer, the streets have fewer cars and people.', 5000); } if (auto.hopeless && !settings.slowOk && !G.simple) { if (isAuto()) tooSlow(); else { auto.slow = 0; setSetting('quality', 'auto'); hud.toast('That quality was too heavy here. It is automatic again.', 5000); } }
 }
-
+/** Even the lowest rung is too slow: nothing more is drawn or computed until the player decides. */
+function tooSlow() {
+  G.halt = true; save(); phone.show(false); if (crd) crd.hidden = true; input.release(); input.unlock(); input.enabled = false; radio.play(false); audio.setDuck(0); fences.clear(); health.stall();
+  slowBox.fail('The street is too heavy for this computer', 'Drawing was stopped so that your computer stays usable. The simplest picture is small, without reflections and fine shadows, at 20 frames a second.', [['Simplest picture', () => { slowBox.show(false); setSetting('slowOk', true); G.simple = true; auto.to(0); auto.max = 0; auto.slow = 0; setPicture(); G.halt = false; audio.setDuck(1); auto.hold(2); input.enabled = !G.overlay; G.acc = 0; canvas.focus({ preventScroll: true }); }], AT ? ['Back to map', () => toMap()] : ['Reload', () => location.reload()]]);
+}
+/** Draws our own street a few times, small, for at most 300 ms, and sets the first rung from it. Before the city is drawn, with shaders already compiled. */
+async function measure(w) {
+  if (G.measured || software || !w?.mats?.g) return; G.measured = true; let t; try { t = probeScene(renderer, w.mats); const r = await probe(renderer.getContext(), (a, b) => t.draw(a, b)); if (r.per < 0 && !r.aborted) return; stats.probe = r; health.probed(r); const l = startOf({ probe: r, saved: before.saved, trouble: before.trouble, w: innerWidth, h: innerHeight, dpr: devicePixelRatio, max: auto.max }); if (!G.simple) auto.level = l; stats.start = auto.level; setPicture(); } catch (e) { console.warn('machine test', e); } finally { t?.free(); }
+}
 async function boot() {
+  audio.prepare();
   if (AT) return bootLive();
   let p = 0; const mark = (k, w, t) => { stats.boot[k] = Math.round(performance.now() - T0); p += w; title.progress(p, t); };
   await loadFonts(); document.body.classList.add('fonts'); mark('fonts', 0.07, 'Unrolling the map');
@@ -80,7 +102,7 @@ async function boot() {
   const [{ createWorld }, { createSim }] = await Promise.all([import('./world/world.js'), import('./sim/index.js')]); mark('code', 0.1);
   G.createSim = createSim; const r = await roads;
   G.world = await createWorld({ renderer, scene, camera, quality: qualityOf() }); mark('world', 0.2, 'Filling the bay');
-  resize(); makeSim(null); G.unused = true; mark('sim', 0.1, 'Opening the causeways');
+  resize(); await G.world.warm?.(); await measure(G.world); makeSim(null); G.unused = true; mark('sim', 0.1, 'Opening the causeways');
   G.mode = 'title'; requestAnimationFrame(tick);
   let gp = 0; await Promise.all([mapReady, G.world.whenReady(S().player.x, S().player.z, NEAR, f => { const d = clamp(f, 0, 1) * 0.2 - gp; if (d > 0) { gp += d; mark('ground', d, 'Raising Brickell'); } })]);
   nav.R = r; getPlaces().then(a => { G.places = a.filter(q => !/city|town|state|county/.test(q.kind)); });
@@ -103,7 +125,7 @@ async function arrive(x, z) {
 async function presented() {
   const w = G.world, gl = renderer.getContext(); for (const c of w.cells.values()) if (c.state === 'live' && !c.dying) c.fade = 1;
   const drawn = () => new Promise(q => { G.drawn = 0; const f = () => (G.drawn > 0 || w !== G.world ? q() : setTimeout(f, 8)); f(); });
-  for (let i = 0; i < 2; i++) { await drawn(); if (w !== G.world) return; const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); if (s) { await new Promise(q => { const t = performance.now(), f = () => { const r = gl.getSyncParameter(s, gl.SYNC_STATUS); r === gl.SIGNALED || gl.isContextLost() || performance.now() - t > 60000 ? q() : setTimeout(f, 8); }; f(); }); gl.deleteSync(s); } }
+  for (let i = 0; i < 2; i++) { await drawn(); if (w !== G.world) return; const s = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); if (s) { await new Promise(q => { const t = performance.now(), f = () => { const r = gl.getSyncParameter(s, gl.SYNC_STATUS); r === gl.SIGNALED || gl.isContextLost() || performance.now() - t > 6000 ? q() : setTimeout(f, 8); }; f(); }); gl.deleteSync(s); } }
   await new Promise(q => requestAnimationFrame(() => requestAnimationFrame(q)));
 }
 const veilBar = h('i'), veil = h('div', { class: 'veil', hidden: true, role: 'status' }, h('b', {}, 'Getting the street ready'), h('span', {}, veilBar)); fade.after(veil);
@@ -122,7 +144,7 @@ function start(fresh) {
 function toTitle() { if (AT) return toMap(); save(); G.mode = 'title'; overlay(null); hud.el.hidden = true; touch.hide(true); input.enabled = false; input.unlock(); radio.play(false); phone.show(false); fade.style.opacity = 0; title.ready(); title.show(true); }
 
 // ------------------------------------------------------------------ free roam: anywhere on earth, on live tiles
-const lostBox = new Drop(ui), netBox = new Drop(ui); lostBox.el.setAttribute('role', 'alert'); netBox.el.setAttribute('role', 'alert');
+const lostBox = new Drop(ui), netBox = new Drop(ui), slowBox = new Drop(ui); for (const b of [lostBox, netBox, slowBox]) b.el.setAttribute('role', 'alert');
 const drop = new Drop(ui), mapLink = document.getElementById('map-link');
 /** Credits for everything the picture is made of right now (live/credits.js). On the map, in the pause menu, and for a few seconds after arriving. */
 function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return L.flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
@@ -139,7 +161,7 @@ async function bootLive() {
 const TJ = (() => { try { const u = new URLSearchParams(location.search).get('tilejson'), v = u && new URL(u, location.href); return v && v.origin === location.origin ? v.href : undefined; } catch { return undefined; } })(); // tests only: tiles from this same server
 /** Builds the city around a point and puts the player behind the wheel. Used at the start, on retry and when the frame moves. */
 async function enter(at, own, heat = false) {
-  const id = G.entering = (G.entering || 0) + 1, t0 = performance.now(), mark = k => { stats.boot[k] = Math.round(performance.now() - t0); }; let ok = true; G.mode = 'drop'; G.hold = true; drop.v = 0; drop.progress(0.04, 'Finding the street', '');
+  const breathe = async () => { await new Promise(q => setTimeout(q)); if (id !== G.entering) throw new Error('replaced'); }, id = G.entering = (G.entering || 0) + 1, t0 = performance.now(), mark = k => { stats.boot[k] = Math.round(performance.now() - t0); }; let ok = true; G.mode = 'drop'; G.hold = true; drop.v = 0; drop.progress(0.04, 'Finding the street', '');
   try {
     G.routes?.close(); G.world?.dispose(); G.world = G.sim = null; const origin = frameOf(at.lon, at.lat); setOrigin(...origin); openLimits();
     const live = await openLive({ url: TJ }).catch(e => { throw Object.assign(e, { code: 'TILES' }); }); mark('tilejson'); drop.progress(0.1); const cfg = { live: { tpl: live.tpl, minz: live.minz, maxz: live.maxz }, origin };
@@ -147,18 +169,18 @@ async function enter(at, own, heat = false) {
     const m = initMap(cfg), [net, w] = await Promise.all([
       growGraph({ lon: at.lon, lat: at.lat, radius: 1500, live: cfg.live, worker: () => spawn(new URL('./live/graph-worker.js', import.meta.url)) }).then(g => { if (!(g.graph.edgeCount > 0)) throw Object.assign(new Error('no roads'), { code: 'NO_ROADS' }); mark('roads'); drop.progress(0.3, undefined, 'Laying out the roads'); return g; }, e => { throw e.code === 'NO_ROADS' ? e : Object.assign(e, { code: e.code || 'TILES' }); }),
       createWorld({ renderer, scene: new THREE.Scene(), camera, quality: qualityOf(), live: { origin, ...cfg.live } }).then(v => { mark('world'); return v; }), m]);
-    G.net = net; G.world = w; G.creditKey = ''; if (!G.credits) import('./live/credits.js').then(m => { G.credits = m.sourceCredits; }, e => console.warn('credits', e)); G.routes = nav.R = liveRoutes(cfg); resize();
+    G.net = net; G.world = w; G.creditKey = ''; if (!G.credits) import('./live/credits.js').then(m => { G.credits = m.sourceCredits; }, e => console.warn('credits', e)); G.routes = nav.R = liveRoutes(cfg); await breathe(); resize(); await breathe();
     G.sim = createSim({ graph: net.graph, colliders: w.colliders, water: w.water, ground: w.ground, seed: 7, difficulty: settings.difficulty, start: 'marisol', story: false, live: true, month: new Date().getMonth(), at: { x, z, heading: at.heading } });
     G.sim.stalls = (x, z, r) => G.world?.stallsNear?.(x, z, r) ?? []; // parking spaces, for parked cars in lots
-    const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
-    G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => { if (id === G.entering) G.warm = true; });
-    drop.progress(0.4, street(p) || 'Free roam', 'Raising the buildings'); nav.setTarget(null); nav.setWaypoint(at.way || (at.to ? (([e, no]) => ({ x: e, z: -no }))(toLocal(at.to.lon, at.to.lat)) : null));
+    await breathe(); const p = S().player; if (Math.hypot(p.x - x, p.z - z) > 2200) throw Object.assign(new Error('no road near'), { code: 'NO_ROADS' });
+    G.sim.setTime(10 * 3600); unpack(G.sim, own, { heat }); mark('sim'); G.view = interp.view(S(), 1); G.bot = new Bot(G.sim); listen(G.sim); G.acc = 0; places(true); G.anyLive = false; G.drawn = null; w.options.cheap = true; G.warm = false; await breathe(); const ww = w.warm ? w.warm().then(o => { stats.boot.warm = Math.round(o.ms); }).catch(e => console.warn('warm', e)) : Promise.resolve(), warmed = ww.then(() => (id === G.entering ? measure(w) : 0)).then(() => { if (id === G.entering) G.warm = true; });
+    await breathe(); drop.progress(0.4, street(p) || 'Free roam', 'Raising the buildings'); nav.setTarget(null); nav.setWaypoint(at.way || (at.to ? (([e, no]) => ({ x: e, z: -no }))(toLocal(at.to.lon, at.to.lat)) : null));
     hud.clearSay(); hud.toasts.length = 0; hud.cashShown = null; hud.result(null); G.overlay = null; G.mode = 'play'; G.playT = 0; G.saveAt = performance.now(); hud.el.hidden = true; fade.style.transition = ''; fade.style.opacity = 0; G.fadeV = 0;
     rig.dropFrom(p, 330, () => { hud.toast(street(S().player) || 'You are on the road.', 2200); });
-    let best = 0; const t1 = performance.now(), slow = setInterval(() => { if (id !== G.entering) return clearInterval(slow); if (w.stats.tileError) drop.progress(0, undefined, 'The street map is not answering. Trying again.'); else if (performance.now() - t1 > 12000) drop.progress(0, undefined, 'Still raising the buildings. This takes longer on slow graphics.'); }, 1000); build(id, p);
+    let best = 0; const t1 = performance.now(), slow = setInterval(() => { if (id !== G.entering) return clearInterval(slow); if (w.stats.tileError) drop.progress(0, undefined, 'The street map is not answering. Trying again.'); else if (performance.now() - t1 > 12000) drop.progress(0, undefined, 'Still raising the buildings. This takes longer on slow graphics.'); }, 1000); await breathe(); build(id, p);
     try { await w.whenReady(p.x, p.z, NEAR, f => { if (f > best) best = f; drop.progress(0.4 + 0.6 * f); }); await warmed; } finally { clearInterval(slow); } if (id !== G.entering) return;
-    G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); w.options.cheap = false; await presented(id);
-    drop.show(false); input.enabled = true; input.edges.clear(); hud.el.hidden = false; touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true }); if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; } rig.release(); G.hold = false; G.acc = 0; stats.boot.ready ??= Math.round(performance.now() - T0);
+    await breathe(); G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); await breathe(); w.options.cheap = false; await presented(id);
+    drop.show(false); input.enabled = true; input.edges.clear(); hud.el.hidden = false; touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true }); if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; } rig.release(); G.hold = false; G.acc = 0; auto.hold(2); G.sim.setLoad?.(isAuto() ? loadOf(auto.level) : 1); if (before.trouble && !G.told) { G.told = 1; hud.toast('Last time the picture got stuck, so it starts simple and grows only while it runs well.', 6000); } stats.boot.ready ??= Math.round(performance.now() - T0);
   } catch (e) { ok = false; if (id !== G.entering) return; console.warn('free roam', e); G.mode = 'failed'; const [a, b] = explain(e); drop.fail(a, b, [e.code !== 'NO_ROADS' && !e.blocked && ['Try again', () => enter(at, own, heat)], G.prev && ['Back to where I was', () => { const q = G.prev; G.prev = null; enter(q, own, true); }], ['Back to map', backHref()]].filter(Boolean)); }
   return ok;
 }
@@ -167,7 +189,7 @@ function build(id, p) {
   let t = performance.now(); const w = G.world, f = { x: p.x, z: p.z, y: p.y, vx: 0, vz: 0 }, go = () => { if (id !== G.entering || !G.hold || w !== G.world) return; const n = performance.now(), dt = Math.min(0.1, (n - t) / 1000); t = n; try { w.update(dt, f, G.view); if (!G.anyLive) for (const c of w.cells.values()) if (c.state === 'live') { G.anyLive = true; break; } } catch (e) { console.error(e); } setTimeout(go, 6); }; go();
 }
 const hang = { at: 0, gap: 0, was: 0 };
-function mayDraw() { const n = performance.now(); if (hang.was) { hang.gap = n - hang.was; hang.was = 0; } if (G.drawn === 0) { hang.was = n; return true; } if (software || !G.anyLive || !G.warm) return false; if (hang.gap > 45 && n - hang.at < Math.min(6000, hang.gap * 4)) return false; hang.at = hang.was = n; return true; }
+function mayDraw() { const n = performance.now(); if (hang.was) { hang.gap = n - hang.was; hang.was = 0; } if (G.drawn === 0) { hang.was = n; return true; } if (software || !G.anyLive || !G.warm || !fences.ready()) return false; if (hang.gap > 45 && n - hang.at < Math.min(6000, hang.gap * 4)) return false; hang.at = hang.was = n; return true; }
 const street = p => { try { const s = G.sim.phone.street(p.x, p.z); return /^(a side street|the waterfront)$/.test(s) ? '' : s; } catch { return ''; } };
 function places(now) { const l = here(), q = G.placeAt; if (!now && q && Math.hypot(q.x - S().player.x, q.z - S().player.z) < 900) return; G.placeAt = { x: S().player.x, z: S().player.z }; const w = G.world; around(l.lon, l.lat).then(a => { if (w === G.world) G.places = a.hoods.filter(o => !/city|town/.test(o.kind)).concat(a.hoods.filter(o => /city|town|village/.test(o.kind)).map(o => ({ ...o, far: 1 }))); }, () => { G.placeAt = q || null; }); }
 /** About once a second: more roads ahead, new neighbourhood names, and a new frame when the old one is too far away. */
@@ -244,8 +266,10 @@ input.on('wheelAim', v => { if (Math.hypot(v.x, v.y) > 0.5) wheel.aim(v.x, v.y);
 input.on('digit', n => { if (wheel.isOpen) wheel.pick(n - 1); else if (G.mode === 'play' && S().player.weapons[n - 1]) G.slot = n - 1; });
 const focusables = () => [...(shop.open ? shop.el : panel.open ? panel.el : title.el).querySelectorAll('button:not(:disabled),select,input')].filter(e => e.offsetParent);
 input.on('padA', () => { if (panel.open || shop.open || G.mode === 'title' || phone.open) document.activeElement?.click?.(); }); input.on('padB', () => { if (phone.open) phone.show(false); else if (G.overlay) overlay(null); else if (G.mode === 'title' && panel.open) closePanel(); });
-document.addEventListener('visibilitychange', () => { if (document.hidden) { input.release(); if (G.mode === 'play' && !G.overlay) overlay('pause'); audio.suspend(true); } else audio.suspend(false); });
-addEventListener('pagehide', () => save());
+document.addEventListener('visibilitychange', () => { last = drawnAt = 0; auto.hold(1); if (document.hidden) health.close(auto.held); else health.again(); if (document.hidden) { input.release(); if (G.mode === 'play' && !G.overlay) overlay('pause'); audio.suspend(true); } else audio.suspend(false); });
+addEventListener('pagehide', () => { save(); health.close(auto.held); }); addEventListener('pageshow', e => { if (e.persisted) health.again(); });
+// Another window has the keys: a few pictures a second are enough. Only after this page has had them, since a page inside a frame may never be told.
+addEventListener('blur', () => { G.blur = true; }); for (const k of ['focus', 'pointerdown', 'keydown']) addEventListener(k, () => { G.blur = false; G.wake = performance.now(); }, true); for (const k of ['pointermove', 'input', 'click', 'wheel']) addEventListener(k, () => { G.wake = performance.now(); }, { capture: true, passive: true });
 canvas.addEventListener('pointerdown', () => { audio.start(); if (G.mode === 'play' && phone.open && input.device === 'keys') phone.show(false); });
 // Nothing is drawn while the context is gone, notices included, so this one is a panel of its own.
 canvas.addEventListener('webglcontextlost', e => {
@@ -256,9 +280,9 @@ canvas.addEventListener('webglcontextlost', e => {
 canvas.addEventListener('webglcontextrestored', () => { if (!AT || G.mode !== 'play' || G.moving) return; lostBox.show(false); G.offline = false; netBox.show(false); G.arriving = (G.arriving || 0) + 1; veil.hidden = true; reframe(); });
 ui.addEventListener('click', e => { if (e.target.closest?.('button')) audio.start(); });
 
-function resize() { const d = pixelRatio(); if (G.world?.options) G.world.options.dynamicRes = settings.quality !== 'auto'; camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (G.world?.setSize) G.world.setSize(innerWidth, innerHeight, d); else if (renderer) { renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); } hud.resize(); map.dirty = true; }
+function resize() { const d = pixelRatio(); if (G.world?.options) G.world.options.dynamicRes = false; G.wake = performance.now(); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); if (G.world?.setSize) G.world.setSize(innerWidth, innerHeight, d); else if (renderer) { renderer.setPixelRatio(d); renderer.setSize(innerWidth, innerHeight, false); } hud.resize(); map.dirty = true; }
 addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 120));
-onSetting((k, v) => { if (k === 'resScale') resize(); if (k === 'quality') { G.world?.setQuality?.(qualityOf()); resize(); } if (k === 'difficulty') G.sim?.setDifficulty?.(v); if (k === 'reducedMotion') document.body.classList.toggle('reduced', v); if (k === 'touch') { touch.enable(v === 'on' || (v === 'auto' && touchy)); hud.resize(); } });
+onSetting((k, v) => { if (k === 'resScale') resize(); if (k === 'quality') { G.simple = false; auto.max = TOP; auto.hold(1); setPicture(); } if (k === 'frameRate') auto.hold(1); if (k === 'difficulty') G.sim?.setDifficulty?.(v); if (k === 'reducedMotion') document.body.classList.toggle('reduced', v); if (k === 'touch') { touch.enable(v === 'on' || (v === 'auto' && touchy)); hud.resize(); } });
 document.body.classList.toggle('reduced', settings.reducedMotion); touch.onchange = () => hud.resize();
 
 // ------------------------------------------------------------------ what the interface needs to know
@@ -288,7 +312,7 @@ function model(v, dt) {
     wanted: { show: w.state !== 'clear', level: w.stars || (w.state === 'clear' ? 0 : 1), style: st[0], label: w.state === 'grey' && Object.values(w.known).some(Boolean) ? 'Police called. They have a description.' : st[1], timer: escaping ? w.timer / w.timerMax : null, known: w.known },
     objective: m && m.state === 'active' ? { title: m.name, text: m.objective, timer: m.timer != null ? mmss(m.timer) : m.position ? `Position ${m.position}` : '' } : s.encounter ? { title: 'Close by', text: s.encounter.text, timer: '' } : null,
     prompt: retryOn(s) && !s.prompt ? { act: 'interact', text: `Try again: ${G.retry.name}` } : s.prompt && !rig.busy && p.anim !== 'enter' ? { act: ['surrender', 'mask'].includes(s.prompt.key) ? 'interact' : s.prompt.key, text: s.prompt.text } : null, aim: p.aiming || G.carAim, spread: 4 + Math.min(16, (p.speed || 0) * 2.4), hot: G.hot,
-    map: { x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) },
+    map: () => ({ x: p.x, z: p.z, yaw: inCar ? car.heading : rig.yawNow || 0, heading: p.heading, speed: car?.speed || 0, inCar, nav: nav.dest ? nav : null, area: w.searchArea, zones: w.zones, blips: blips(false).concat(v.peds.filter(q => q.kind === 'mission' && q.mood !== 'friend' && dist(q, p) < 150).map(q => ({ x: q.x, z: q.z, dot: true }))), seen: w.state === 'identified', hidden: w.state !== 'clear' && w.hidden, pulse: 0.5 + 0.5 * Math.sin(performance.now() / 160) }),
   };
 }
 
@@ -362,11 +386,24 @@ function aimPoint(p) {
 
 // ------------------------------------------------------------------ frame
 let last = 0, stepFoot = 0; const vel = { x: 0, z: 0 }; let focus = { x: 0, z: 0, vx: 0, vz: 0 };
-function tick(now) { requestAnimationFrame(tick); const dt = last ? Math.min(0.25, (now - last) / 1000) : STEP; last = now; try { frame(dt); G.err = 0; } catch (e) { G.err = (G.err || 0) + 1; if (G.err < 4 || G.err % 300 === 0) console.error(e); } }
+let drawnAt = 0; const SLEEP = 30000;
+/** One turn per screen refresh. A frame is made only when it is due, when somebody can see it, and when the graphics chip has finished all but one of the earlier ones: frames that queue up there make the whole computer stutter. */
+function tick(now) {
+  if (G.halt || G.lost) { setTimeout(() => requestAnimationFrame(tick), 200); last = drawnAt = 0; return; }
+  if (still()) { G.frame++; stats.rested++; setTimeout(() => requestAnimationFrame(tick), 60); last = drawnAt = 0; return; } requestAnimationFrame(tick);
+  pacer.fps = G.blur && !G.hold ? 5 : G.mode === 'play' && !G.hold && !G.overlay ? fpsOf(isAuto() ? auto.now : LADDER.at(-1)) : G.overlay === 'map' ? 60 : 30; if (!pacer.tick(now)) return; if (fences && !fences.ready()) { pacer.again(); return; }
+  const gap = last ? now - last : 0, dt = last ? Math.min(0.25, gap / 1000) : STEP; last = now; if (gap > SLEEP) { drawnAt = 0; auto.hold(2); } // the computer slept
+  try { frame(dt, now); G.err = 0; } catch (e) { G.err = (G.err || 0) + 1; if (G.err < 4 || G.err % 300 === 0) console.error(e); }
+}
+/** A menu lies over a picture that does not change: nothing to draw. The city still gets a turn each second while blocks are on their way; the map draws itself while it is moved. */
+function still() {
+  if (G.mode !== 'play' || !G.overlay || G.hold || G.moving || G.offline || G.cardT > 0) return false; const n = performance.now(); if (n - (G.wake || 0) < 700) return false;
+  if (G.overlay === 'map' && (map.dirty || map.missing || map.vel && Math.hypot(...map.vel) > 0.4 || nav.route !== map.lr || nav.way && !nav.route && !nav.error)) return false; if (G.world.stats.queued && n - (G.idleAt || 0) > 1000) { G.idleAt = n; return false; } return true;
+}
 function advance(dt, scale = 1) { // fixed steps; returns number of steps
-  G.acc += dt * scale; let n = 0; const s = S(), sim = G.sim, max = MAX_STEPS;
+  G.acc += dt * scale; let n = 0; const s = S(), sim = G.sim, max = MAX_STEPS, t0 = performance.now();
   while (G.acc >= STEP) {
-    if (n === max) { stats.dropped += G.acc; G.acc = 0; break; } // too slow to keep up: slow the game down instead of spiralling
+    if (n === max || n > 1 && !G.fastRun && performance.now() - t0 > 7) { stats.dropped += G.acc; G.acc = 0; break; } // too slow to keep up: slow the game down instead of spiralling
     const p = s.player, inp = input.sample(p.mode === 'car'); inp.aimYaw = rig.yawNow ?? p.heading; inp.aimPitch = -(rig.pitchNow ?? 0) * (p.mode === 'car' && !G.aimP ? 0 : 1); inp.camX = rig.pos.x; inp.camZ = rig.pos.z; inp.fov = 2 * Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect); inp.phone = phone.open;
     if (inp.interact && !s.prompt && retryOn(s)) { inp.interact = false; retryJob(); }
     if (inp.interact) { const k = s.prompt?.key; if (k === 'surrender' || k === 'mask') { inp[k] = true; inp.interact = false; } else if (s.shop && (s.shop.kind === 'gun' || s.shop.kind === 'clothes' || s.shop.items?.some(i => i.swatch))) { inp.interact = false; G.wantShop = true; } }
@@ -375,13 +412,13 @@ function advance(dt, scale = 1) { // fixed steps; returns number of steps
     if (rig.busy) { inp.moveX = inp.moveY = inp.throttle = inp.steer = 0; inp.brake = 0; inp.attack = false; }
     if (G.bot?.on) { for (const k in inp) delete inp[k]; Object.assign(inp, G.bot.step(nav.way ? { ...nav.way, r: 8 } : G.botGoal?.(s))); }
     // The sim ignores input for a moment after a crash and while the ground streams in. A press made then is kept, not lost.
-    const t0 = s.t, veh = p.vehicle, dazed = sim.player.stun > 0;
+    const was = s.t, veh = p.vehicle, dazed = sim.player.stun > 0;
     interp.before(s); sim.step(STEP, inp); G.acc -= STEP; n++;
-    if (s.t === t0) input.keep(inp); else if (inp.enter && p.vehicle === veh && (dazed || sim.player.stun > 0)) input.edges.add('enter');
+    if (s.t === was) input.keep(inp); else if (inp.enter && p.vehicle === veh && (dazed || sim.player.stun > 0)) input.edges.add('enter');
   }
   return n;
 }
-function frame(dt) {
+function frame(dt, now = performance.now()) {
   const c0 = performance.now(); G.dt = dt; input.pollPad(dt); let c1 = c0, c2 = c0;
   if (G.lost || G.mode === 'drop' || G.mode === 'failed') return;
   if (G.mode === 'title') titleCam(dt);
@@ -395,10 +432,11 @@ function frame(dt) {
     camera.updateMatrixWorld(); G.carAim = inCar && input.aiming && armedInCar(p); if (!inCar && p.aiming || G.carAim || inCar && input.firing) G.aimP = aimPoint(p); else { G.aimP = undefined; G.hot = false; }
     G.world.entities?.hide?.(inCar && rig.view === 2 && G.overlay !== 'photo' && !rig.busy ? car.id : null);
     const k = Math.min(1, dt * 6); vel.x += ((rig.pos.x - focus.x) / Math.max(dt, 0.004) - vel.x) * k; vel.z += ((rig.pos.z - focus.z) / Math.max(dt, 0.004) - vel.z) * k; focus = G.hold ? { x: p.x, z: p.z, y: p.y, vx: 0, vz: 0 } : rig.busy && rig.move && rig.move.t > 0.3 ? { x: rig.move.target.x, z: rig.move.target.z, y: rig.pos.y, vx: 0, vz: 0 } : rig.busy ? { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: 0, vz: 0 } : { x: rig.pos.x, z: rig.pos.z, y: rig.pos.y, vx: clamp(vel.x, -90, 90), vz: clamp(vel.z, -90, 90) };
-    if (G.hold && rig.move?.drop) { if (mayDraw()) { G.world.render(); if (G.drawn != null) G.drawn++; } G.frame++; return; } // build() does the rest
-    if (!stop && !rig.busy) { perf.gaps[perf.n++ % perf.gaps.length] = dt * 1000; stats.controlAt ??= performance.now(); }
+    if (G.hold && rig.move?.drop) { if (mayDraw()) { G.world.render(); fences.mark(); if (G.drawn != null) G.drawn++; } G.frame++; return; } // build() does the rest
+    if (!stop && !rig.busy) { if (drawnAt) perf.gaps[perf.n++ % perf.gaps.length] = now - drawnAt; stats.controlAt ??= performance.now(); }
     G.world.options.budgetMs = dt < 0.1 ? clamp(dt * 150, 2, 4) : clamp(dt * 150, 4, 30); // small while the game runs well; at 3 frames a second the queue must still drain
-    G.world.update(stop ? 0 : dt * G.slow, focus, v); gpu.begin(); G.world.render(); gpu.end(); if (G.drawn != null) G.drawn++; c2 = performance.now(); govern(dt, c2 - c0);
+    const gap = drawnAt ? now - drawnAt : 0, show = !stop || shows(); drawnAt = now; if (show || G.world.stats.queued) try { G.world.update(stop ? 0 : dt * G.slow, focus, v); } catch (e) { if ((G.bad = (G.bad || 0) + 1) < 5) console.error(e); } /* whatever fails there, the picture goes on */
+    if (show) { gpu.begin(); G.world.render(); gpu.end(); fences.mark(); stats.frames++; if (G.drawn != null) G.drawn++; } c2 = performance.now(); if (gap) govern(gap, G.cpuWas || 0);
     // GPS follows the waypoint, or the job when there is none
     const m = s.mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); if (!stop) { nav.update(dt, p, inCar); if (nav.arrived) { nav.arrived = null; hud.toast('You have arrived.', 1800); } } else if (map.open) nav.update(0, p, inCar); // a route appears while the map is open and the game waits
     hud.update(model(v, dt), dt); hud.coach(coach(p, inCar), input.device); map.frame(dt); if (map.open && map.cr && G.frame % 90 === 0) map.cr.replaceChildren(...credit());
@@ -407,13 +445,15 @@ function frame(dt) {
     touch.update(inCar, { enter: s.prompt?.key === 'enter', interact: retryOn(s) || !!s.prompt && s.prompt.key !== 'enter' && s.prompt.key !== 'aim', weapon: iconOf(p.weapons[p.slot]) }); if (phone.open && (G.frame % 30 === 0)) phone.tick();
     sound(v, p, car, dt, stop); if (performance.now() - G.saveAt > 30000 && !stop && s.wanted.state === 'clear') save();
   }
-  const c3 = performance.now(); G.frame++; stats.cpu += (c3 - c0 - stats.cpu) * 0.05; stats.simMs += (c1 - c0 - stats.simMs) * 0.05; stats.worldMs += (c2 - c1 - stats.worldMs) * 0.05; stats.uiMs += (c3 - c2 - stats.uiMs) * 0.05; stats.fps += (1 / Math.max(dt, 1e-3) - stats.fps) * 0.05; stats.hist[stats.n++ % 600] = c3 - c0;
+  const c3 = performance.now(); G.frame++; G.cpuWas = c3 - c0; stats.cpu += (c3 - c0 - stats.cpu) * 0.05; stats.simMs += (c1 - c0 - stats.simMs) * 0.05; stats.worldMs += (c2 - c1 - stats.worldMs) * 0.05; stats.uiMs += (c3 - c2 - stats.uiMs) * 0.05; stats.fps += (1 / Math.max(dt, 1e-3) - stats.fps) * 0.05; stats.hist[stats.n++ % 600] = c3 - c0;
 }
+/** While the game waits: draw only what looks different from the last picture. */
+function shows() { if (G.hold || G.overlay !== 'photo' && G.overlay !== 'pause' && G.overlay !== 'shop' && G.overlay !== 'map') return true; if (performance.now() - (G.wake || 0) < 700 && G.overlay === 'photo') return true; const n = performance.now(); if (n - (G.stillAt || 0) < 250) return false; G.stillAt = n; return true; }
 const groundAt = (x, z, y) => G.world.ground?.height?.(x, z, 0, y + 0.5) ?? 0;
 function photoCam(p) { const cp = Math.cos(PH.pitch), a = PH.yaw, y0 = p.y + 1.2, tx = p.x - Math.sin(a) * cp * PH.dist, tz = p.z + Math.cos(a) * cp * PH.dist, ty = y0 + Math.sin(PH.pitch) * PH.dist, f = wallHit(G.world.colliders, p.x, y0, p.z, tx, ty, tz); const y = Math.max(groundAt(tx, tz, p.y) + 0.25, y0 + (ty - y0) * f); camera.position.set(p.x + (tx - p.x) * f, y, p.z + (tz - p.z) * f); camera.lookAt(p.x, y0, p.z); camera.fov = PH.fov; camera.updateProjectionMatrix(); }
 const TC = { x: 1700, z: 2500, y: 25, yaw: -1.2, drift: 26, time: 7.2, dy: 0 }; let ta = 0; function titleCam(dt) { // from the bay, looking at the Brickell shore
   if (!settings.reducedMotion) ta += dt * 0.05; const v = G.view, x = TC.x + Math.sin(ta) * TC.drift, z = TC.z + Math.cos(ta * 0.7) * TC.drift * 2, y = TC.y + Math.sin(ta * 0.5) * 5, yaw = TC.yaw + Math.sin(ta * 0.6) * 0.05; camera.position.set(x, y, z); G.titleYaw = yaw; camera.lookAt(x + Math.sin(yaw) * 100, y - (TC.dy ?? 4), z - Math.cos(yaw) * 100); camera.fov = TC.fov || 46; camera.updateProjectionMatrix(); camera.updateMatrixWorld();
-  if (!G.titleT) { G.titleT = 1; G.world.setTimeOfDay?.(TC.time * 3600); } G.world.update(dt, { x: v.player.x, z: v.player.z, y, vx: 0, vz: 0 }, { ...v, time: TC.time * 3600, weather: 'clear', peds: [], projectiles: [] }); G.world.render();
+  if (!G.titleT) { G.titleT = 1; G.world.setTimeOfDay?.(TC.time * 3600); } G.world.update(dt, { x: v.player.x, z: v.player.z, y, vx: 0, vz: 0 }, { ...v, time: TC.time * 3600, weather: 'clear', peds: [], projectiles: [] }); G.world.render(); fences.mark();
 }
 const ECLS = { compact: 'compact', sedan: 'sedan', taxi: 'sedan', police: 'muscle', sports: 'sport', super: 'sport', suv: 'muscle', pickup: 'muscle', van: 'van', truck: 'van', bus: 'van', armored: 'van', moto: 'bike', scooter: 'bike', boat: 'muscle' };
 function sound(v, p, car, dt, stop) {
@@ -432,14 +472,15 @@ function sound(v, p, car, dt, stop) {
 if (typeof window !== 'undefined') import('./sim/vehicles.js').then(m => { G.types = m.TYPES; G.names = Object.fromEntries(Object.entries(m.TYPES).map(([k, t]) => [k, t.name])); }).catch(() => {});
 
 // ------------------------------------------------------------------ performance report: text for the player to copy, sent nowhere
-const perf = { gaps: new Float32Array(1800), n: 0, long: [], from: performance.now() };
+const perf = { gaps: new Float32Array(1800), n: 0, long: [], stalls: [], from: performance.now() };
 try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (perf.long.length < 400) perf.long.push([Math.round(e.startTime), Math.round(e.duration)]); }).observe({ type: 'longtask', buffered: true }); } catch {}
-const gpuName = () => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER); } catch { return 'unknown'; } };
 function report() {
-  const a = [...perf.gaps.slice(0, Math.min(perf.n, perf.gaps.length))].sort((x, y) => x - y), n = a.length, avg = a.reduce((x, y) => x + y, 0) / (n || 1), slow = a.slice(-Math.max(1, Math.ceil(n / 100))), low = slow.reduce((x, y) => x + y, 0) / slow.length, b = stats.boot, L = perf.long, ready = b.ready || 0, late = L.filter(x => x[0] > (stats.controlAt || 0)), w = G.world?.stats || {}, sz = renderer.getDrawingBufferSize(new THREE.Vector2()), f = x => (Number.isFinite(x) ? x.toFixed(1) : '-');
-  return ['Performance report, free of personal data and of your position', `Graphics: ${gpuName()}`, `Window ${innerWidth}x${innerHeight}, drawn at ${sz.x}x${sz.y}, inner scale ${f(w.scale)}, pixel ratio ${devicePixelRatio}`, `Quality ${settings.quality === 'auto' ? `automatic, now step ${auto.level} (${auto.now.q}), changes [second, step, frame ms, graphics ms]: ${JSON.stringify(auto.log)}` : settings.quality}, resolution ${settings.resScale}`, `Graphics time per frame: ${gpu.ms == null ? 'not told by this browser' : f(gpu.ms) + ' ms'}`,
+  const p = stats.probe, a = [...perf.gaps.slice(0, Math.min(perf.n, perf.gaps.length))].sort((x, y) => x - y), n = a.length, avg = a.reduce((x, y) => x + y, 0) / (n || 1), slow = a.slice(-Math.max(1, Math.ceil(n / 100))), low = slow.reduce((x, y) => x + y, 0) / slow.length, b = stats.boot, L = perf.long, ready = b.ready || 0, late = L.filter(x => x[0] > (stats.controlAt || 0)), w = G.world?.stats || {}, sz = renderer.getDrawingBufferSize(new THREE.Vector2()), f = x => (Number.isFinite(x) ? x.toFixed(1) : '-');
+  return ['Performance report, free of personal data and of your position', `Graphics: ${chip}`, `Window ${innerWidth}x${innerHeight}, drawn at ${sz.x}x${sz.y}, inner scale ${f(w.scale)}, pixel ratio ${devicePixelRatio}`, `Quality ${settings.quality === 'auto' ? `automatic, now step ${auto.level} (${auto.now.q}), changes [second, step, frame ms, graphics ms]: ${JSON.stringify(auto.log)}` : settings.quality}, resolution ${settings.resScale}`, `Graphics time per frame: ${gpu.ms == null ? 'not told by this browser' : f(gpu.ms) + ' ms'}; from handing over to finished ${f(fences.ms ?? NaN)} ms`,
+    `Machine test: ${p ? `${p.aborted ? 'stopped as too slow' : `${f(p.fixed)} ms and ${f(p.per)} ms a megapixel`}, ${p.n} pictures in ${p.took} ms` : software ? 'not needed, no graphics chip in use' : 'not finished'}; first step ${stats.start ?? auto.log[0]?.[1] ?? auto.level}, step that held ${auto.held ?? '-'}`, `Last visit: ${{ stall: 'the picture got stuck', unfinished: 'was never ended properly' }[before.trouble] || 'fine or none'}`,
+    `Pace: screen ${f(pacer.hz)} a second, asked for ${f(1000 / pacer.want)}, setting ${settings.frameRate}, ${stats.frames} drawn, ${fences.skipped} held back because the graphics chip was behind${fences.forced ? `, ${fences.forced} drawn without waiting longer` : ''}${fences.lost ? `, ${fences.lost} took over a second` : ''}${fences.broken ? ', no answer from the chip, so not waited for' : ''}${G.simple ? ', simplest picture chosen' : ''}`, `Cars and people: ${Math.round((G.sim?.load ?? 1) * 100)}% of the usual`, `Stuck for a second or more: ${perf.stalls.length ? perf.stalls.map(([t, g]) => `${g} ms at ${(t / 1000).toFixed(0)} s`).join(', ') : 'never'}`,
     `Frames per second: ${f(1000 / avg)} on average, ${f(1000 / low)} in the slowest 1% (last ${n} frames)`, `Work per frame on the processor: ${f(stats.cpu)} ms (game ${f(stats.simMs)}, city ${f(stats.worldMs)}, interface ${f(stats.uiMs)})`, `Last frame: ${w.drawCalls ?? '-'} draw calls, ${w.triangles ?? '-'} triangles, ${f((w.bytes || 0) / 1e6)} MB of city, ${w.queued ?? '-'} blocks waiting`,
-    `Start: ${Object.entries(b).map(([k, v]) => `${k} ${v}`).join(', ')}; in control after ${Math.round(stats.controlAt || 0)} ms`, `Long tasks: ${L.length - late.length} before control (longest ${Math.max(0, ...L.filter(x => !late.includes(x)).map(x => x[1]))} ms), ${late.length} after (longest ${Math.max(0, ...late.map(x => x[1]))} ms)`, `Processor cores ${navigator.hardwareConcurrency || '-'}, ${touch.on ? 'touch' : 'keys'}, ${AT ? 'free roam' : 'story'}, city built by ${G.world?.pool?.mode || 'workers'}`].join('\n');
+    `Start: ${Object.entries(b).map(([k, v]) => `${k} ${v}`).join(', ')}; in control after ${Math.round(stats.controlAt || 0)} ms`, `Long tasks: ${L.length - late.length} before control (longest ${Math.max(0, ...L.filter(x => !late.includes(x)).map(x => x[1]))} ms), ${late.length} after (longest ${Math.max(0, ...late.map(x => x[1]))} ms), last ones [second, ms]: ${JSON.stringify(late.slice(-12).map(([t, d]) => [Math.round(t / 1000), d]))}`, `Processor cores ${navigator.hardwareConcurrency || '-'}, ${touch.on ? 'touch' : 'keys'}, ${AT ? 'free roam' : 'story'}, city built by ${G.world?.pool?.mode || 'workers'}`].join('\n');
 }
 // ------------------------------------------------------------------ debug and tests
 window.__city = {
@@ -447,6 +488,6 @@ window.__city = {
   teleport(lonlat, heading = 0) { const [e, n] = toLocal(lonlat[0], lonlat[1]); G.sim.teleport(e, -n, heading); rig.snap(S().player); return G.world.whenReady?.(e, -n, 250); }, setTime: s => G.sim.setTime(s), setWeather: w => G.sim.setWeather(w), setWanted: n => G.sim.police.setStars(n), autopilot: on => (on ? G.bot.start() : G.bot.stop()),
   /** Runs the sim without drawing. Used by tests, because software rendering is far slower than real time. */
   fast(seconds) { G.fastRun = true; const n = Math.round(seconds * 60), t = performance.now(); for (let i = 0; i < n; i++) { advance(STEP + 1e-9); if (i % 6 === 5) { if (AT) liveStep(S().player); events(); const m = S().mission; nav.setTarget(m?.state === 'active' && m.target ? { x: m.target.x, z: m.target.z } : null); nav.update(0.1, S().player, S().player.mode === 'car'); } } rig.first = true; G.fastRun = false; return (performance.now() - t) / n; },
-  start, overlay, save, report, enter, reframe, here, drop,
+  auto, pacer, fences, health, setPicture, start, overlay, save, report, enter, reframe, here, drop,
 };
 boot().catch(e => { console.error(e); title.fail('The city could not be loaded. Check your connection and reload the page.'); });
