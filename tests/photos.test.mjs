@@ -1,0 +1,32 @@
+// Street photos to building fronts: a made-up street with a known answer is photographed by made-up panoramas, then read back.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rotation, project, view, cost, hidden, depth, blend, sky, mips, CAMERA, parts, WALL } from '../apps/city/live/photos/core.js';
+const ident = [Math.PI / 2, 0, 0]; // level camera looking north: x right = east, y down, z ahead = north
+const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m || ''} ${a} is not ${b}`);
+const mul = (R, x, y, z) => [R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z];
+
+test('a level camera turned north has east on its right and the sky above', () => {
+  const R = rotation(ident); mul(R, 0, 1, 0).forEach((v, i) => near(v, [0, 0, 1][i], 1e-9)); mul(R, 1, 0, 0).forEach((v, i) => near(v, [1, 0, 0][i], 1e-9)); mul(R, 0, 0, 1).forEach((v, i) => near(v, [0, -1, 0][i], 1e-9));
+  const o = [0, 0], im = { pano: true, w: 2048, full: 1024 }; project(im, 0, 0, 1, o); near(o[0], 1024, 1e-6); near(o[1], 512, 1e-6); project(im, 1, 0, 0, o); near(o[0], 1536, 1e-6); project(im, 0, -1, 1, o); near(o[1], 256, 1e-6);
+});
+// the wall: 8 m wide, 6 m high, standing at north = `at`, blue bricks with one red door from 2 to 3 m and a white window; a dark tree trunk 6 m in front of it when `tree`
+const paint = (x, z) => x > 2 && x < 3 && z < 2.2 ? [200, 30, 30] : x > 5 && x < 6.5 && z > 3 && z < 4.6 ? [240, 240, 240] : (Math.floor(x * 2) + Math.floor(z * 2)) % 2 ? [60, 80, 170] : [80, 100, 190];
+function photo(e, at, tree) {
+  const w = 1024, full = 512, top = 80, h = 300, data = new Uint8ClampedArray(w * h * 4), T = rotation(ident); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const a = ((i + .5) / w - .5) * 2 * Math.PI, b = ((j + top + .5) - full / 2) / w * 2 * Math.PI, c = [Math.sin(a) * Math.cos(b), Math.sin(b), Math.cos(a) * Math.cos(b)], d = [0, 1, 2].map(k => T[k] * c[0] + T[3 + k] * c[1] + T[6 + k] * c[2]); // back into the world
+    let q = [128, 128, 128]; if (d[1] > 1e-6) { const s = at / d[1], x = e + d[0] * s, z = CAMERA + d[2] * s; if (x > 0 && x < 8 && z > 0 && z < 6) q = paint(x, z); if (tree) { const u = (at - 6) / d[1]; if (Math.abs(e + d[0] * u - 4) < .35) q = [20, 18, 16]; } } const k = (j * w + i) * 4; data[k] = q[0]; data[k + 1] = q[1]; data[k + 2] = q[2]; data[k + 3] = 255; }
+  return { e, n: 0, R: rotation(ident), pano: true, w, h, full, top, data, mean: null };
+}
+const wall = { l: [0, 12], r: [8, 12], h: 6 };
+test('a wall is read back flat, the right way round, door and window in their places', () => {
+  const v = view(photo(4, 12), wall, 80, 60), at = (x, z) => [...v.slice(((59 - Math.floor(z * 10)) * 80 + Math.floor(x * 10)) * 3).slice(0, 3)]; const door = at(2.5, 1), win = at(5.8, 3.8); assert.ok(door[0] > 150 && door[1] < 70, String(door)); assert.ok(win.every(c => c > 200), String(win)); assert.ok(at(7.5, 1)[2] > 140);
+});
+test('the depth of a wall is found when the map has it in the wrong place', () => { for (const real of [12, 13.6, 10.8]) { const I = [0, 4, 8].map(e => photo(e, real)), [o] = depth(I, wall, 8); near(o, real - 12, .45, 'depth'); } });
+test('a tree in front of the wall drops out', () => {
+  const I = [4, 0, 8, -3, 11].map(e => photo(e, 12, true)), one = view(I[0], wall, 128, 128), b = blend(I, wall, 128, 128, 0), dark = (a, s) => { let n = 0; for (let i = 0; i < a.length; i += s) if (a[i] + a[i + 1] + a[i + 2] < 110) n++; return n / (a.length / s); }; assert.ok(dark(one, 3) > .06, 'the trunk hides nothing'); assert.ok(dark(b.px, 4) < .012, `still ${dark(b.px, 4)} of it dark`); assert.ok(b.colour[2] > b.colour[0] * 1.4, 'the wall is blue: ' + b.colour);
+});
+test('views from behind, from far off or along the wall are not used; a house in between hides it', () => { assert.ok(cost(wall, 4, 0) < 20); assert.equal(cost(wall, 4, 30), Infinity); assert.equal(cost(wall, 4, -40), Infinity); assert.equal(cost(wall, 40, 6), Infinity); assert.equal(hidden(wall, 4, 0, Float32Array.of(0, 12, 8, 12)), false); assert.equal(hidden(wall, 4, 0, Float32Array.of(0, 6, 8, 6)), true); });
+test('the sky over a gable is cleared, a white wall below is kept', () => { const W = 32, px = new Uint8ClampedArray(W * W * 4); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const roof = Math.abs(i - 16) > j - 2, k = (j * W + i) * 4, c = roof ? [120, 160, 220] : j < 12 ? [90, 60, 50] : [240, 240, 238]; px.set([...c, 255], k); } sky(px, W, W); assert.equal(px[3], 0); assert.equal(px[(6 * W + 16) * 4 + 3], 255); assert.equal(px[(24 * W + 16) * 4 + 3], 255); });
+test('smaller copies halve and stay opaque', () => { const L = mips(new Uint8ClampedArray(64 * 64 * 4).fill(200), 64, 64, 4); assert.deepEqual(L.map(a => a.length), [16384, 4096, 1024, 256]); assert.ok(L.every(a => a[0] === 200 && a[3] >= 199)); });
+test('a long wall is split, seen from the street left end first', () => { const W = Float64Array.of(7, 30, 1, 0, 0, 0, 20, 0, 1), P = parts(W, 0); assert.equal(W.length, WALL); assert.equal(P.length, 3); near(P[0].w, 10, 1e-9); assert.ok(P.every(p => p.h === 14 && p.id === 7 && p.y === 1)); assert.equal(new Set(P.map(p => p.k)).size, 3); for (const p of P) { const ix = -(p.lz) + p.rz, iy = p.rx - p.lx; assert.ok(ix * p.nx + iy * -p.nz < 0, 'left and right are swapped'); } });
