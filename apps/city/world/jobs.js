@@ -5,6 +5,7 @@ import { LiveSource } from '../live/tiles.js';
 import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
 import { terrainReady } from '../live/ground/terrain.js'; // sets hooks.terrain
 import { plug } from '../live/ground/places.js'; plug(); // fields, mapped trees, docks and fences travel with the building layer
+import { plug as plugRecords } from '../live/records/index.js'; plugRecords(); // what the county knows about each house
 import { hooks } from '../live/hooks.js';
 import { unpack } from '../live/shapes/pack.js';
 import { setBase, loadBin, loadJSON } from '../../../core/load.js';
