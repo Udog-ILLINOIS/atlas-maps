@@ -23,6 +23,9 @@ test('a wall is read back flat, the right way round, door and window in their pl
   const v = view(photo(4, 12), wall, 80, 60), at = (x, z) => [...v.slice(((59 - Math.floor(z * 10)) * 80 + Math.floor(x * 10)) * 3).slice(0, 3)]; const door = at(2.5, 1), win = at(5.8, 3.8); assert.ok(door[0] > 150 && door[1] < 70, String(door)); assert.ok(win.every(c => c > 200), String(win)); assert.ok(at(7.5, 1)[2] > 140);
 });
 test('the depth of a wall is found when the map has it in the wrong place', () => { for (const real of [12, 13.6, 10.8]) { const I = [0, 4, 8].map(e => photo(e, real)), [o] = depth(I, wall, 8); near(o, real - 12, .45, 'depth'); } });
+test('a camera whose place is a little off is moved onto the others', () => {
+  const I = [4, 0, 8, -2].map(e => photo(e, 12)); I[2].e += .6; const [, agree, D] = depth(I, wall, 8), [, before] = depth([I[0], I[2]], wall, 8); near(D[2][0] - D[0][0], .6, .3, 'the error along the wall'); near(D[1][0] - D[0][0], 0, .2); assert.ok(agree > before);
+});
 test('a tree in front of the wall drops out', () => {
   const I = [4, 0, 8, -3, 11].map(e => photo(e, 12, true)), one = view(I[0], wall, 128, 128), b = blend(I, wall, 128, 128, 0), dark = (a, s) => { let n = 0; for (let i = 0; i < a.length; i += s) if (a[i] + a[i + 1] + a[i + 2] < 110) n++; return n / (a.length / s); }; assert.ok(dark(one, 3) > .06, 'the trunk hides nothing'); assert.ok(dark(b.px, 4) < .012, `still ${dark(b.px, 4)} of it dark`); assert.ok(b.colour[2] > b.colour[0] * 1.4, 'the wall is blue: ' + b.colour);
 });
