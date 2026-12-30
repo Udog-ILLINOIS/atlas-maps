@@ -42,7 +42,7 @@ let flushing = null; const later = (k, v) => { late2.delete(k); late2.set(k, [v,
 /** Works out what each building of a tile is, once; whoever needs it waits for the same run. */
 const named = (t, how) => t.naming ||= t.identify && how(t.identify());
 /** Measured, but nothing found: the same as not measured, so no new mesh for it. (An empty list of trees does say something.) */
-const useful = o => { if (!o) return null; let r = null; for (const f in o) { const v = o[f]; if (!v || (f === 'roofs' || f === 'types') && !Object.keys(v).length) continue; (r ||= {})[f] = v; } return r; };
+const useful = o => { if (!o) return null; let r = null; for (const f in o) { const v = o[f]; if (!v || (f === 'roofs' || f === 'types' || f === 'fronts') && !Object.keys(v).length) continue; (r ||= {})[f] = v; } return r; };
 async function cellKept(cx, cy, known, kind, have) {
   known = useful(known);   const s = live ? sign(known || null) : '', x = cx >> 3, y = cy >> 3; const did = work.cells ||= { built: 0, again: 0, kept: 0, same: 0 }; if (have && have === s && ++did.same) return { same: true, sig: s }; const k = live && REV ? `mesh|${frame}|${cx}/${cy}` : '';
   if (k) { const e = late2.get(k)?.[0] || await get(k); if (e && (e.sig === s || !known)) { did.kept++; const r = late2.has(k) ? structuredClone(e) : e; return { ...r.r, soft: false, sig: r.sig, known: known ? undefined : r.known, ms: 0, kept: true }; } }

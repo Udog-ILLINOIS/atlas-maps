@@ -68,8 +68,10 @@ export function dress(q, k) {
   const letters = (e, y, hh, text, colr = lum(col) > 105 ? DARK : LIGHT, w = Math.min(e.l * .8, 16), m = .5) => sign(X(e, m, .16), y, Z(e, m, .16), e.nx, e.nz, w, hh, text, null, colr, 1), ux = best ? (best.cx - best.ax) / best.l : 1, uz = best ? (best.cz - best.az) / best.l : 0;
   const top = h, gh = Math.min(3.75, h - .15);
 
+  // a wall with a street photo on it already shows its door, porch, shopfront and signs: nothing invented goes in front of it
+  const shown = e => { const m = k.photo?.m; if (m) for (let i = 0; i < m.length; i += 2) if (Math.abs((m[i] - e.ax) * e.nx + (m[i + 1] - e.az) * e.nz) < 1.2 && Math.hypot(m[i] - (e.ax + e.cx) / 2, m[i + 1] - (e.az + e.cz) / 2) < e.l / 2) return true; return false; };
   // ---- businesses along the street
-  for (const e of E) if (e.units) for (const x of e.units) {
+  for (const e of E) if (e.units && !shown(e)) for (const x of e.units) {
     const f = T[x.t] || T.shop, hh = hash1(id * 7 + (x.c * 10 | 0) + (x.name.length * 131)), c = f[1][hh * 97 % 1 * f[1].length | 0], w = x.w, m = x.c, big = w > 9.5, sup = u.type === 'supermarket', s2 = hh * 255 | 0; if (gh < 2.4) continue;
     front(e, m, w, gh, f[0], c, .05, s2); if (f[0] !== K.door) bx(d, X(e, m / e.l, .1), Z(e, m / e.l, .1), w / 2, .12, (e.cx - e.ax) / e.l, (e.cz - e.az) / e.l, gh - .06, gh + .1, S.PLAIN, dim(c, .8)); // cornice over the front
     const aw = (x.fill ? hh < .3 : hh * 31 % 1 < f[2]) && w > 2.6 && e.gap > 2.5, text = x.name || '', store = !x.fill && w > 8 && q.A > 1200 && q.h < 14, parapet = store || q.h < 7 && !x.fill && (sup || x.t === 'fastfood' || big), sy = store ? Math.max(gh + 1.9, Math.min(h - .3, gh + 3.2)) : parapet ? Math.min(h + .1, gh + .75) : gh - .42 * gh / 3.6, sh = store ? 2.5 : parapet ? sup ? 1.9 : 1.15 : .56 * gh / 3.6, sw = Math.min(w * .92, Math.max(1.6, sh * (1.2 + text.length * .55)));
@@ -83,7 +85,7 @@ export function dress(q, k) {
     if (x.t === 'fastfood' && q.h < 7.6 && A > 110 && A < 900 && E.filter(k => k.face).length > 1) { const g = E.filter(k => k !== e && k.l > 6 && Math.abs(k.nx * e.nx + k.nz * e.nz) < .5)[0]; if (g) { prop(g, g.l * .3, 4.2, P.DRIVE, s2); front(g, g.l * .65, 1.9, 2.9, K.counter, c, .06, 200); } }
     if (sup) for (const s of [-1, 1]) prop(e, m + s * (w / 2 + 1.2), 1.6, P.CART, s2);
   }
-  if (!best) return; const e = best, f2 = e.face > 0;
+  if (!best) return; const e = best, f2 = e.face > 0; if (shown(e)) { if (e.gap > 2.5 && !e.units && /^(house|row|flats)$/.test(u.type)) { const m = e.l * (r2 < .5 ? .3 : .7), y = Math.min(e.gap - 1.9, 16), P = (t, o) => [X(e, t / e.l, o), Z(e, t / e.l, o)]; if (y > .5) cap(d, [[...P(m - .55, .1), ...P(m + .55, .1), ...P(m + .55, y), ...P(m - .55, y)]], .045, S.PLAIN, [178, 173, 163]); } return; }
   const portico = (n, H, w, out, c) => { for (let i = 0; i < n; i++) { const t = .5 + (i / (n - 1) - .5) * w / e.l, x = X(e, t, out - .35), z = Z(e, t, out - .35); bx(d, x, z, .32, .32, ux, uz, .5, H - .7, S.PLAIN, c); bx(d, x, z, .46, .46, ux, uz, H - .95, H - .7, S.PLAIN, c); } bx(d, X(e, .5, out / 2), Z(e, .5, out / 2), w / 2 + .6, out / 2 + .3, ux, uz, H - .7, H + .5, S.PLAIN, c, true); for (let i = 0; i < 3; i++) bx(d, X(e, .5, out / 2 + .3 * (2 - i)), Z(e, .5, out / 2 + .3 * (2 - i)), w / 2 + .7, out / 2, ux, uz, i ? i * .17 : -.1, .17 * (i + 1), S.PLAIN, dim(c, .94)); };
   const canopy = (w, out, y, c) => { bx(d, X(e, .5, out / 2), Z(e, .5, out / 2), w / 2, out / 2, ux, uz, y, y + .3, S.PLAIN, c, true); for (const s of [-1, 1]) bx(d, X(e, .5 + s * (w / 2 - .25) / e.l, out - .25), Z(e, .5 + s * (w / 2 - .25) / e.l, out - .25), .1, .1, ux, uz, 0, y, S.PLAIN, dim(c, .9)); };
   const nm = u.name || '', named = u.name || u.main || u.why === 'place';

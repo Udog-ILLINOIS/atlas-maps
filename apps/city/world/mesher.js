@@ -183,7 +183,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     }
   }
 
-  yield; for (const q of blds) { yield; const s = [b.n, 0, d.n, 0, signs.length, 0, lamps.length, 0, footOf(q)]; try { building(q, b, detail ? d : null, { dist: district(q.cx, q.cz), T, lamps, signs, texts, props, trees, at }); } catch (e) { console.error('building ' + q.id, e); if (!globalThis.document && !globalThis.WorkerGlobalScope) throw e; } /* one bad building must not empty the block; under Node it still fails the test */ s[1] = b.n; s[3] = d.n; s[5] = signs.length; s[7] = lamps.length; spans.push(s); }
+  const walls = []; yield; for (const q of blds) { yield; const s = [b.n, 0, d.n, 0, signs.length, 0, lamps.length, 0, footOf(q), walls.length, 0]; try { building(q, b, detail ? d : null, { dist: district(q.cx, q.cz), T, lamps, signs, texts, props, trees, at, walls }); } catch (e) { console.error('building ' + q.id, e); if (!globalThis.document && !globalThis.WorkerGlobalScope) throw e; } /* one bad building must not empty the block; under Node it still fails the test */ s[1] = b.n; s[3] = d.n; s[5] = signs.length; s[7] = lamps.length; s[10] = walls.length; spans.push(s); }
   yield; for (const t of around) for (const p of t.rest || []) if (p.t === 'gas') yield* forecourt(p.x, p.z, p.name); for (const q of blds) if (q.use?.type === 'gas') yield* forecourt(...(q.use.gas || [q.cx, q.cz]), q.use.name);
 
   /** Petrol station: canopy with pumps on the nearest free ground beside the road, and a name board at the kerb. */
@@ -238,8 +238,8 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     const zt = Math.ceil(z0 / 330) * 330; if (zt < z1) for (let i = 1; i < 120; i++) { const x = x1 - W * i / 120; if (at(x, zt) === 6 && hfAt(x, zt) > -.35) { props.push(x, hfAt(x, zt), zt, Math.PI / 2, 1, P.TOWER, hash1(zt | 0) * 255 | 0); break; } }
   }
   if (dist === D.PORT) for (let j = 0; j < 80; j++) for (let i = 0; i < 16; i++) { const gz = Math.floor(z0 / 3.1) + j, gx = Math.floor(x0 / 13.4) + i, x = (gx + .5) * 13.4, z = (gz + .5) * 3.1; if (x < x0 || x >= x1 || z < z0 || z >= z1 || gz % 9 === 0 || gz % 9 === 1 || gx % 6 === 0 || hash1((gz / 9 | 0) * 31 + (gx / 6 | 0) * 7) < .38) continue; let ok = hash1(gx * 97 + gz) < .93; for (const [a, e] of [[-6.5, 0], [6.5, 0], [0, -1.5], [0, 1.5], [0, 0]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, hash1(gx * 13 + gz * 57) * 255 | 0); }
-  yield* liftCell(T, box, cell.cx, cell.cy, { g, b, d, trees, props, lamps, signs, spans, decks });
-  return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false, !!cell.hf), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), texts, lamps: Float32Array.from(lamps), stalls: Float32Array.from(stalls), sigs: Float32Array.from(sigs) };
+  yield* liftCell(T, box, cell.cx, cell.cy, { g, b, d, trees, props, lamps, signs, walls, spans, decks });
+  return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false, !!cell.hf), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), walls: Float64Array.from(walls), texts, lamps: Float32Array.from(lamps), stalls: Float32Array.from(stalls), sigs: Float32Array.from(sigs) };
 }
 export const buildCellMesh = (...a) => drain(buildCellMeshG(...a));
 
