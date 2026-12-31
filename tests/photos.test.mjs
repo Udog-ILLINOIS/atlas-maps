@@ -1,7 +1,7 @@
 // Street photos to building fronts: a made-up street with a known answer is photographed by made-up panoramas, then read back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rotation, project, view, cost, hidden, depth, blend, sky, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
+import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
 const ident = [Math.PI / 2, 0, 0]; // level camera looking north: x right = east, y down, z ahead = north
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m || ''} ${a} is not ${b}`);
 const mul = (R, x, y, z) => [R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z];
@@ -32,7 +32,11 @@ test('a tree in front of the wall drops out', () => {
 test('views from behind, from far off or along the wall are not used; a house in between hides it', () => { assert.ok(cost(wall, 4, 0) < 20); assert.equal(cost(wall, 4, 30), Infinity); assert.equal(cost(wall, 4, -40), Infinity); assert.equal(cost(wall, 40, 6), Infinity); assert.equal(hidden(wall, 4, 0, Float32Array.of(0, 12, 8, 12)), false); assert.equal(hidden(wall, 4, 0, Float32Array.of(0, 6, 8, 6)), true); });
 test('the sky over a gable is cleared, a white wall below is kept', () => { const W = 32, px = new Uint8ClampedArray(W * W * 4); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) { const roof = Math.abs(i - 16) > j - 2, k = (j * W + i) * 4, c = roof ? [120, 160, 220] : j < 12 ? [90, 60, 50] : [240, 240, 238]; px.set([...c, 255], k); } sky(px, W, W); assert.equal(px[3], 0); assert.equal(px[(6 * W + 16) * 4 + 3], 255); assert.equal(px[(24 * W + 16) * 4 + 3], 255); });
 test('smaller copies halve and stay opaque', () => { const L = mips(new Uint8ClampedArray(64 * 64 * 4).fill(200), 64, 64, 4); assert.deepEqual(L.map(a => a.length), [16384, 4096, 1024, 256]); assert.ok(L.every(a => a[0] === 200 && a[3] >= 199)); });
-test('a long wall is split, seen from the street left end first', () => { const W = Float64Array.of(7, 30, 1, 0, 0, 0, 26, 0, 1, 1), P = parts(W, 0); assert.equal(W.length, WALL); assert.equal(P.length, 3); near(P[0].w, 10, 1e-9); assert.ok(P.every(p => p.h === 20 && p.sure && p.id === 7 && p.y === 1)); assert.equal(new Set(P.map(p => p.k)).size, 3); for (const p of P) { const ix = -(p.lz) + p.rz, iy = p.rx - p.lx; assert.ok(ix * p.nx + iy * -p.nz < 0, 'left and right are swapped'); } });
+test('a long wall is split, seen from the street left end first', () => { const W = Float64Array.of(7, 30, 1, 0, 0, 0, 26, 0, 1, 1), P = parts(W, 0); assert.equal(W.length, WALL); assert.equal(P.length, 3); near(P[0].w, 10, 1e-9); assert.ok(P.every(p => p.h === 23 && p.sure && p.id === 7 && p.y === 1)); assert.equal(new Set(P.map(p => p.k)).size, 3); for (const p of P) { const ix = -(p.lz) + p.rz, iy = p.rx - p.lx; assert.ok(ix * p.nx + iy * -p.nz < 0, 'left and right are swapped'); } });
 test('photos that disagree give the colour of a wall at most, trees not even that', () => {
   const r = { agree: .3, off: 15, patched: .1, green: .03, sharp: 5, seen: 1, views: 6 }; assert.equal(trust(r), 2); assert.equal(trust({ ...r, agree: .05, off: 40 }), 1); assert.equal(trust({ ...r, off: 41 }), 1); assert.equal(trust({ ...r, agree: .05, off: 12 }), 2, 'little contrast to compare, but the same light and colours'); assert.equal(trust({ ...r, agree: .13, off: 27, patched: .24 }), 1); assert.equal(trust({ ...r, green: .5 }), 0); assert.equal(trust({ ...r, seen: .4 }), 0); assert.equal(trust({ ...r, views: 1, agree: 0, off: 0, patched: 0 }), 2); assert.equal(trust({ ...r, views: 1, agree: 0, off: 0, patched: 0, sharp: 3 }), 1);
+});
+test('a band of sky above a wall of known height is cut and the wall drawn up to its top; a wall without one stays', () => {
+  const W = 32, make = k => { const px = new Uint8ClampedArray(W * W * 4); for (let i = 0; i < W * W; i++) px.set([...((i / W | 0) < k ? [120, 160, 220] : [140, 60, 50]), 255], i * 4); return px; };
+  const a = make(6); assert.equal(stretch(a, W, W), 6); assert.deepEqual([...a.slice(0, 3)], [140, 60, 50]); const b = make(0), c = b.slice(); assert.equal(stretch(b, W, W), 0); assert.deepEqual(b, c);
 });

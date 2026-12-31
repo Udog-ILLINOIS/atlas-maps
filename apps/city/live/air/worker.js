@@ -1,5 +1,6 @@
 // Fetches one 512 px piece of aerial photo at a time (one tile of zoom z), decodes it and makes the smaller copies, so that the page only has to hand it to the graphics card.
 import { airAt, mips } from './sources.js';
+import { courts } from './courts.js';
 let q = [], n = 0; const on = new Set(), id = t => t.z + '/' + t.x + '/' + t.y; const bad = new Map(), canvas = new OffscreenCanvas(512, 512), g = canvas.getContext('2d', { willReadFrequently: true });
 const bitmap = async u => { for (let i = 0; ; i++) try { const r = await fetch(u, { credentials: 'omit' }); if (r.status === 404 || r.status === 400 || r.status === 204) return null; if (!r.ok) throw new Error('HTTP ' + r.status); return await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none' }); } catch (e) { if (i > 0) throw e; await new Promise(r => setTimeout(r, 700)); } };
 async function piece({ z, x, y, lon, lat }) {
@@ -10,5 +11,12 @@ async function piece({ z, x, y, lon, lat }) {
     return { id: s.id, m: mips(d, 512, 7) };
   } return null;
 }
-async function go() { while (n < 4 && q.length) { const t = q.shift(); if (on.has(id(t))) continue; n++; on.add(id(t)); piece(t).catch(() => null).then(r => { n--; setTimeout(() => on.delete(id(t)), 5000); postMessage({ ...t, ...(r || { none: true }) }, r ? r.m.map(a => a.buffer) : []); go(); }); } }
-onmessage = ({ data }) => { q = data.want; go(); }; // the newest list replaces what has not begun
+/** Half-size copies of the near pieces, put together to look for painted courts once a whole ring of 4 x 4 is there. */
+const half = new Map(); let look = null, done = null;
+function search() {
+  const r = look; if (!r || done && Math.max(Math.abs(done[0] - r[0]), Math.abs(done[1] - r[1])) < 2) return; const D = []; for (let j = 0; j < 4; j++) for (let i = 0; i < 4; i++) { const d = half.get((r[0] + i) + '/' + (r[1] + j)); if (!d) return; D.push(d); } done = r;
+  const px = new Uint8Array(1024 * 1024 * 4); D.forEach((d, k) => { const x = (k & 3) * 256, y = (k >> 2) * 256; for (let j = 0; j < 256; j++) px.set(d.subarray(j * 1024, j * 1024 + 1024), ((y + j) * 1024 + x) * 4); });
+  const L = courts(px, 1024, 40075016.7 * Math.cos(r[2] / 57.29578) / 2 ** 28).filter(c => !c.none).map(c => ({ x: (r[0] + c.x / 256) / 2 ** 20, y: (r[1] + c.y / 256) / 2 ** 20, ux: c.ux, uy: c.uy, L: c.L })); if (L.length) postMessage({ courts: L });
+}
+async function go() { while (n < 4 && q.length) { const t = q.shift(); if (on.has(id(t))) continue; n++; on.add(id(t)); piece(t).catch(() => null).then(r => { n--; if (r && t.z === 20) { half.set(t.x + '/' + t.y, r.m[1].slice()); if (half.size > 40) half.delete(half.keys().next().value); } setTimeout(() => on.delete(id(t)), 5000); postMessage({ ...t, ...(r || { none: true }) }, r ? r.m.map(a => a.buffer) : []); go(); if (!n && !q.length) search(); }); } }
+onmessage = ({ data }) => { q = data.want; look = data.ring || look; go(); if (!n && !q.length) search(); }; // the newest list replaces what has not begun

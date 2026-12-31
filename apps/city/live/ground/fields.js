@@ -26,6 +26,7 @@ export function homeOf(r) {
 /** Works out once what a field shows: { ground: [[material, layer, p1, p2, ring], ...], solid: [[x, z, half length, half depth, angle, y0, y1, colour], ...], face: [...] } in metres */
 export function planOf(f) {
   if (f.plan) return f.plan; const ground = [], solid = [], face = [], G = (m, l, r, p1 = 0, p2 = 0) => ground.push([m, l, p1, p2, r]); f.plan = { ground, solid, face }; f.under = f.kind === 'track' ? M.TRACK : { sand: M.SAND, court: M.COURT, asphalt: M.ASPHALT, concrete: M.CONC }[f.surface] ?? M.FAIR;
+  if (f.kind === 'hoop') { stand(f.at, solid); return f.plan; }
   if (f.line) { if (f.inner === undefined) barrier(f, solid, face); return f.plan; } const F = frameOf(f.rings[0]); if (!F) return f.plan;
   const pen = (F, m = M.WHITE, lay = 5) => { const { cx, cz, c, s } = F, P = (u, v) => [cx + u * c - v * s, cz + u * s + v * c], an = Math.atan2(s, c), k = {
     P, seg(a, b, d, e, w = .12) { const l = Math.hypot(d - a, e - b); if (l < .05) return; const x = (d - a) / l * w / 2, y = (e - b) / l * w / 2; G(m, lay, [...P(a - x + y, b - y - x), ...P(d + x + y, e + y - x), ...P(d + x - y, e + y + x), ...P(a - x - y, b - y + x)], 255); },
@@ -93,6 +94,10 @@ function gear(f, F, solid, face) { // a climbing tower with a slide, swings and 
   const A = Math.abs(area(f.rings[0])); if (A < 60) return; const P = (u, v) => [F.cx + u * F.c - v * F.s, F.cz + u * F.s + v * F.c], an = Math.atan2(F.s, F.c), col = [[196, 60, 44], [36, 104, 168], [226, 168, 40], [60, 132, 74]], B = (u, v, a, b, y0, y1, c) => { const p = P(u, v); solid.push([p[0], p[1], a, b, an, y0, y1, c]); }, n = clamp(Math.round(A / 420), 1, 3);
   for (let i = 0; i < n; i++) { const u = (i - (n - 1) / 2) * Math.min(14, F.L / n), v = (hash1(f.id + i) - .5) * F.W * .2, k = col[(f.id + i) % 4], j = col[(f.id + i + 1) % 4]; if (!inPoly(f.rings, ...P(u, v))) continue; for (const a of [-1, 1]) for (const b of [-1, 1]) B(u + a * .9, v + b * .9, .06, .06, 0, 3, k); B(u, v, 1, 1, 1.35, 1.45, DARK); B(u, v, 1.15, 1.15, 2.95, 3.1, j); const a = P(u + 1, v), b = P(u + 3.9, v); face.push([a[0], a[1], b[0], b[1], 1.3, 1.75, .1, .45, j]); const w = P(u + 2.45, v); solid.push([w[0], w[1], 0, 0, an, 0, 0, j]);
     if (F.L / n > 9) { const s = u - 4.4; for (const b of [-1.9, 1.9]) B(s, v + b, .07, .07, 0, 2.5, STEEL); B(s, v, .05, 1.9, 2.42, 2.52, STEEL); for (const b of [-.8, .8]) { B(s, v + b, .12, .26, .5, .55, DARK); B(s, v + b - .22, .012, .012, .55, 2.45, DARK); B(s, v + b + .22, .012, .012, .55, 2.45, DARK); } } }
+}
+/** A basketball hoop on its own post: [x, z of the post, unit direction into the court] */
+function stand([x, z, ux, uz], solid) {
+  const an = Math.atan2(uz, ux), B = (u, hu, hv, y0, y1, c) => solid.push([x + ux * u, z + uz * u, hu, hv, an, y0, y1, c]); B(0, .08, .08, 0, 3.4, DARK); B(.55, .55, .05, 3.2, 3.32, DARK); B(1.12, .03, .9, 2.9, 3.95, WHITE); B(1.155, .012, .3, 3.05, 3.09, ORANGE); B(1.155, .012, .3, 3.46, 3.5, ORANGE); for (const v of [-.29, .27]) solid.push([x + ux * 1.155 - uz * v, z + uz * 1.155 + ux * v, .012, .02, an, 3.05, 3.5, ORANGE]); B(1.5, .23, .23, 3.02, 3.07, ORANGE);
 }
 function barrier(f, solid, face) {
   const p = f.pts, h = f.h, fence = f.kind === 'fence'; for (let i = 0; i + 3 < p.length; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = Math.hypot(dx, dz); if (l < .3) continue; const n = Math.ceil(l / 24), an = Math.atan2(dz, dx); for (let k = 0; k < n; k++) { const a = [p[i] + dx * k / n, p[i + 1] + dz * k / n], b = [p[i] + dx * (k + 1) / n, p[i + 1] + dz * (k + 1) / n]; if (!fence) { solid.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, l / n / 2, f.kind === 'hedge' ? .4 : .13, an, 0, h, f.kind === 'hedge' ? [58, 82, 40] : [158, 148, 132]]); continue; }

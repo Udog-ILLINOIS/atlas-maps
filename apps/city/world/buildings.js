@@ -54,7 +54,7 @@ export function styleOf(q, dist) {
   return a > 420 ? r < .5 ? S.MIDRISE : S.SHOP : S.HOUSE;
 }
 const STAND = [[232, 228, 214], [214, 206, 188], [206, 210, 212], [190, 178, 158]];
-const FH = { [S.HOUSE]: 3.2, [S.DECO]: 3.5, [S.GLASS]: 3.9, [S.CONDO]: 3.15, [S.OFFICE]: 3.8, [S.WAREHOUSE]: 5.5, [S.SHOP]: 4.6, [S.GARAGE]: 3.1, [S.PLAIN]: 3, [S.MIDRISE]: 3.2, [S.BRICK]: 3.4, [S.STONE]: 3.4, [S.GOTHIC]: 9, [S.SCHOOL]: 3.9, [S.STADIUM]: 6.2, [S.SEATS]: 3 }, BAY = { [S.HOUSE]: 3.4, [S.DECO]: 3.1, [S.GLASS]: 1.6, [S.CONDO]: 3.6, [S.OFFICE]: 2.9, [S.WAREHOUSE]: 6, [S.SHOP]: 4.2, [S.GARAGE]: 5.4, [S.PLAIN]: 3, [S.MIDRISE]: 3.3, [S.BRICK]: 2.5, [S.STONE]: 2.3, [S.GOTHIC]: 3.4, [S.SCHOOL]: 3.6, [S.STADIUM]: 5, [S.SEATS]: 3 };
+const FH = { [S.HOUSE]: 3.2, [S.DECO]: 3.5, [S.GLASS]: 3.9, [S.CONDO]: 3.15, [S.OFFICE]: 3.8, [S.WAREHOUSE]: 5.5, [S.SHOP]: 4.6, [S.GARAGE]: 3.1, [S.PLAIN]: 3, [S.MIDRISE]: 3.2, [S.BRICK]: 3.4, [S.STONE]: 3.4, [S.GOTHIC]: 9, [S.SCHOOL]: 4.5, [S.STADIUM]: 6.2, [S.SEATS]: 3 }, BAY = { [S.HOUSE]: 3.4, [S.DECO]: 3.1, [S.GLASS]: 1.6, [S.CONDO]: 3.6, [S.OFFICE]: 2.9, [S.WAREHOUSE]: 6, [S.SHOP]: 4.2, [S.GARAGE]: 5.4, [S.PLAIN]: 3, [S.MIDRISE]: 3.3, [S.BRICK]: 2.5, [S.STONE]: 2.3, [S.GOTHIC]: 3.4, [S.SCHOOL]: 3.6, [S.STADIUM]: 5, [S.SEATS]: 3 };
 
 /** Rectangles (at most four, along the main axis c,s) which together cover an L, T or U plan, or null. -> [u0, v0, u1, v1, open gable low, high, ridge along u] */
 export function wings(ring, c, s, A) {

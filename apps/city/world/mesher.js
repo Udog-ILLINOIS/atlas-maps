@@ -87,6 +87,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     if (pier) for (const r of c) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); if (l > .1) wall(r[i], r[i + 1], r[j], r[j + 1], .25, .25, -.35, -.35, (r[j + 1] - r[i + 1]) / l, -(r[j] - r[i]) / l, M.DECK, 60); }
   }
   if (hooks.fields) for (const t of around) for (const f of t.fields || []) if (hit(f.box, box, 3)) { yield; hooks.fields(f, { g, d: detail ? d : null, box, at }); }
+  if (hooks.fields && detail) for (const h of T.known?.hoops || []) { const [x, z, ux, uz] = h, free = at(x + ux * 4, z + uz * 4); if (at(x, z) !== 1 && free !== 1 && free !== 2 && around.some(t => (t.fields || []).some(f => f.kind === 'yard' && inPoly([f.pts], x, z)))) hooks.fields({ kind: 'hoop', id: 7, at: h }, { g, d, box, at }); } // seen in the aerial photo; only on school grounds, for a roof can look like a court
   yield; cell.wat.slice(0, cell.nw).forEach((p, i) => { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3, (cell.wl?.[i] || 0) + (T.tile?.live ? WATER_Y - .03 : 0)); });
   const zeb = [], twin = (x, z) => { for (let q = 0; q < zeb.length; q += 2) if (Math.hypot(zeb[q] - x, zeb[q + 1] - z) < 4) return true; return false; }; // one crossing, though the map may draw its path twice
   // paths and rail (the elevated people mover gets its own concrete guideway)
