@@ -74,8 +74,8 @@ export function blend(ims, wall, W, H, o, D = ims.map(() => NONE)) {
 }
 /** Is it a picture of this wall? Photos from several spots that agree show the wall; a tree, a yard or the house next door looks different from each. -> 2 the picture, 1 only its colour, 0 nothing */
 export function trust(r) {
-  if (r.green > .3 || r.sharp < 2) return 0; const few = r.views < 3, clear = r.seen > .85 && r.green < .12 && r.patched < .2;
-  if (r.agree >= .15 && r.off < 35 && r.seen > .55 && r.patched < .3 || clear && (few ? r.sharp >= 4 : r.off <= 21 && r.sharp >= 3)) return 2; return r.green < .1 && r.seen > .55 && r.patched < .3 ? 1 : 0;
+  if (r.green > (r.agree >= .2 ? .4 : .3) || r.sharp < 2) return 0; const whole = r.seen > .55 && r.patched < .3, clear = r.seen > .85 && r.green < .12 && r.patched < .2;
+  if (whole && (r.agree >= .15 && r.off < 35 || r.agree >= .12 && r.off < 27 && r.patched < .22 && r.green < .22 || r.views > 2 && r.off < 14 && r.patched < .2 && r.green < .2) || clear && (r.views < 3 ? r.sharp >= 4 : r.off <= 21 && r.sharp >= 3)) return 2; return r.green < .1 && whole ? 1 : 0;
 }
 /** Clears the sky above a gable: what is bright, bluish or white, and joined to the top edge. Only in the upper half: a pale wall below is a wall. */
 export function sky(px, W, H) {
