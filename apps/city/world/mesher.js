@@ -5,6 +5,7 @@ import { Geo, M, P, TREE } from './geo.js';
 import { building, lite } from './buildings.js';
 import { liftCell, liftFar } from './relief.js';
 import { hooks } from '../live/hooks.js';
+import { WHAT, whatOf, squeeze } from './what.js';
 
 // landuse kind -> [material, layer, occupancy]
 const LU = { field: [M.FAIR, 2, 5], park: [M.PARK, 1, 8], grass: [M.PARK, 1, 8], garden: [M.PARK, 2, 8], golf: [M.FAIR, 1, 8], golf_course: [M.FAIR, 1, 8], fairway: [M.FAIR, 2, 8], rough: [M.PARK, 1, 8], tee: [M.GREEN, 2, 8], green: [M.GREEN, 2, 8], bunker: [M.SAND, 2, 5], pitch: [M.COURT, 2, 5], playground: [M.COURT, 2, 5], track: [M.TRACK, 2, 5], beach: [M.SAND, 1, 6], sand: [M.SAND, 1, 6], wood: [M.WOOD, 1, 9], forest: [M.WOOD, 1, 9], scrub: [M.WOOD, 1, 9], cemetery: [M.PARK, 1, 8], parking: [M.LOT, 2, 5], pool: [M.POOL, 4, 5], swimming_pool: [M.POOL, 4, 5], basin: [M.POOL, 4, 5], pier: [M.DECK, 3, 5], plaza: [M.PAVE, 2, 5], pedestrian: [M.PAVE, 2, 5], industrial: [M.LOT, 1, 0], airport: [M.PARK, 1, 5], construction: [M.DIRT, 1, 5], brownfield: [M.DIRT, 1, 0], greenfield: [M.PARK, 1, 0], recreation_ground: [M.PARK, 1, 8], dog_park: [M.PARK, 2, 8], flowerbed: [M.PARK, 2, 8], wetland: [M.WOOD, 1, 9], meadow: [M.PARK, 1, 8], apron: [M.LOT, 2, 5], helipad: [M.LOT, 2, 5], runway: [M.ASPHALT, 3, 5], taxiway: [M.ASPHALT, 3, 5] };
@@ -39,6 +40,14 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     for (let s = Math.ceil(acc / 5.4 - 1e-6) * 5.4; s + 5.4 <= acc + l + .6; s += 5.4) { const cx = ax + ux * (s + 2.7 - acc), cz = az + uz * (s + 2.7 - acc); if (!own(cx, cz)) continue;
       for (const g of [1, -1]) { let ok = true; for (const v of [3.8, 5.8, 7.8]) for (const e of [-2, 2]) { const o = at(cx + ux * e - uz * v * g, cz + uz * e + ux * v * g); if (o === 1 || o === 2 || o === 3 || o === 4) ok = false; } if (!ok) continue; bays.push([cx, cz, ux, uz, g, s]); for (const e of [-1.35, 1.35]) stalls.push(cx + ux * e - uz * 5.6 * g, cz + uz * e + ux * 5.6 * g, Math.atan2(-uz * g, -ux * g)); } } acc += l; } }
   for (const [cx, cz, ux, uz, g] of bays) stampSeg(cx - uz * 3 * g, cz + ux * 3 * g, cx - uz * 7 * g, cz + ux * 7 * g, 2.8, 5);
+  // the fine answer to "what is here", for everything that puts something on the ground and for whoever reads the aerial photo
+  yield; const curbs = []; for (let i = 0, A = T.walks; i < A.length; i += 8) if (Math.min(A[i], A[i + 3]) < x1 + 4 && Math.max(A[i], A[i + 3]) > x0 - 4 && Math.min(A[i + 1], A[i + 4]) < z1 + 4 && Math.max(A[i + 1], A[i + 4]) > z0 - 4) curbs.push([A[i], A[i + 1], A[i + 3], A[i + 4], A[i + 6]]);
+  const what = whatOf({ box, land: cell.land, water: cell.wat, lus, roads, paths, walks: curbs, around, bays, hit }), is = (x, z) => what.at(x, z);
+  /** May a thing of the street (post, lamp, bench) stand here? On the pavement or the strip beside it: never on a carriageway, in a building, or on land behind a wall. */
+  const street = (x, z) => { const o = is(x, z), k = o & 31; return o === 255 || !(o & WHAT.INNER) && (k === WHAT.WALK || k === WHAT.OPEN || k === WHAT.GREEN); };
+
+  // where the aerial photo has been read, cars stand where it shows them, in the bays it shows
+  const SEEN = T.known?.seen; if (SEEN) { const C = []; for (let i = 0; i + 9 < SEEN.length; i += 10) { const [x, z, a, l, w] = SEEN.slice(i, i + 5); if (l !== 4.6 || w !== 1.9 || !own(x, z)) continue; const k = is(x, z) & 31; if (k !== WHAT.LOT && k !== WHAT.OPEN) continue; C.push(x, z, Math.atan2(Math.cos(a), -Math.sin(a))); } if (C.length) { stalls.length = 0; stalls.push(...C); } }
 
   const LK = T.tile?.live ? look() : null, species = (h, street) => { const c = LK.climate; return c === 0 ? h < .3 ? TREE.ROYAL : h < .55 ? TREE.COCO : h < .7 ? TREE.SABAL : TREE.OAK : c === 1 ? h < .55 ? TREE.ELM : h < .85 ? TREE.OAK : TREE.SABAL : c === 4 ? h < .5 ? TREE.SABAL : TREE.OAK : c === 3 && !street ? h < .6 ? TREE.PINE : TREE.ELM : street ? TREE.ELM : h < .62 ? TREE.ELM : h < .9 ? TREE.OAK : TREE.PINE; };
   // ---- ground primitives
@@ -86,7 +95,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     flat(c, mat, lay, pier ? .25 : 0, p1 ?? hash1(ringBox(p.rings[0])[0] * 7 | 0) * 255);
     if (pier) for (const r of c) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); if (l > .1) wall(r[i], r[i + 1], r[j], r[j + 1], .25, .25, -.35, -.35, (r[j + 1] - r[i + 1]) / l, -(r[j] - r[i]) / l, M.DECK, 60); }
   }
-  if (hooks.fields) for (const t of around) for (const f of t.fields || []) if (hit(f.box, box, 3)) { yield; hooks.fields(f, { g, d: detail ? d : null, box, at }); }
+  if (hooks.fields) for (const t of around) for (const f of t.fields || []) if (hit(f.box, box, 3)) { yield; hooks.fields(f, { g, d: detail ? d : null, box, at, seen: T.known?.seen }); }
   if (hooks.fields && detail) for (const h of T.known?.hoops || []) { const [x, z, ux, uz] = h, free = at(x + ux * 4, z + uz * 4); if (at(x, z) !== 1 && free !== 1 && free !== 2 && around.some(t => (t.fields || []).some(f => f.kind === 'yard' && inPoly([f.pts], x, z)))) hooks.fields({ kind: 'hoop', id: 7, at: h }, { g, d, box, at }); } // seen in the aerial photo; only on school grounds, for a roof can look like a court
   yield; cell.wat.slice(0, cell.nw).forEach((p, i) => { const c = clipPoly(p, box); if (c) flat(c, M.CANAL, 3, (cell.wl?.[i] || 0) + (T.tile?.live ? WATER_Y - .03 : 0)); });
   const zeb = [], twin = (x, z) => { for (let q = 0; q < zeb.length; q += 2) if (Math.hypot(zeb[q] - x, zeb[q + 1] - z) < 4) return true; return false; }; // one crossing, though the map may draw its path twice
@@ -126,10 +135,10 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   yield; for (const r of roads) { yield;
     const p = r.pts, y = r.y, w = r.w / 2, svc = minor(r), lay = svc ? 5 : 6, n = p.length / 2; if (decks.length & 1) decks.push(g.n); if (r.lev) decks.push(g.n); if (r.lev < 0) { tunnel(r); decks.push(g.n); continue; }
     const L = offsetLine(p, -w), R = offsetLine(p, w), acc = [0]; for (let i = 1; i < n; i++) acc.push(acc[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]));
-    const lanes = clamp(r.lanes, 1, 10), mk = MARK[r.kind] ?? 0, big = r.kind === 'motorway' || r.kind === 'trunk' || r.link; let stripes = null, cont;
+    const lanes = clamp(r.lanes, 1, 10), mk = MARK[r.kind] ?? 0, big = r.kind === 'motorway' || r.kind === 'trunk' || r.link, side = svc ? 1 : big ? 2 : 0 /* the same for the joints: one road is one surface */; let stripes = null, cont;
     for (let i = 0; i < n - 1; i++) {
       const a = 2 * i, e = a + 2; if (!own((p[a] + p[e]) / 2, (p[a + 1] + p[e + 1]) / 2)) continue; const ya = y[i], yb = y[i + 1], el = r.lev > 0 || Math.max(ya, yb) > .35, yo = cell.hf && !el ? Math.max(0, hfAt((p[a] + p[e]) / 2, (p[a + 1] + p[e + 1]) / 2)) : 0;
-      quad([L[a], L[a + 1], R[a], R[a + 1], R[e], R[e + 1], L[e], L[e + 1]], [ya + yo, ya + yo, yb + yo, yb + yo], M.ASPHALT, lay, lanes, svc ? 1 : big ? 2 : 0, [acc[i], -w, acc[i], w, acc[i + 1], w, acc[i + 1], -w]);
+      quad([L[a], L[a + 1], R[a], R[a + 1], R[e], R[e + 1], L[e], L[e + 1]], [ya + yo, ya + yo, yb + yo, yb + yo], M.ASPHALT, lay, lanes, side, [acc[i], -w, acc[i], w, acc[i + 1], w, acc[i + 1], -w]);
       if (el) {
         const dx = p[e] - p[a], dz = p[e + 1] - p[a + 1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, br = r.lev > 0, th = br ? 1.05 : 0, q = .3, A = [L[a] - nx * q, L[a + 1] - nz * q, L[e] - nx * q, L[e + 1] - nz * q], B = [R[a] + nx * q, R[a + 1] + nz * q, R[e] + nx * q, R[e + 1] + nz * q], la = br ? ya - th : -.2, lb = br ? yb - th : -.2;
         wall(A[0], A[1], A[2], A[3], ya, yb, la, lb, -nx, -nz, M.CONC, 1); wall(B[0], B[1], B[2], B[3], ya, yb, la, lb, nx, nz, M.CONC, 1);
@@ -152,7 +161,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
       }
     }
     for (const [k, e] of [[0, 1], [n - 1, n - 2]]) if (r.deg[k] > 1 && own(p[2 * k], p[2 * k + 1])) { // round caps fill the joints
-      const an = Math.atan2(p[2 * k + 1] - p[2 * e + 1], p[2 * k] - p[2 * e]), yo = cell.hf && y[k] < .35 ? Math.max(0, hfAt(p[2 * k], p[2 * k + 1])) : 0, c = gv(p[2 * k], y[k] + yo, p[2 * k + 1], acc[k], 0, M.ASPHALT, lay, lanes, 1), N = svc ? 5 : 8; for (let j = 0; j <= N; j++) { const t = an - Math.PI / 2 + Math.PI * j / N; gv(p[2 * k] + Math.cos(t) * w, y[k] + yo, p[2 * k + 1] + Math.sin(t) * w, acc[k], 0, M.ASPHALT, lay, lanes, 1); if (j) g.t[lay].push(c, c + 1 + j, c + j); }
+      const an = Math.atan2(p[2 * k + 1] - p[2 * e + 1], p[2 * k] - p[2 * e]), yo = cell.hf && y[k] < .35 ? Math.max(0, hfAt(p[2 * k], p[2 * k + 1])) : 0, c = gv(p[2 * k], y[k] + yo, p[2 * k + 1], acc[k], 0, M.ASPHALT, lay, lanes, side), N = svc ? 5 : 8; for (let j = 0; j <= N; j++) { const t = an - Math.PI / 2 + Math.PI * j / N; gv(p[2 * k] + Math.cos(t) * w, y[k] + yo, p[2 * k + 1] + Math.sin(t) * w, acc[k], 0, M.ASPHALT, lay, lanes, side); if (j) g.t[lay].push(c, c + 1 + j, c + j); }
     }
   }
   function tunnel(r) { const p = r.pts, w = r.w / 2 + .5, L = offsetLine(p, -w), R = offsetLine(p, w); for (let i = 0; i + 3 < p.length; i += 2) { const e = i + 2; if (!own((p[i] + p[e]) / 2, (p[i + 1] + p[e + 1]) / 2)) continue; const ya = r.y[i / 2], yb = r.y[i / 2 + 1], dx = p[e] - p[i], dz = p[e + 1] - p[i + 1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, q = [L[i], L[i + 1], R[i], R[i + 1], R[e], R[e + 1], L[e], L[e + 1]], ha = Math.min(-.1, ya + 5), hb = Math.min(-.1, yb + 5); quad(q, [ya, ya, yb, yb], M.ASPHALT, 6, 2, 0, [0, -w, 0, w, l, w, l, -w]); if (Math.max(ya, yb) < -.3) { wall(q[0], q[1], q[6], q[7], ha, hb, ya, yb, nx, nz, M.CONC, 2); wall(q[2], q[3], q[4], q[5], ha, hb, ya, yb, -nx, -nz, M.CONC, 2); under(q, ha, hb); } } }
@@ -178,9 +187,11 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
       { const zx = J.x + dx * (c + 2.6), zz = J.z + dz * (c + 2.6); let dup = false; for (let q = 0; q < zeb.length; q += 2) if (Math.hypot(zeb[q] - zx, zeb[q + 1] - zz) < Math.max(9, w + 5)) dup = true; if (!dup) band(c + 1.1, c + 4.1, M.ZEBRA, -w, w); } if (!lit || r.oneway && r.oneway * dir > 0) continue;
       band(c + 5, c + 5.45, M.WHITE, -w, r.oneway ? w : -.1); // traffic arrives travelling (-dx,-dz); its right-hand side is (dz,-dx) = -n
       // the post stands on the driver's side: beyond the junction on a mast, or beside the stop line in Europe; moved out until it is off every carriageway
-      const eur = LK && (LK.eu || LK.uk || !LK.na && !LK.ea), sd = LK?.left ? -1 : 1, reach = clamp(r.w * (r.oneway ? .8 : .45) + 1.3, 3.5, 12), hd = Math.atan2(-dx, dz), ds = eur ? c + 4.9 : -(c + 1.4); let px, pz, out = r.w / 2 + (eur ? .7 : 1.3), clear = false;
-      for (let g = 0; g < 9 && !clear; g++, out += 1) { px = J.x + dx * ds - nx * out * sd; pz = J.z + dz * ds - nz * out * sd; clear = !onRoad(px, pz); } if (!clear) continue;
-      sigs.push(px, pz, hd, reach, J.x + dx * (c + 5), J.z + dz * (c + 5)); props.push(px, 0, pz, hd, eur ? 1 : sd * (reach + out - r.w / 2 - 1.3) / 6, eur ? P.SIGNAL_POST : LK?.ea ? P.SIGNAL_ARM : P.SIGNAL, 0);
+      const eur = LK && (LK.eu || LK.uk || !LK.na && !LK.ea), sd = LK?.left ? -1 : 1, reach = clamp(r.w * (r.oneway ? .8 : .45) + 1.3, 3.5, 12), hd = Math.atan2(-dx, dz), ds = eur ? c + 4.9 : -(c + 1.4); let px, pz, out, side = sd, clear = false;
+      // the usual corner first, then the other side of the street, then the corners on this side of the junction: where none is free, the lights hang without a post of ours
+      for (const [d2, s2] of [[ds, sd], [ds, -sd], [c + 1, sd], [c + 1, -sd]]) { out = r.w / 2 + (eur ? .7 : 1.3); for (let g = 0; g < 4 && !clear; g++, out += .9) { px = J.x + dx * d2 - nx * out * s2; pz = J.z + dz * d2 - nz * out * s2; clear = street(px, pz) && !onRoad(px, pz); side = s2; if (clear) { out -= .9; } } if (clear) break; }
+      if (!clear) { out = r.w / 2 + 1.3; px = J.x + dx * ds - nx * out * sd; pz = J.z + dz * ds - nz * out * sd; }
+      sigs.push(px, pz, hd, reach, J.x + dx * (c + 5), J.z + dz * (c + 5)); if (clear) props.push(px, 0, pz, hd, eur ? 1 : side * (reach + out - r.w / 2 - 1.3) / 6, eur ? P.SIGNAL_POST : LK?.ea ? P.SIGNAL_ARM : P.SIGNAL, 0);
     }
   }
 
@@ -208,11 +219,11 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
         const c = Math.round(s + q), x = p[i] + ux * q, z = p[i + 1] + uz * q; if (!own(x, z)) continue; const y = r.y[i / 2] + (r.y[i / 2 + 1] - r.y[i / 2]) * q / l;
         for (const sd of [-1, 1]) {
           const nx = -uz * sd, nz = ux * sd, off = r.w / 2, ww = walkWidth(r, dd, sd), vg = r.verge?.[sd > 0 ? 1 : 0] || 0, hd = Math.atan2(-nx, nz);
-          if (c % gap === (sd > 0 ? 0 : gap >> 1) && (r.kind !== 'residential' || sd > 0 || deco)) { const X = x + nx * (off + (el ? .12 : .55)), Z = z + nz * (off + (el ? .12 : .55)), o = at(X, Z); if (el || y > .35 || o === 3 || o === 0 || o === 8) lampAt(X, Z, hd, deco, y); }
+          if (c % gap === (sd > 0 ? 0 : gap >> 1) && (r.kind !== 'residential' || sd > 0 || deco)) { const X = x + nx * (off + (el ? .12 : .55)), Z = z + nz * (off + (el ? .12 : .55)), o = at(X, Z); if (el || y > .35 || (o === 3 || o === 0 || o === 8) && street(X, Z)) lampAt(X, Z, hd, deco, y); }
           if (!st || y > .3) continue; const in2 = vg > .8 ? Math.min(vg / 2, 2) : ww > 2.2 ? .9 : ww + 1.2, X = x + nx * (off + in2), Z = z + nz * (off + in2), h = hash1(r.id * 31 + c * 7 + sd), o = at(X, Z);
           if (!T.known?.trees && c % tg === (sd > 0 ? 5 : 3)) { const g0 = c % gap; if (h < (LK ? LK.climate > 3 ? .3 : LK.region === 'tokyo' && r.kind === 'residential' ? .1 : LK.region === 'uk' && r.kind === 'residential' ? .3 : dd === D.DOWNTOWN ? .5 : .74 : palmy ? .82 : .5) && (o === 3 || o === 0 || o === 8) && Math.min(g0, gap - g0) > 1.5) trees.push(X, 0, Z, h * 40, .8 + .45 * hash1(c + r.id), LK ? species(hash1(r.id * 3), true) : dd === D.DECO || dd === D.BEACHN ? TREE.COCO : palmy ? (hash1(r.id) < .5 ? TREE.ROYAL : TREE.SABAL) : h < .32 ? TREE.OAK : TREE.SABAL, h * 977 % 1); continue; }
-          if (ww > 1.6 && o === 3) { const k = c % 97; let t = -1, y2 = .4; if (k === 20 && h < .5) { t = P.HYDRANT; y2 = 0; } else if (k === 40 && h < .7) t = P.BENCH; else if (k === 43 && h < .8) { t = P.BIN; y2 = 0; } else if (k === 62 && h < .35 && ww > 2.2) { t = P.NEWS; y2 = 0; } else if (k === 75 && h < .3 && r.kind !== 'residential') { t = P.SHELTER; y2 = .7; } else if (k % 24 === 9 && dd === D.DOWNTOWN && h < .4) { t = P.PLANTER; y2 = 0; } if (t >= 0) props.push(X + nx * y2, KERB, Z + nz * y2, hd, 1, t, h * 255 | 0); }
-          if (ww && c % 41 === 11 && sd > 0 && r.kind === 'residential' && [...(LK?.region === 'tokyo' ? [D.FLATS] : []), D.HAVANA, D.HOUSES, D.INDUSTRY, D.LITTLEHAITI, D.ARTS].includes(dd)) { const X2 = x + nx * (off + ww + .4), Z2 = z + nz * (off + ww + .4), v = at(X2, Z2); if (v === 0 || v === 3 || v === 8) props.push(X2, 0, Z2, Math.atan2(ux, -uz), 1, P.POLE, 0); }
+          if (ww > 1.6 && o === 3) { const k = c % 97; let t = -1, y2 = .4; if (k === 20 && h < .5) { t = P.HYDRANT; y2 = 0; } else if (k === 40 && h < .7) t = P.BENCH; else if (k === 43 && h < .8) { t = P.BIN; y2 = 0; } else if (k === 62 && h < .35 && ww > 2.2) { t = P.NEWS; y2 = 0; } else if (k === 75 && h < .3 && r.kind !== 'residential') { t = P.SHELTER; y2 = .7; } else if (k % 24 === 9 && dd === D.DOWNTOWN && h < .4) { t = P.PLANTER; y2 = 0; } if (t >= 0 && street(X + nx * y2, Z + nz * y2)) props.push(X + nx * y2, KERB, Z + nz * y2, hd, 1, t, h * 255 | 0); }
+          if (ww && c % 41 === 11 && sd > 0 && r.kind === 'residential' && [...(LK?.region === 'tokyo' ? [D.FLATS] : []), D.HAVANA, D.HOUSES, D.INDUSTRY, D.LITTLEHAITI, D.ARTS].includes(dd)) { const X2 = x + nx * (off + ww + .4), Z2 = z + nz * (off + ww + .4), v = at(X2, Z2); if ((v === 0 || v === 3 || v === 8) && street(X2, Z2)) props.push(X2, 0, Z2, Math.atan2(ux, -uz), 1, P.POLE, 0); }
         }
       } s += l;
     }
@@ -225,6 +236,8 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   if (TR) for (let i = 0; i + 4 < TR.length; i += 5) { // seen from the air
     const x = TR[i], z = TR[i + 1], H = TR[i + 2], R = TR[i + 3], o = own(x, z) ? at(x, z) : 1; if (o === 1 || o === 2 || o > 3 && o < 8 || !(H > 1.2) || map.size && near4(x, z) || edges.length && mast(x, z)) continue; const h = hash1(x * 13 + z * 7 | 0), t = H < 2.4 ? TREE.BUSH : TR[i + 4] === 1 ? TREE.PINE : TR[i + 4] === 2 && LK && LK.climate < 2 ? (h < .6 ? TREE.SABAL : TREE.ROYAL) : H > R * 2.7 ? TREE.ELM : TREE.OAK, N = { [TREE.BUSH]: [1.4, 1], [TREE.PINE]: [10, 2.6], [TREE.SABAL]: [6.6, 2], [TREE.ROYAL]: [13, 3], [TREE.ELM]: [10, 3.5], [TREE.OAK]: [7.2, 3.5] }[t]; trees.push(x, 0, z, h * 40, clamp(.5 * H / N[0] + .5 * R / N[1], .45, 2.6), t, h);
   }
+  /** Where a tree stands the photo shows leaves, not ground */
+  const crowned = () => { const over = o => o | WHAT.CROWN; if (TR) for (let i = 0; i + 4 < TR.length; i += 5) if (TR[i + 2] > 1.2) what.disc(TR[i], TR[i + 1], TR[i + 3] * 1.15 + .3, over); for (const t of around) if (t.mapped) for (const q of t.trees) what.disc(q.x, q.z, clamp((q.h || 8) * .35, 1.5, 5), over); return what.a; };
   const graves = lus.filter(u => u[0].kind === 'cemetery'), made = !T.tile?.mapped || T.tile.trees.length <= 120; // where people mapped the trees of a district, an open lawn is open: nothing is made up there, except under the old trees of a cemetery
   yield; if (!TR) for (const t of around) if (!t.mapped) for (const q of t.trees) if (own(q.x, q.z)) { const o = at(q.x, q.z); if (o === 1 || o === 2 || o === 4) continue; const h = hash1(q.x * 13 + q.z * 7 | 0); trees.push(q.x, 0, q.z, h * 40, .8 + h * .5, LK ? species(h) : [D.DECO, D.BEACHN, D.DOWNTOWN].includes(dist) ? (h < .7 ? TREE.COCO : TREE.ROYAL) : h < .5 ? TREE.OAK : h < .75 ? TREE.SABAL : TREE.COCO, h); }
   const dens = [1, .5, .22, .4, .22, .7, .8, .25, .8, .1, 1.25, 1.5, .55][dist] * 300, golf = lus.some(u => /golf|fairway/.test(u[0].kind)); // gardens, parks, woods
@@ -240,7 +253,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   }
   if (dist === D.PORT) for (let j = 0; j < 80; j++) for (let i = 0; i < 16; i++) { const gz = Math.floor(z0 / 3.1) + j, gx = Math.floor(x0 / 13.4) + i, x = (gx + .5) * 13.4, z = (gz + .5) * 3.1; if (x < x0 || x >= x1 || z < z0 || z >= z1 || gz % 9 === 0 || gz % 9 === 1 || gx % 6 === 0 || hash1((gz / 9 | 0) * 31 + (gx / 6 | 0) * 7) < .38) continue; let ok = hash1(gx * 97 + gz) < .93; for (const [a, e] of [[-6.5, 0], [6.5, 0], [0, -1.5], [0, 1.5], [0, 0]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, hash1(gx * 13 + gz * 57) * 255 | 0); }
   yield* liftCell(T, box, cell.cx, cell.cy, { g, b, d, trees, props, lamps, signs, walls, spans, decks });
-  return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false, !!cell.hf), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), walls: Float64Array.from(walls), texts, lamps: Float32Array.from(lamps), stalls: Float32Array.from(stalls), sigs: Float32Array.from(sigs) };
+  return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false, !!cell.hf), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), walls: Float64Array.from(walls), texts, lamps: Float32Array.from(lamps), stalls: Float32Array.from(stalls), what: squeeze(crowned()), sigs: Float32Array.from(sigs) };
 }
 export const buildCellMesh = (...a) => drain(buildCellMeshG(...a));
 

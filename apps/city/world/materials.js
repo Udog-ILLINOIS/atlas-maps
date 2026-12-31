@@ -50,8 +50,8 @@ vec3 dimple(vec2 p,vec3 N,float d){
   float k=smoothstep(45.,4.,d); if(k<=0.) return N; vec2 g=(nz(p*.55).r-vec2(nz(p*.55+vec2(.012,0.)).r,nz(p*.55+vec2(0.,.012)).r))*2.6; if(d<22.) g+=(nz(p*1.9).a-vec2(nz(p*1.9+vec2(.02,0.)).a,nz(p*1.9+vec2(0.,.02)).a))*1.1*smoothstep(22.,12.,d); return normalize(N+vec3(g.x,0.,g.y)*k*2.4); }
 uniform float uFar; precision highp sampler2DArray; uniform sampler2DArray uAir; uniform vec4 uAirX[2]; uniform vec3 uAirT[32];
 /** The ground as photographed from the air (linear colour), and how much of it there is: the sharp layer where it is loaded, else the wide one. */
-vec4 air(vec2 p,vec2 gx,vec2 gy){ vec4 o=vec4(0.);
-  for(int l=0;l<2;l++){ vec4 X=uAirX[l]; if(X.z==0.||o.a>.99) continue; vec2 q=X.xy+p*X.zw; ivec2 i=ivec2(floor(q)); vec3 T=uAirT[l*16+(i.y&3)*4+(i.x&3)]; if(int(T.x+.5*sign(T.x))!=i.x||int(T.y+.5*sign(T.y))!=i.y) continue; vec3 c=textureGrad(uAir,vec3(q*.25,float(l)),gx*X.zw*.25,gy*X.zw*.25).rgb; o.rgb+=c*T.z*(1.-o.a); o.a+=T.z*(1.-o.a); }
+vec4 air(vec2 p,vec2 gx,vec2 gy,out float line){ vec4 o=vec4(0.); line=0.;
+  for(int l=0;l<2;l++){ vec4 X=uAirX[l]; if(X.z==0.||o.a>.99) continue; vec2 q=X.xy+p*X.zw; ivec2 i=ivec2(floor(q)); vec3 T=uAirT[l*16+(i.y&3)*4+(i.x&3)]; if(int(T.x+.5*sign(T.x))!=i.x||int(T.y+.5*sign(T.y))!=i.y) continue; vec4 c=textureGrad(uAir,vec3(q*.25,float(l)),gx*X.zw*.25,gy*X.zw*.25); line+=c.a*T.z*(1.-o.a); o.rgb+=c.rgb*T.z*(1.-o.a); o.a+=T.z*(1.-o.a); }
   return o.a>0.?vec4(o.rgb/o.a,o.a):o; }
 vec3 shade(vec3 P){
   vec3 N=normalize(vN); vec2 p=P.xz,agx=dFdx(p),agy=dFdy(p); float d=length(uEye-P),rough=.9,spec=.03,ao=1.; vec3 c; float wetK=uWet,pud=0.,emi=0.; vec3 em=vec3(0.);
@@ -111,7 +111,12 @@ vec3 shade(vec3 P){
     if(tr>.01){ float grn=smoothstep(-.002,.018,T.g-max(T.r*.97,T.b*1.12)); vec3 l=vec3(.3,.6,.1); vec3 base=c; float mean=dot(c,l); if(m==0){ float lt=dot(T.rgb,l); grn=max(grn,.85*(1.-smoothstep(.10,.17,lt))*(1.-smoothstep(.55,.8,vK.x))); } // a dark spot between houses is a lawn in the shade far more often than paving
       if(m==0||m==25||m==1||m==7||m==13||m==14){ base=grn>=1.?grass(p,.5):m==1||m==14?paving(p):yard(p); if(grn>0.&&grn<1.) base=mix(base,grass(p,.5),grn); mean=mix(.30,.165,grn); } else if(m==2||m==3) mean=.088; else if(m==5||m==18) mean=.37; else if(m==10) mean=.075; else if(m==8||m==9) mean=.17; else if(m==4) mean=.62;
       vec3 k2=T.rgb*clamp(dot(base,l)/mean,.35,1.9); if(d>900.) k2=mix(k2,T.rgb*(.92+.16*nz(p*.004).r),smoothstep(900.,1800.,d)); float amt=d>1400.?1.:m==2||m==3?.45:m==5||m==18?.45:m==23?.2:m==12||m==9||m==8?.5:m==4||m==25?.6:1.; c=mix(c,k2,amt*tr); } }
-  if(uAirX[1].z!=0.&&d<420.&&N.y>.6&&(m==0||m==1||m==3||m==7||m==8||m==9||m==12||m==13||m==18||m==23||m==4||m==10||m==17||(m==2||m==15||m==16)&&vK.x>.5&&m!=2||m==2&&(vK.x<.002||vK.y>.002&&vK.y<.006))){ vec4 A=air(p,agx,agy); if(A.a>0.){ float al=dot(A.rgb,vec3(.3,.6,.1)); vec3 k=A.rgb*(.80/(1.+.95*al*al+.25*al))+.004; /* paper-white concrete in the photo is mid grey in the light of this world */ c=mix(c,k*(.94+.12*nz(p*1.7).g),A.a*smoothstep(420.,330.,d)); } }
+  if(uAirX[1].z!=0.&&d<420.&&N.y>.6&&(m==0||m==1||m==3||m==7||m==8||m==9||m==12||m==13||m==18||m==23||m==4||m==10||m==17||(m==2||m==15||m==16)&&vK.x>.5&&m!=2||m==2&&(vK.x<.002||vK.y>.002&&vK.y<.006))){ float pl; vec4 A=air(p,agx,agy,pl); if(A.a>0.){ float al=dot(A.rgb,vec3(.3,.6,.1)); vec3 k=A.rgb*(.80/(1.+.95*al*al+.25*al))+.004; /* paper-white concrete in the photo is mid grey in the light of this world */ 
+    // the photo says what the ground is and what colour; how it looks from close by is drawn here
+    float grn=smoothstep(-.004,.016,k.g-max(k.r*.99,k.b*1.10)),lk=dot(k,vec3(.3,.6,.1)); vec3 gr=grass(p,.6),pv=lk<.17?asphalt(p,d,rough):paving(p); float gl=dot(gr,vec3(.3,.6,.1))/.165,pg=dot(pv,vec3(.3,.6,.1))/(lk<.17?.088:.30);
+    bool turf=m==8||m==9||m==12||m==23; k*=turf?.93+.14*nz(p*2.3).g:mix(clamp(pg,.6,1.4),clamp(gl,.45,1.7),grn);
+    float pw=fwidth(pl)+.02,pt=smoothstep(.5-pw,.5+pw,pl); k=mix(k,vec3(.70)*(.88+.18*nz(p*1.1).r),pt*.88);
+    c=mix(c,k,A.a*smoothstep(420.,330.,d)); } }
   float sh=dot(N,uSunDir)>0.?shadow(P,N)*cloudShade(P):0.;
   if(wetK>.01){ c*=mix(1.,.50,wetK*step(.5,N.y)); rough=mix(rough,.34,wetK); }
   vec3 k=lit(c,N,P,rough,spec,ao,sh)+em;
