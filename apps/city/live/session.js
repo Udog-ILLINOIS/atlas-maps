@@ -20,6 +20,15 @@ export class Drop {
   progress(v, name, note) { this.el.classList.remove('bad'); this.v = v ? Math.max(this.v, v) : 0; this.bar.style.transform = `scaleX(${this.v})`; this.track.hidden = false; this.row.replaceChildren(); if (name) this.t.textContent = name; if (note !== undefined) this.s.textContent = note; this.show(true); }
   fail(title, text, buttons) { this.el.classList.add('bad'); this.t.textContent = title; this.s.textContent = text; this.track.hidden = true; this.row.replaceChildren(...buttons.map(([label, f], i) => (typeof f === 'string' ? h('a', { class: 'btn' + (i ? '' : ' main'), href: f }, label) : h('button', { class: 'btn' + (i ? '' : ' main'), onclick: f }, label)))); this.show(true); this.row.firstChild?.focus?.({ preventScroll: true }); }
 }
+/** Asked once, on the first street: without a street photo key the shopfronts are guesses. done(key or '') */
+export class KeyCard {
+  constructor(root, done) {
+    const say = h('small', { role: 'status' }), i = h('input', { class: 'find', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Paste it here: MLY|...', 'aria-label': 'Street photo key' }), save = () => { const k = i.value.trim(); if (!/^MLY\|\d+\|\w+$/.test(k)) { say.textContent = 'That is not a Mapillary client token. It looks like MLY, a bar, a number, a bar and more letters.'; i.focus(); return; } i.value = ''; done(k); };
+    i.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') save(); if (e.key === 'Escape') done(''); }; this.input = i;
+    this.el = h('section', { class: 'drop bad', role: 'dialog', 'aria-label': 'See the real shopfronts', hidden: true }, h('h2', {}, 'See the real shopfronts'), h('p', {}, 'Without street photos, shopfronts and windows here are guesses. A free Mapillary client token shows the real ones. It stays in this browser and is sent only to Mapillary.'), h('p', {}, h('a', { href: 'https://www.mapillary.com/dashboard/developers', target: '_blank', rel: 'noopener' }, 'Get a free token')), h('div', { class: 'finder' }, i, say), h('div', { class: 'row' }, h('button', { class: 'btn main', onclick: save }, 'Show real fronts'), h('button', { class: 'btn', onclick: () => done('') }, 'Play without'))); root.append(this.el);
+  }
+  show(on) { if (on === !this.el.hidden) return; this.el.hidden = !on; if (on) this.input.focus({ preventScroll: true }); }
+}
 /** What to tell the player when a start fails. */
 export function explain(e) {
   if (e?.code === 'NO_ROADS') return ['No road here', 'There is no street to drive on within two kilometres. Go back to the map and pick a place with roads.'];
