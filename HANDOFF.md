@@ -11,8 +11,8 @@ Checks that keep it so: tests/audit.test.mjs (10 cities: posts, streets, crossin
 Also: a card on the first street asks for the photo key (settings.keyAsked).
 How fronts work: walls near the player -> best photos -> depth search -> aligned to each other -> clearest one repaired by the rest -> trust(): picture, only the wall's colour, or nothing. Bump REV in photos/worker.js when results change. The key is the player's own (never in repo or site).
 Checked at places nobody named: ten new cities 4,862 faults live -> 14; three Chicago areas 2,326 cut windows -> 2; two parks, four playgrounds, one supermarket lot by eye.
-Tests: 450 or so browser-free; browser suites city-live 19, city-ui 17, maps-ui 16, streetview 18, world 10; city-live takes CITY_PORT, CITY_ONLY, CITY_SHOTS. Browser jobs go through tools/turn.sh.
-Speed (software GL only; unproven on a Mac): low quality 128-136 ms before, 133-135 now, 142 with photos (before: 127-134); medium with sharp copies about 3 % slower than without.
+Tests: 449 browser-free pass; browser suites city-live 19, city-ui 17, maps-ui 16, streetview 18, world 10; city-live takes CITY_PORT, CITY_ONLY, CITY_SHOTS. Browser jobs go through tools/turn.sh.
+Speed (software GL only; unproven on a Mac): same frame rate as live; 9.2 s to start against 7.2, 6.0 ms of script a frame against 4.8 (low quality, Southport, 3 runs each).
 Places checked: Blaine School, Southport, Clark St (Chicago), Brooklyn, New York, Los Angeles, London, Tokyo.
 Undo: branch backup-pages-dec30 on GitHub (the version before Dec 30).
 Weak (new): about 60 % of the cars in a lot are found; narrow bike-lane dividers are not built; a few cut windows in measured Chicago; a dark patch may stay in a park; blue-black cars look like shadow.
