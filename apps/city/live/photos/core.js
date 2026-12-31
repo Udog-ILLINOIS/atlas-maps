@@ -27,8 +27,8 @@ export function view(im, wall, W, H, o = 0, dst = new Float32Array(W * H * 3), s
   }   } } return dst;
 }
 /** Is the wall seen from there: in front of it, not too slantwise, not too far? -> a cost, lower is better, or Infinity */
-export function cost(wall, e, n, slant = 1.1) {
-  const { l, r } = wall, len = Math.hypot(r[0] - l[0], r[1] - l[1]), nx = -(l[1] - r[1]) / len, ny = -(r[0] - l[0]) / len, dx = e - (l[0] + r[0]) / 2, dy = n - (l[1] + r[1]) / 2, d = dx * nx + dy * ny, s = Math.abs(dx * ny - dy * nx); return d < 4 || d > 30 || s > d * slant ? Infinity : Math.hypot(d, s * 1.7);
+export function cost(wall, e, n, slant = 1.1, far = 30) {
+  const { l, r } = wall, len = Math.hypot(r[0] - l[0], r[1] - l[1]), nx = -(l[1] - r[1]) / len, ny = -(r[0] - l[0]) / len, dx = e - (l[0] + r[0]) / 2, dy = n - (l[1] + r[1]) / 2, d = dx * nx + dy * ny, s = Math.abs(dx * ny - dy * nx); return d < 4 || d > far || s > d * slant ? Infinity : Math.hypot(d, s * 1.7);
 }
 /** How much of a wall an ordinary photo (not all round) has in its frame, 0..1. im: { e, n, R, cam, fish, w, full, up } */
 export function framed(im, wall) {
@@ -98,6 +98,7 @@ export function trust(r, kin) {
   if (r.over > .4 && r.agree < .1) return 0; // sky between twigs where the upper floors should be
   if (r.flat && (r.sharp < 3 || r.agree < .04 || r.off > 30 || r.green > .3 || r.views < 2)) return 0; // one drive's ordinary photos share one wrong place, so they are like each other whatever they show
   if (r.like < LIKE || r.sharp > 13 && r.agree < .15) return 0; // like no other photo of this wall: a wrong compass; bare twigs or autumn leaves all over
+  if (r.far && (r.agree >= .12 || r.agree >= .05 && r.like > .8 && r.like < 1 && !(r.over > .25)) && r.seen > .7 && r.green < .3 && r.sharp >= 1 && r.patched < .36 && r.off < 32) return 2; // soft from far away, yet the same from every spot
   if (kin && r.green < .35 && r.sharp >= 2 && r.seen > .5 && r.patched < .36 && r.off < 40 && (r.agree > .05 || r.off < 20)) return 2;
   // where the wall stands and where the camera stood are known, so what is there is this front, even behind a tree or a parked car; a guessed one never is. Only a picture mostly of leaves, or one that shows something else from every spot, is worth less than a guess
   if (r.views < 2) return r.green < .1 && r.seen > .7 && r.sharp >= 2 ? kin && r.sharp >= 4 ? 2 : 1 : 0; /* nothing to compare it with: it may be a van */
