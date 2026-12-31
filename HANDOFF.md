@@ -1,11 +1,11 @@
 # Handoff (overwrite, never append; under 30 lines)
 Last active: 2026-12-31T23:07Z. If under 45 min old and you are another session, exit.
 Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, looking like the real place.
-Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit ed9d976 (gh-pages, published Dec 31 with the user's yes; undo: rebuild be8628c).
+Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit 9055fc0 (gh-pages, published Dec 31 with the user's yes; undo: rebuild ed9d976).
 Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Each publish needs a new yes. Never weaken tests. User's name/email never in commits or requests.
 Priorities (user): 1 realistic real-world map 2 smooth 3 GTA-like play 4 decorative graphics last. When stuck: research/gta6.md.
 Key decisions: clean-room, open data only, streamed by the browser, nothing hard-coded per building, no saved models.
-Root-cause fix (not live yet): one answer per spot. world/what.js = 0.5 m raster per block made from the drawn shapes; props, lamps, crossings, seen cars and islands all ask it. live/air/read.js reads the aerial photo into surfaces, crisp lines, cars, play gear and islands; it is never pasted. The near layer sharpens the far layer's reading. Not ground: shade, bare branches, treetops. Each photo's tint is measured on its streets. A car park is one surface. A mapped playground always has something to climb.
+Root-cause fix (live): one answer per spot. world/what.js = 0.5 m raster per block made from the drawn shapes; props, lamps, crossings, seen cars and islands all ask it. live/air/read.js reads the aerial photo into surfaces, crisp lines, cars, play gear and islands; it is never pasted. The near layer sharpens the far layer's reading. Not ground: shade, bare branches, treetops. Each photo's tint is measured on its streets. A car park is one surface. A mapped playground always has something to climb.
 Fronts: world/wall-plan.js = one plan per wall (outline, door, shop, name, then windows in what is left). Shops only with evidence.
 Checks that keep it so: tests/audit.test.mjs (10 cities: posts, streets, crossings), tests/world-fronts.test.mjs + world/audit-fronts.js, tests/read.test.mjs. Fix rules in general, never per place.
 Also: a card on the first street asks for the photo key (settings.keyAsked).
