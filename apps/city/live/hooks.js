@@ -5,6 +5,8 @@ export const hooks = {
   buildings: null,
   /** (q, b, d, k) -> draws walls and roof of a building that has q.shape */
   draw: null,
+  /** q -> where each outer wall of a measured building ends: per edge of its outline [[t0, t1, height, height]..], or null (live/shapes/draw.js) */
+  walls: null,
   /** { load: async box -> void, at: (x, z) -> metres above the local datum }. load is awaited before anything in that box is built */
   terrain: null,
   /** async (x, y) -> ((road) => width in metres between kerbs, or 0 for unknown), or null. road: { pts, kind, name, oneway, lanes, w } */
