@@ -1,7 +1,7 @@
 // Street photos to building fronts: a made-up street with a known answer is photographed by made-up panoramas, then read back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, alike, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
+import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, alike, framed, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
 const ident = [Math.PI / 2, 0, 0]; // level camera looking north: x right = east, y down, z ahead = north
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m || ''} ${a} is not ${b}`);
 const mul = (R, x, y, z) => [R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z];
@@ -48,3 +48,9 @@ test('a photo that shows another house than the others is told apart, and never 
   const W = 48, make = f => { const v = new Float32Array(W * W * 3); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) v.set(f(i, j), (j * W + i) * 3); return v; }, house = d => (i, j) => (i + d) % 16 < 7 && j % 20 > 8 ? [40, 50, 70] : [150, 70, 60], other = (i, j) => j > 24 ? [30, 30, 34] : (i >> 3) % 2 ? [210, 208, 200] : [90, 96, 90];
   const [a, b, c] = alike([make(house(0)), make(house(1)), make(other)], W, W); assert.ok(a > .6 && b > .6 && c < .3, [a, b, c].join()); const r = { agree: .05, off: 20, patched: 0, green: .05, sharp: 6, seen: 1, views: 3 }; assert.equal(trust({ ...r, like: c }, true), 0); assert.equal(trust({ ...r, like: a }), 2); assert.equal(trust({ ...r, like: a, sharp: 15 }, true), 0);
 });
+test('an ordinary photo is used only for a wall it has in its frame, and a fisheye one bends the right way', () => {
+  const R = [1, 0, 0, 0, 0, -1, 0, 1, 0] /* looks north */, im = { e: 0, n: 0, R, cam: [.8, 0, 0], w: 1, full: .75, up: 1.7 }, wall = (e, n, h) => ({ l: [e - 5, n], r: [e + 5, n], h });
+  assert.equal(framed(im, wall(0, 12, 5)), 1); assert.equal(framed(im, wall(0, -12, 5)), 0); assert.ok(framed(im, wall(0, 12, 23)) < .6); assert.ok(framed(im, wall(14, 12, 5)) < .3);
+  const a = [0, 0], b = [0, 0]; project({ ...im, w: 1000, full: 750 }, 1, 0, 2, a); project({ ...im, w: 1000, full: 750, fish: 1 }, 1, 0, 2, b); assert.ok(a[0] > b[0] && b[0] > 500); assert.ok(Math.abs(b[0] - 500 - 800 * Math.atan(.5)) < .01);
+});
+test('ordinary photos must agree and look at the house, not past it', () => { const r = { flat: true, agree: .08, off: 20, patched: 0, green: .05, sharp: 5, seen: 1, views: 4, like: .8, air: .05 }; assert.equal(trust(r), 2); assert.equal(trust({ ...r, air: .3 }), 0); assert.equal(trust({ ...r, sharp: 1.5 }), 0); assert.equal(trust({ ...r, agree: .02 }), 0); assert.equal(trust({ ...r, flat: false, air: .5 }, true), 0); });
