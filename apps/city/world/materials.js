@@ -114,7 +114,7 @@ vec3 shade(vec3 P){
   if(uAirX[1].z!=0.&&d<420.&&N.y>.6&&(m==0||m==1||m==3||m==7||m==8||m==9||m==12||m==13||m==18||m==23||m==4||m==10||m==17||(m==2||m==15||m==16)&&vK.x>.5&&m!=2||m==2&&(vK.x<.002||vK.y>.002&&vK.y<.006))){ float pl; vec4 A=air(p,agx,agy,pl); if(A.a>0.){ float al=dot(A.rgb,vec3(.3,.6,.1)); vec3 k=A.rgb*(.80/(1.+.95*al*al+.25*al))+.004; /* paper-white concrete in the photo is mid grey in the light of this world */ 
     // the photo says what the ground is and what colour; how it looks from close by is drawn here
     float grn=smoothstep(-.004,.016,k.g-max(k.r*.99,k.b*1.10)),lk=dot(k,vec3(.3,.6,.1)); vec3 gr=grass(p,.6),pv; float soil=smoothstep(1.16,1.30,k.r/(k.b+1e-3)); /* asphalt is grey: what is warm is earth or dry grass */ if(soil>.5) pv=yard(p); else pv=lk<.17?asphalt(p,d,rough):paving(p); float gl=dot(gr,vec3(.3,.6,.1))/.165,pg=dot(pv,vec3(.3,.6,.1))/(soil<=.5&&lk<.17?.088:.30);
-    bool turf=m==8||m==9||m==12||m==23; if(!turf) k=mix(k,gr/gl/.165*clamp(lk,.09,.24),.6*grn); /* haze takes the green out of a photo: its light and dark stay, the hue is that of grass */ k*=turf?.93+.14*nz(p*2.3).g:mix(clamp(pg,.6,1.4),clamp(gl,.45,1.7),grn);
+    bool turf=m==8||m==9||m==12||m==23; k=mix(k,gr/gl/.165*clamp(lk,.09,.24),(turf?.35:.6)*grn); /* haze takes the green out of a photo: its light and dark stay, the hue is that of grass */ k*=turf?.93+.14*nz(p*2.3).g:mix(clamp(pg,.6,1.4),clamp(gl,.45,1.7),grn);
     float pw=fwidth(pl)+.02,pt=smoothstep(.5-pw,.5+pw,pl); k=mix(k,vec3(.70)*(.88+.18*nz(p*1.1).r),pt*.88);
     c=mix(c,k,A.a*smoothstep(420.,330.,d)); } }
   float sh=dot(N,uSunDir)>0.?shadow(P,N)*cloudShade(P):0.;

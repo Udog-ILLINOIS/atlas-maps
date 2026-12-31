@@ -67,6 +67,10 @@ test('a school ground is fenced along the pavement, not before the building or a
 test('a hoop seen in the photo stands on its post with the ring over the court', () => {
   const g = new Geo(), d = new Geo(); drawField({ kind: 'hoop', id: 7, at: [10, 20, 0, 1] }, { g, d, box: [0, 0, 50, 50], at: () => 5 }); let far = 0, top = 0; for (let i = 0; i < d.n * 3; i += 3) { far = Math.max(far, d.p[i + 2]); top = Math.max(top, d.p[i + 1]); } assert.ok(far > 21.4 && far < 22 && Math.abs(top - 3.95) < .01, `${far} ${top}`);
 });
+test('a mapped playground always has something to climb: specks in the photo do not take it away, a frame seen there moves it', () => {
+  const f = field(rect(30, 24), '', { kind: 'playground', box: [-15, -12, 15, 12] }), box = [-20, -20, 20, 20], high = seen => { const g = new Geo(), d = new Geo(); drawField(f, { g, d, box, at: () => 0, seen }); let y = 0; for (const G of [g, d]) for (let i = 0; i < G.n; i++) y = Math.max(y, G.p[i * 3 + 1]); return y; };
+  const thing = (x, z, l) => [x, z, 0, l, l * .8, 100, 100, 100, 0, l * l * .8]; assert.ok(high(null) > 1.4, 'by rule'); assert.ok(high(thing(3, 2, 1)) > 1.4, 'a speck'); assert.ok(high(thing(40, 40, 5)) > 1.4, 'something outside'); assert.ok(high(thing(4, 3, 5)) > 1.4, 'a frame');
+});
 test('a playground gets towers with slides, more on a bigger one, all of it inside its outline', () => {
   const n = (L, W) => planOf(field(rect(L, W), '', { kind: 'playground' })), a = n(15, 14), b = n(45, 30); assert.ok(a.face.some(q => q[9]), 'a slide'); assert.ok(b.solid.length > a.solid.length * 1.6, 'more to play on'); assert.ok(a.solid.length + a.face.length < 260, 'light');
   for (const q of a.solid) assert.ok(Math.abs(q[0]) < 8 && Math.abs(q[1]) < 7.5, q.join()); assert.equal(n(7, 7).solid.length, 0);
