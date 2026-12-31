@@ -1,5 +1,5 @@
 # Handoff (overwrite, never append; under 30 lines)
-Last active: 2026-12-31T01:19Z. If under 45 min old and you are another session, exit.
+Last active: 2026-12-31T15:13Z. If under 45 min old and you are another session, exit.
 Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, looking like the real place.
 Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit be8628c (gh-pages).
 Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Publishing on Dec 30 evening was approved if tests pass and no slower. Never weaken tests. User's name/email never in commits or requests.

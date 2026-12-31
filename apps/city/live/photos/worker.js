@@ -2,7 +2,7 @@
 import { setOrigin, toLocal, fromLocal, lonLatToTile } from '../../../../core/geo.js';
 import { once, get, put } from '../cache.js';
 import { rotation, cost, hidden, depth, blend, mips, trust } from './core.js';
-const API = 'https://graph.mapillary.com', S = 256, LEVELS = 5, VIEWS = 6, FIELDS = 'id,computed_geometry,computed_rotation,is_pano,captured_at,sequence', Z = 17, KEPT = 18, REV = 'p19';
+const API = 'https://graph.mapillary.com', S = 256, LEVELS = 5, VIEWS = 6, FIELDS = 'id,computed_geometry,computed_rotation,is_pano,captured_at,sequence', Z = 17, KEPT = 18, REV = 'p22';
 let token = '', queue = [], blocks = new Float32Array(0), busy = 0, off = 0; const areas = new Map(), pics = new Map(), n17 = 2 ** Z, text = new TextDecoder();
 const ask = async u => { if (Date.now() < off) throw new Error('paused'); const r = await fetch(API + u, { headers: { Authorization: 'OAuth ' + token }, credentials: 'omit', signal: AbortSignal.timeout(25000) }); if (r.status === 401 || r.status === 403 || r.status === 400) { off = Date.now() + 3e5; postMessage({ bad: true }); } else if (r.status === 429) off = Date.now() + 6e4; if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
 const lonOf = x => x / n17 * 360 - 180, latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n17))) * 180 / Math.PI;
@@ -32,7 +32,7 @@ async function choose(wall) {
 const urls = new Map(); async function links(P) { const miss = P.filter(p => !pics.has(p.id) && !urls.has(p.id)); if (miss.length) for (const i of (await ask(`/images?image_ids=${miss.map(p => p.id).join()}&fields=id,thumb_2048_url`)).data || []) urls.set(i.id, i.thumb_2048_url); if (urls.size > 400) for (const k of [...urls.keys()].slice(0, 200)) urls.delete(k); }
 async function make(q) {
   const wall = { l: q.l, r: q.r, h: q.h, sure: q.sure }, len = Math.hypot(q.l[0] - q.r[0], q.l[1] - q.r[1]), P = await choose(wall); if (!P.length) return null; await links(P); const I = (await Promise.all(P.map(p => urls.has(p.id) || pics.has(p.id) ? picture(p, urls.get(p.id)).catch(() => null) : null))).filter(Boolean); if (!I.length) return null;
-  const [o, agree, D] = depth(I, wall, len), b = blend(I, wall, S, S, o, D), r = b && { ...b, o, agree, views: I.length }, ok = r ? trust(r, kin.has(q.g)) : 0; if (r && ok < 2 && trust(r, true) === 2) { wait.set(q.k, { q, r }); if (wait.size > 14) wait.delete(wait.keys().next().value); } if (ok === 2 && !kin.has(q.g)) { kin.add(q.g); if (kin.size > 500) kin.delete(kin.values().next().value); for (const [k, w] of [...wait]) if (w.q.g === q.g) { wait.delete(k); setTimeout(() => { keepIt(w.q, w.r); send(w.q, w.r, 0); }); } } return ok === 2 ? r : ok ? { colour: r.colour, weak: true } : null;
+  const [o, agree, D] = depth(I, wall, len), loose = agree < .1, b = loose ? blend(I, wall, S, S, 0, undefined, true) : blend(I, wall, S, S, o, D), r = b && { ...b, o, agree, views: I.length }, ok = r ? trust(r, kin.has(q.g)) : 0; if (r && ok < 2 && trust(r, true) === 2) { wait.set(q.k, { q, r }); if (wait.size > 14) wait.delete(wait.keys().next().value); } if (ok === 2 && !kin.has(q.g)) { kin.add(q.g); if (kin.size > 500) kin.delete(kin.values().next().value); for (const [k, w] of [...wait]) if (w.q.g === q.g) { wait.delete(k); setTimeout(() => { keepIt(w.q, w.r); send(w.q, w.r, 0); }); } } return ok === 2 ? r : ok ? { colour: r.colour, weak: true } : null;
 }
 /** pieces that were not sure enough by themselves wait for a sure one of the same wall (q.g) */
 const kin = new Set(), wait = new Map();
