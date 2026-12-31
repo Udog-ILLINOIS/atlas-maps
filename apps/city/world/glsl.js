@@ -7,7 +7,7 @@ export const U = {
   uTime: f(0), uNight: f(0), uWet: f(0), uRain: f(0), uFog: f(1), uCover: f(.35), uOvercast: f(0), uFlash: f(0), uWind: { value: new THREE.Vector2(1, .3) },
   uSkyLUT: f(null), uNoise: f(null), uLight: f(null), uLightX: { value: new THREE.Vector4(0, 0, 1 / 320, 0) }, uSigns: f(null), uTint: f(null), uTintX: { value: new THREE.Vector4() }, uWide: f(null), uWideX: { value: new THREE.Vector4() },
   uShadow0: f(null), uShadow1: f(null), uShM0: { value: new THREE.Matrix4() }, uShM1: { value: new THREE.Matrix4() }, uShadowOn: f(1), uShPar: { value: new THREE.Vector4(1 / 2048, 1 / 2048, 1, 1) }, // texel near, texel wide, taps, near map in use
-  uMask: f(null), uMaskX: { value: new THREE.Vector4() }, uMaskOn: f(1), uGndY: f(0), uSea: f(null), uSeaX: { value: new THREE.Vector4() }, uSeaClamp: f(0),
+  uMask: f(null), uMaskX: { value: new THREE.Vector4() }, uMaskOn: f(1), uAir: f(null), uAirX: { value: [new THREE.Vector4(), new THREE.Vector4()] }, uAirT: { value: Array.from({ length: 32 }, () => new THREE.Vector3(-99, -99, 0)) }, uGndY: f(0), uSea: f(null), uSeaX: { value: new THREE.Vector4() }, uSeaClamp: f(0),
   uPlanar: f(null), uPlanarOn: f(0), uPlM: { value: new THREE.Matrix4() }, uRes: { value: new THREE.Vector2(1, 1) }, uExposure: f(1), uTone: f(1), uEye: v3(), uDetail: f(1),
 };
 
