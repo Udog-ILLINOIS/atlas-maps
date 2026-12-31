@@ -1,7 +1,7 @@
 // Street photos to building fronts: a made-up street with a known answer is photographed by made-up panoramas, then read back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, alike, framed, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
+import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, alike, framed, sharpen, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
 const ident = [Math.PI / 2, 0, 0]; // level camera looking north: x right = east, y down, z ahead = north
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m || ''} ${a} is not ${b}`);
 const mul = (R, x, y, z) => [R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z];
@@ -57,3 +57,8 @@ test('ordinary photos must agree and look at the house, not past it', () => { co
 test('sky where the upper floors should be is not this wall, unless the photos agree', () => { const r = { agree: .04, off: 25, patched: 0, green: .02, sharp: 8, seen: 1, views: 6, like: .7, air: .14, over: .6 }; assert.equal(trust(r), 0); assert.equal(trust({ ...r, over: .1 }), 2); assert.equal(trust({ ...r, agree: .2 }), 2); });
 test('a wide sure picture gives a house its colour, not the slivers round the corner', async () => { const src = (await import('node:fs')).readFileSync(new URL('../apps/city/world/facades.js', import.meta.url), 'utf8').match(/export const most = (.*);\n/)[1], most = new Function('return ' + src)(); assert.deepEqual(most([[130, 79, 69, 119], [120, 107, 109, 9], [111, 100, 97, 12], [129, 122, 105, 11]]), [130, 79, 69]); assert.deepEqual(most([[200, 30, 30, 5], [90, 90, 90, 6], [92, 90, 88, 6]]), [90, 90, 90]); });
 test('a plain wall across a yard is known by its likeness from every spot; the same from near needs more', () => { const r = { far: true, agree: .07, off: 27, patched: 0, green: .01, sharp: 1.6, seen: 1, views: 4, like: .92, air: .06, over: .11 }; assert.equal(trust(r), 2); assert.notEqual(trust({ ...r, far: false }), 2); assert.notEqual(trust({ ...r, like: .6 }), 2); assert.notEqual(trust({ ...r, over: .35 }), 2); });
+test('the sharp copy adds only what the big photo shows of the same wall', () => {
+  const S = 16, N = 32, B = new Float32Array(N * N * 3), px = new Uint8ClampedArray(S * S * 4); for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) B.fill(i % 2 ? 160 : 80, (j * N + i) * 3, (j * N + i) * 3 + 3); for (let i = 0; i < S * S; i++) px.set([120, 120, 120, i < S ? 0 : 255], i * 4);
+  const o = sharpen(px, B, S), at = (i, j) => o[(j * N + i) * 4]; assert.ok(at(11, 20) > 150 && at(10, 20) < 90, 'fine stripes come back'); assert.equal(o[3], 0, 'cleared sky stays clear');
+  const other = px.map((v, i) => i % 4 === 3 ? v : 230), q = sharpen(other, B, S); assert.equal(q[(20 * N + 11) * 4], 230, 'where the small picture shows something else it is left alone');
+});
