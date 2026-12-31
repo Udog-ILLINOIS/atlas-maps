@@ -1,7 +1,7 @@
 // Street photos to building fronts: a made-up street with a known answer is photographed by made-up panoramas, then read back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
+import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
 const ident = [Math.PI / 2, 0, 0]; // level camera looking north: x right = east, y down, z ahead = north
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m || ''} ${a} is not ${b}`);
 const mul = (R, x, y, z) => [R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z];
@@ -39,4 +39,8 @@ test('photos that disagree give the colour of a wall at most, trees not even tha
 test('a band of sky above a wall of known height is cut and the wall drawn up to its top; a wall without one stays', () => {
   const W = 32, make = k => { const px = new Uint8ClampedArray(W * W * 4); for (let i = 0; i < W * W; i++) px.set([...((i / W | 0) < k ? [120, 160, 220] : [140, 60, 50]), 255], i * 4); return px; };
   const a = make(6); assert.equal(stretch(a, W, W), 6); assert.deepEqual([...a.slice(0, 3)], [140, 60, 50]); const b = make(0), c = b.slice(); assert.equal(stretch(b, W, W), 0); assert.deepEqual(b, c);
+});
+test('the wall colour is the brick, not an average with panes, stone and shade; a grey wall stays grey', () => {
+  const make = f => { const px = new Uint8ClampedArray(4000), L = []; for (let i = 0; i < 1000; i++) { px.set([...f(i), 255], i * 4); L.push(i * 4); } return wallColour(px, L); };
+  const c = make(i => i % 10 < 4 ? [140 + i % 7, 62, 48] : i % 10 < 7 ? [120, 140, 170] : i % 10 < 9 ? [200, 195, 185] : [30, 34, 30]); assert.ok(c[0] > 135 && c[1] < 70, c.join()); const g = make(i => i % 5 < 3 ? [150, 149, 145] : [70, 80, 95]); assert.ok(Math.abs(g[0] - g[2]) < 12, g.join());
 });
