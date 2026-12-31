@@ -299,21 +299,28 @@ export function roadIndex(roads) {
   return (x, z) => m.get(Math.floor(x / G) * 65536 + Math.floor(z / G)) || none;
 }
 function* buildWalksG(solved) {
-  const W = [];
+  const W = [], patch = [];
+  // whatever made it, a slab is laid only where its whole width is clear of every street, its own round a bend included
+  const lay = q => { const dx = q[3] - q[0], dz = q[4] - q[1], l = Math.hypot(dx, dz) || 1, n = Math.max(1, Math.round(l / 1.5)), nx = -dz / l * q[6] * .82, nz = dx / l * q[6] * .82, near = solved.near((q[0] + q[3]) / 2, (q[1] + q[4]) / 2), R = near.filter(o => !o.lev), at = (t, k) => q[k] + (q[k + 3] - q[k]) * t; let from = -1;
+    for (let i = 0; i <= n; i++) { let ok = i < n; for (let e = 0; ok && e < 3; e++) for (let o = -1; ok && o < 2; o++) { const t = (i + [.15, .5, .85][e]) / n, x = at(t, 0) + nx * o, z = at(t, 1) + nz * o; ok = !R.some(r => { for (let k = 0; k + 3 < r.pts.length; k += 2) if (segDist(x, z, r.pts[k], r.pts[k + 1], r.pts[k + 2], r.pts[k + 3]) < r.w / 2 - .12) return true; return false; }); }
+      if (ok && from < 0) from = i; if (!ok && from >= 0) { const a = from / n, b = i / n; W.push(at(a, 0), at(a, 1), at(a, 2), at(b, 0), at(b, 1), at(b, 2), q[6], q[7]); from = -1; } } };
   yield; for (const r of solved.roads) { yield;
     if (r.lev) continue; const m = r.pts.length >> 2 << 1, d = district(r.pts[m], r.pts[m + 1]), any = walkWidth(r, d); if (!any) continue;
     for (const s of [-1, 1]) { const ww = walkWidth(r, d, s); if (!ww) continue;
       const a = offsetLine(r.pts, s * (r.w / 2 + ww / 2));
+      // A pavement has the room there is between its street and the next one, never more. Between two carriageways it is the median, as wide as the gap; a scrap of one inside a junction is street
+      let run = [], len = 0, end = -1; const flush = () => { const scrap = len < 12 && run.some(q => q[8]); for (const q of run) { if (scrap && q[8]) patch.push(q[0], q[1], q[3], q[4], q[6] + .3); else lay(q); } run = []; len = 0; };
       for (let i = 0; i + 3 < a.length; i += 2) {
         const y = (r.y[i / 2] + r.y[i / 2 + 1]) / 2; if (y > .35) continue; // embankments carry a parapet instead
-        const near = solved.near((a[i] + a[i + 2]) / 2, (a[i + 1] + a[i + 3]) / 2);
+        const near = solved.near((a[i] + a[i + 2]) / 2, (a[i + 1] + a[i + 3]) / 2), dx = a[i + 2] - a[i], dz = a[i + 3] - a[i + 1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * s, nz = dx / l * s; // n: away from the street
         for (const [t0, t1] of outside(a[i], a[i + 1], a[i + 2], a[i + 3], y, near, null, .05)) {
-          const dx = a[i + 2] - a[i], dz = a[i + 3] - a[i + 1];
-          W.push(a[i] + dx * t0, a[i + 1] + dz * t0, r.y[i / 2] + KERB, a[i] + dx * t1, a[i + 1] + dz * t1, r.y[i / 2 + 1] + KERB, ww / 2, s);
+          let gap = 1e9, main = false; for (const t of [t0 + (t1 - t0) * .1, (t0 + t1) / 2, t1 - (t1 - t0) * .1]) { const x = a[i] + dx * t, z = a[i + 1] + dz * t; for (let f = .1; f < ww / 2 + .01 && f + ww / 2 < gap; f += .2) { const o = near.find(q => { if (q === r || q.lev) return false; for (let k = 0; k + 3 < q.pts.length; k += 2) if (segDist(x + nx * f, z + nz * f, q.pts[k], q.pts[k + 1], q.pts[k + 2], q.pts[k + 3]) < q.w / 2) return true; return false; }); if (o) { gap = f + ww / 2; main = !!walkWidth(o, d) || BIG.has(o.kind); break; } } }
+          const tight = gap < ww, w = tight ? gap : ww, o = tight ? (gap - ww) / 2 : 0; if (end < 0 || t0 > .001 || end !== i) flush(); run.push([a[i] + dx * t0 + nx * o, a[i + 1] + dz * t0 + nz * o, r.y[i / 2] + KERB, a[i] + dx * t1 + nx * o, a[i + 1] + dz * t1 + nz * o, r.y[i / 2 + 1] + KERB, w / 2, s, tight && main]); len += (t1 - t0) * l; end = t1 > .999 ? i + 2 : -1;
         }
-      }
+      } flush();
     }
   }
+  solved.patch = patch;
   return W;
 }
 export const buildWalks = (...a) => drain(buildWalksG(...a));

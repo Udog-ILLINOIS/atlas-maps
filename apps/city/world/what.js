@@ -20,7 +20,7 @@ export class What {
 export function squeeze(a) { const o = []; for (let i = 0; i < a.length;) { let e = i + 1; while (e < a.length && a[e] === a[i] && e - i < 65535) e++; o.push(a[i], e - i & 255, e - i >> 8); i = e; } return Uint8Array.from(o); }
 export function unsqueeze(r, n) { const a = new Uint8Array(n * n); let k = 0; for (let i = 0; i + 2 < r.length; i += 3) { const e = k + r[i + 1] + (r[i + 2] << 8); a.fill(r[i], k, e); k = e; } return a; }
 /** The raster of one block. roads, walks, water, lus as the mesher draws them; around: tiles with buildings, paths, fields */
-export function whatOf({ box, land, water, lus, roads, paths, walks, around, bays = [], hit }) {
+export function whatOf({ patch = [], box, land, water, lus, roads, paths, walks, around, bays = [], hit }) {
   const w = new What(box), W = WHAT, keep = W.INNER; w.a.fill(W.WATER); for (const p of land) w.poly(p, W.OPEN);
   for (const [p, c] of lus) { const v = LAND[p.kind]; if (v !== undefined) w.poly(c, v | (OWNED.has(p.kind) ? keep : 0)); }
   for (const t of around) for (const f of t.fields || []) if (hit(f.box, box, 3)) { if (f.kind === 'yard' && f.pts) w.poly([f.pts], o => (o & 63) === W.WATER ? o : o | keep); else if (f.rings && FIELD[f.kind] !== undefined) w.poly(f.rings, FIELD[f.kind] | keep); }
@@ -28,7 +28,7 @@ export function whatOf({ box, land, water, lus, roads, paths, walks, around, bay
   for (const r of paths) if (r.kind !== 'rail' && !r.bridge && !r.tunnel) w.band(r.pts, r.side ? 1 : 1.3, o => o & keep | (r.side ? W.WALK : W.PATH));
   for (const [cx, cz, ux, uz, g] of bays) { const P = (a, v) => [cx + ux * a - uz * v * g, cz + uz * a + ux * v * g]; w.poly([[...P(-2.7, 0), ...P(2.7, 0), ...P(2.7, 8.2), ...P(-2.7, 8.2)]], W.LOT); }
   const small = r => r.kind === 'service' || r.kind === 'track' || r.kind === 'unknown'; for (const r of roads) if (!r.lev && small(r)) w.band(r.pts, r.w / 2, W.LOT);
-  for (const [ax, az, bx, bz, hw] of walks) w.band([ax, az, bx, bz], hw, W.WALK); for (const r of roads) if (!r.lev && !small(r)) w.band(r.pts, r.w / 2, W.ROAD);
+  for (const [ax, az, bx, bz, hw] of walks) w.band([ax, az, bx, bz], hw, W.WALK); for (const r of roads) if (!r.lev && !small(r)) w.band(r.pts, r.w / 2, W.ROAD); for (let i = 0; i < patch.length; i += 5) w.band(patch.slice(i, i + 4), patch[i + 4], W.ROAD);
   for (const t of around) for (const q of t.buildings) if (hit(q.box, box) && !/^(canopy|entrance|kiosk|none)$/.test(q.use?.type || '') && !(q.mh > 2.5)) w.poly(q.rings, W.HOUSE);
   return w;
 }
