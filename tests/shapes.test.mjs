@@ -147,3 +147,6 @@ test('a tower with rounded setbacks is not a taper', async () => {
   const sq = [-40, -40, 40, -40, 40, 40, -40, 40], pts = { n: P.length, x: Float32Array.from(P, p => p[0]), y: Float32Array.from(P, p => p[1]), z: Float32Array.from(P, p => p[2]), cls: Uint8Array.from(P, p => p[3]), ret: new Uint8Array(P.length).fill(17) };
   for (const spacing of [1.25, 2.5]) assert.equal(loft({ rings: [sq], A: 6400, box: [-40, -40, 40, 40], h: 340, mapH: true }, [sq], pts, { spacing, known: 340, used: true }), null);
 });
+test('the height of each wall by its place in the outline, and the measured top of each front, are two lists', () => {
+  const d = house(() => 9), s = measure(d.q, d.pts, { spacing: 1.1 }); assert.equal(s.tops.length, 4); for (const t of s.tops) assert.ok(Math.abs(t - 9) < .6, String(t)); assert.ok(s.front.length && s.front.length % 5 === 0); for (let i = 4; i < s.front.length; i += 5) assert.ok(Math.abs(s.front[i] - 9) < .8, String(s.front[i]));
+});
