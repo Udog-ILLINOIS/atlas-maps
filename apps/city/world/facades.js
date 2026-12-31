@@ -8,7 +8,7 @@ in vec3 position; in vec4 iA,iB; out vec2 vU; out vec3 vP,vN; flat out vec2 vL; 
 void main(){ vec2 q=position.xy; vU=vec2(q.x*.5+.5,.5-q.y*.5); float c=cos(iA.w),s=sin(iA.w); vec3 n=vec3(s,0.,-c),r=vec3(-c,0.,-s); vP=iA.xyz+r*q.x*.5*iB.x+vec3(0.,(q.y*.5+.5)*iB.y,0.); vN=n; vL=iB.zw; gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.); if(dot(n,uEye-iA.xyz)<0.) gl_Position=vec4(0.,0.,-9.,1.); }`;
 const FS = /* glsl */`
 precision highp sampler2DArray; in vec2 vU; in vec3 vP,vN; flat in vec2 vL; uniform sampler2DArray uFront;
-void main(){ vec4 t=texture(uFront,vec3(vU,vL.x)); if(t.a<.5||bayer(gl_FragCoord.xy)>=vL.y) discard; put(fogIt(lit(t.rgb,vN,vP,.85,.03,1.,mix(.8,1.,shadow(vP,vN)*cloudShade(vP))),vP),1.); }`;
+void main(){ vec4 t=texture(uFront,vec3(vU,vL.x)); if(t.a<.5||bayer(gl_FragCoord.xy)>=vL.y) discard; float sh=mix(.8,1.,shadow(vP,vN)*cloudShade(vP)); vec3 c=lit(t.rgb,vN,vP,.85,.03,1.,sh)+t.rgb*dot(uSunCol,vec3(.3,.5,.2))*.2*(1.-sh*clamp(dot(vN,uSunDir)*1.6,0.,1.)); put(fogIt(c,vP),1.); } // the photo holds its own shade already: on the dark side of a street it is not darkened as much again`;
 export class FacadeField {
   /** onfronts(cell, { [building]: { c: colour, m: [x, z of walls with a picture] } }): the block is built again without invented doors and porches there */
   constructor(renderer, scene, { live, slots = 64, range = 90, onfronts, measured, worker } = {}) {
