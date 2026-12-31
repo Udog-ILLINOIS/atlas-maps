@@ -19,7 +19,7 @@ import { heavy, slices, setUrgent } from '../budget.js';
 import { sign } from '../cache.js';
 const post = (m, t) => self.parts.ground ? postMessage({ scan: m }, t || []) : postMessage(m, t || []); // beside the photos in one worker: survey-worker.js
 
-const FIRST = 6e6, PER_M = 3000, IDLE = 40e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 30;
+const FIRST = 40e6, PER_M = 14000, IDLE = 600e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 32;
 // two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
 const NEAR = [0, 330, 170], NEARBIG = [0, 800, 420], STEP = [0, 2.5, 1.25];
 hooks.buildings = (x, y) => overtureTile(x, y, 60000); // no hurry here, and shapes belong on the real outlines
@@ -31,7 +31,7 @@ const big = q => q.A > 1800 || q.h > 32 || star(q);
 const star = q => q.star ??= q.A > 4000 || q.mapH && q.h > 60 || !!q.o?.name && (q.A > 1500 || q.h > 40 && q.A > 150 || q.A > 400 && FAMED.test(q.o.class || '')), FAMED = /stadium|cathedral|church|basilica|mosque|temple|synagogue|museum|theat|opera|monument|tower|castle|palace|government|civic|library|train_station/, stars = new Set() /* cells with one */, STAR = 300;
 async function tile(x, y) { const k = key(x, y); let p = tiles.get(k); if (!p) { p = S.tile(14, x, y).then(t => { const m = new Map(); for (const q of t.buildings) { if (q.A < 30 || q.mh > 2 && !q.o?.parent) continue; q.mapH = !!q.o?.mapH; const c = cellAt(q.cx, q.cz), n = key(...c); if (q.mapH && q.h > 45) high.add(n); if (star(q)) stars.add(n); const l = m.get(n); if (l) l.push(q); else m.set(n, [q]); } m.sure = !missing(x, y); m.ways = [...t.roads || [], ...t.paths || []]; return m; }); p.catch(() => tiles.delete(k)); tiles.set(k, p); if (tiles.size > 6) tiles.delete(tiles.keys().next().value); } return p; }
 const dist = (b, x, z) => Math.hypot(Math.max(b[0] - x, 0, x - b[2]), Math.max(b[1] - z, 0, z - b[3]));
-const budget = () => FIRST + moved * PER_M + Math.max(0, stats.still - 60) * IDLE - spent;
+const budget = () => FIRST + moved * PER_M + Math.max(0, stats.still - 15) * IDLE - spent;
 
 /** The next piece of work: nearest cells first; in distant cells only what stands out. A cell remembers per building which pass it has had. */
 async function next() {
