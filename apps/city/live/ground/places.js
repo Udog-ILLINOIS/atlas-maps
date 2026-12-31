@@ -6,7 +6,7 @@ import { heavy, slices } from '../budget.js';
 import { hooks } from '../hooks.js';
 import { drawField } from './fields.js';
 import { M } from '../../world/geo.js';
-import { clipPoly, ringArea, ringBox } from '../../world/worlddata.js';
+import { clipPoly, ringArea, ringBox, inPoly } from '../../world/worlddata.js';
 
 const E = 4096, num = v => { const n = parseFloat(v); return isFinite(n) ? n : undefined; };
 const group = geom => { const o = []; for (const g of geom) { if (g.length < 6) continue; const r = Array.from(g), a = ringArea(r); if (!a) continue; if (a > 0 || !o.length) o.push([a > 0 ? r : r.reverse()]); else o[o.length - 1].push(r); } return o; };
@@ -24,7 +24,7 @@ const code = s => { let h = 0; for (let i = 0; i < s.length; i++) h = h * 31 + s
 
 /** Decoded z13 tile -> what its z14 quarter (qx, qy: 0 or 1) shows, in units of that quarter's tile (0..4096). m: metres per unit there. */
 export function placesOf(L, qx, qy, m = .45) {
-  const areas = [], fields = [], trees = [], lines = [], k = E * 2 / (L.land_use?.extent || L.land?.extent || E), ox = qx * E, oy = qy * E, loc = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = r[i] * k - ox; o[i + 1] = r[i + 1] * k - oy; } return o; };
+  const areas = [], fields = [], trees = [], lines = [], yards = [], k = E * 2 / (L.land_use?.extent || L.land?.extent || E), ox = qx * E, oy = qy * E, loc = r => { const o = new Array(r.length); for (let i = 0; i < r.length; i += 2) { o[i] = r[i] * k - ox; o[i + 1] = r[i + 1] * k - oy; } return o; };
   const off = g => { const r = g[0]; let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (let i = 0; i < r.length; i += 2) { a = Math.min(a, r[i]); c = Math.max(c, r[i]); b = Math.min(b, r[i + 1]); d = Math.max(d, r[i + 1]); } return c * k - ox < 0 || a * k - ox > E || d * k - oy < 0 || b * k - oy > E; };
   const tagsOf = p => { try { return typeof p.source_tags === 'string' ? JSON.parse(p.source_tags) : p.source_tags || {}; } catch { return {}; } };
   const area = (rings, kind, mat) => { const c = clipPoly(rings, [0, 0, E, E]); if (c) areas.push({ rings: c, kind, mat }); };
@@ -38,6 +38,7 @@ export function placesOf(L, qx, qy, m = .45) {
     if (F.type !== 3) continue; if (c === 'pitch') { pitches.push([F, id]); continue; }
     if (GOLF[c]) each(F, r => { area(r, GOLF[c]); if (c === 'green') field(r, { kind: 'green', id }); });
     else if (c === 'playground') each(F, r => { area(r, 'playground', [M.COURT, 2, 5, 190]); field(r, { kind: 'playground', id }); });
+    else if (/^(school|kindergarten)$/.test(c)) each(F, r => { const A = ringArea(r[0]) * m * m, q = Math.abs(A) > 1500 && grow(r[0], -2.4 / m); if (q) { yards.push(r); lines.push({ kind: 'yard', pts: [...q, q[0], q[1]], h: 1.8, inner: Math.sign(ringArea(q)), id }); } }); // school grounds are fenced; the outline is often drawn down the middle of the pavement
     else if (c === 'dog_park') { const beach = tagsOf(F.props).natural === 'beach'; each(F, r => { if (!beach) area(r, 'dog_park'); lines.push({ kind: 'fence', pts: [...r[0], r[0][0], r[0][1]], h: 1.3 }); }); }
     else if (c === 'grave_yard' || c === 'cemetery') each(F, r => { area(r, 'cemetery'); field(r, { kind: 'graves', id }); });
     else if (c === 'flowerbed') each(F, r => area(r, 'flowerbed'));
@@ -47,7 +48,7 @@ export function placesOf(L, qx, qy, m = .45) {
     for (const g of F.geom) { const q0 = loc(g), shut = Math.hypot(q0[0] - q0[q0.length - 2], q0[1] - q0[q0.length - 1]) < .01, r = q0.length < 10 ? q0 : arcs(shut ? q0.slice(0, -2) : q0), n = r.length; if (n < 10) continue; const A = Math.abs(ringArea(r)) * m * m; if (F.type === 2 && Math.hypot(q0[0] - q0[q0.length - 2], q0[1] - q0[q0.length - 1]) * m > 3 || A < 900) continue; const w = Math.min(6.1, Math.sqrt(A) * .06, (o.lanes || 6) * .61) / m, a = grow(r, w), b = grow(r, -w); if (!a || !b) continue; const R = [ringArea(a) > 0 ? a : a.reverse(), ringArea(b) > 0 ? b.reverse() : b]; area(R, 'track', [M.TRACK, 2, 5, 0]); field(R, o); }
   }
   for (const [F, id] of pitches) { const t = tagsOf(F.props), s = String(t.sport || ''); if (num(t.min_height) > 2 || num(t.level) > 0 || t.indoor === 'yes' || t.location === 'rooftop') continue; // on a roof
-    each(F, r => { const A = Math.abs(ringArea(r[0])) * m * m, su = surfaceOf(s, t.surface, A), [kind, mat] = su === 'court' ? court(s, id) : LOOKS[su]; area(r, kind, mat); field(r, { kind: 'pitch', sport: s, surface: su, hoops: num(t.hoops), id }); }); }
+    each(F, r => { const A = Math.abs(ringArea(r[0])) * m * m, su = surfaceOf(s, t.surface, A), [kind, mat] = su === 'court' ? court(s, id) : LOOKS[su]; area(r, kind, mat); if (su === 'turf' && yards.some(y => inPoly(y, (r[0][0] + r[0][4]) / 2, (r[0][1] + r[0][5]) / 2))) { const q = grow(r[0], .7 / m); if (q) lines.push({ kind: 'mesh', pts: [...q, q[0], q[1]], h: 2.4, inner: Math.sign(ringArea(q)), id }); } field(r, { kind: 'pitch', sport: s, surface: su, hoops: num(t.hoops), id }); }); }
   const rank = f => /american_foot|canadian/.test(f.sport) ? 0 : /soccer|^football/.test(f.sport) ? 1 : /rugby/.test(f.sport) ? 2 : 3, P = fields.filter(f => f.kind === 'pitch'), mid = f => { const b = ringBox(f.rings[0]); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; }; // two sports on one turf: the second in another colour
   for (let i = 0; i < P.length; i++) for (let j = 0; j < i; j++) if (P[i].sport !== P[j].sport) { const a = mid(P[i]), b = mid(P[j]); if (Math.hypot(a[0] - b[0], a[1] - b[1]) * m < 12) (rank(P[i]) < rank(P[j]) ? P[j] : P[i]).second = true; }
   for (const F of L.infrastructure?.features || []) {

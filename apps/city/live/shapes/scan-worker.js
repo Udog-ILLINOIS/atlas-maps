@@ -19,7 +19,7 @@ import { heavy, slices, setUrgent } from '../budget.js';
 import { sign } from '../cache.js';
 const post = (m, t) => self.parts.ground ? postMessage({ scan: m }, t || []) : postMessage(m, t || []); // beside the photos in one worker: survey-worker.js
 
-const FIRST = 40e6, PER_M = 14000, IDLE = 600e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 32;
+const FIRST = 40e6, PER_M = 14000, IDLE = 600e3 /* bytes a second while standing */, BPP = 6.6, VERSION = 33;
 // two passes: a thin one (2.5 m between points) gives every building its true height and rough form, a dense one (1.2 m) the shape, close by
 const NEAR = [0, 330, 170], NEARBIG = [0, 800, 420], STEP = [0, 2.5, 1.25];
 hooks.buildings = (x, y) => overtureTile(x, y, 60000); // no hurry here, and shapes belong on the real outlines

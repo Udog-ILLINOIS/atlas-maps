@@ -2,6 +2,7 @@
 import { hooks } from '../live/hooks.js';
 import { clamp, surf, deckLift, reliefOf, RN } from './worlddata.js';
 import { M } from './geo.js';
+import { WALL } from '../live/photos/core.js';
 
 /** Cuts the triangles of g (a Geo) from index `from` on along a grid of n x n squares per box, and along their diagonals. skip(vertex) keeps a triangle whole. */
 function* cut(g, box, n, skip) {
@@ -22,7 +23,7 @@ export function* liftCell(T, box, cx, cy, { g, b, d, trees, props, lamps, signs,
   if (bend > .008) yield* cut(g, box, RN, i => i < n0 && deck[i]); /* a plane needs no cutting */ const E = 14, N = new Float32Array((RN + 1) ** 2 * 2), W = (box[2] - box[0]) / RN, H = (box[3] - box[1]) / RN; for (let j = 0; j <= RN; j++) for (let i = 0; i <= RN; i++) { const x = box[0] + W * i, z = box[1] + H * j, k = 2 * (j * (RN + 1) + i); N[k] = (surf(x - E, z) - surf(x + E, z)) / (2 * E); N[k + 1] = (surf(x, z - E) - surf(x, z + E)) / (2 * E); }
   yield; for (let i = 0; i < g.n; i++) { const k = 3 * i, x = g.p[k], y = g.p[k + 1], z = g.p[k + 2]; if (i < n0 && deck[i] === 2) continue; if (i < n0 && deck[i]) { g.p[k + 1] = y + deckLift(T, x, y, z); continue; }
     g.p[k + 1] = y + surf(x, z) - (y < -4.1 && g.b[4 * i] === M.SEAWALL ? 12 : 0); if (g.a[4 * i + 1] > 110) { const u = clamp((x - box[0]) / W, 0, RN - 1e-4), v = clamp((z - box[1]) / H, 0, RN - 1e-4), a = u | 0, c = v | 0, f = u - a, e = v - c, q = o => { const m = 2 * (c * (RN + 1) + a) + o; return (N[m] * (1 - f) + N[m + 2] * f) * (1 - e) + (N[m + 2 * RN + 2] * (1 - f) + N[m + 2 * RN + 4] * f) * e; }, nx = q(0) + g.a[4 * i] / 127, nz = q(1) + g.a[4 * i + 2] / 127, l = Math.hypot(nx, 1, nz); g.a[4 * i] = nx / l * 127; g.a[4 * i + 1] = 127 / l; g.a[4 * i + 2] = nz / l * 127; } }
-  yield; const B = new Float32Array(b.n).fill(NaN), D = new Float32Array(d.n).fill(NaN), S = new Map(), Q = new Map(); for (const s of spans) { B.fill(s[8], s[0], s[1]); D.fill(s[8], s[2], s[3]); for (let i = s[4]; i < s[5]; i += 9) S.set(i, s[8]); for (let i = s[6]; i < s[7]; i += 8) Q.set(i, s[8]); for (let i = s[9]; i < s[10]; i += 9) walls[i + 2] += s[8]; }
+  yield; const B = new Float32Array(b.n).fill(NaN), D = new Float32Array(d.n).fill(NaN), S = new Map(), Q = new Map(); for (const s of spans) { B.fill(s[8], s[0], s[1]); D.fill(s[8], s[2], s[3]); for (let i = s[4]; i < s[5]; i += 9) S.set(i, s[8]); for (let i = s[6]; i < s[7]; i += 8) Q.set(i, s[8]); for (let i = s[9]; i < s[10]; i += WALL) walls[i + 2] += s[8]; }
   for (const [o, F] of [[b, B], [d, D]]) for (let i = 0; i < o.n; i++) { const k = 3 * i; o.p[k + 1] += F[i] === F[i] ? F[i] : deckLift(T, o.p[k], o.p[k + 1], o.p[k + 2]); }
   yield; for (const [A, st, F] of [[trees, 7], [props, 7], [lamps, 8, Q], [signs, 9, S]]) for (let i = 0; i < A.length; i += st) A[i + 1] += F?.get(i) ?? deckLift(T, A[i], A[i + 1], A[i + 2]);
 }

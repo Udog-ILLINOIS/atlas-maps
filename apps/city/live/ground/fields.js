@@ -26,7 +26,7 @@ export function homeOf(r) {
 /** Works out once what a field shows: { ground: [[material, layer, p1, p2, ring], ...], solid: [[x, z, half length, half depth, angle, y0, y1, colour], ...], face: [...] } in metres */
 export function planOf(f) {
   if (f.plan) return f.plan; const ground = [], solid = [], face = [], G = (m, l, r, p1 = 0, p2 = 0) => ground.push([m, l, p1, p2, r]); f.plan = { ground, solid, face }; f.under = f.kind === 'track' ? M.TRACK : { sand: M.SAND, court: M.COURT, asphalt: M.ASPHALT, concrete: M.CONC }[f.surface] ?? M.FAIR;
-  if (f.line) { barrier(f, solid, face); return f.plan; } const F = frameOf(f.rings[0]); if (!F) return f.plan;
+  if (f.line) { if (f.inner === undefined) barrier(f, solid, face); return f.plan; } const F = frameOf(f.rings[0]); if (!F) return f.plan;
   const pen = (F, m = M.WHITE, lay = 5) => { const { cx, cz, c, s } = F, P = (u, v) => [cx + u * c - v * s, cz + u * s + v * c], an = Math.atan2(s, c), k = {
     P, seg(a, b, d, e, w = .12) { const l = Math.hypot(d - a, e - b); if (l < .05) return; const x = (d - a) / l * w / 2, y = (e - b) / l * w / 2; G(m, lay, [...P(a - x + y, b - y - x), ...P(d + x + y, e + y - x), ...P(d + x - y, e + y + x), ...P(a - x - y, b - y + x)], 255); },
     rect(a, b, d, e, w) { k.seg(a, b, d, b, w); k.seg(d, b, d, e, w); k.seg(d, e, a, e, w); k.seg(a, e, a, b, w); },
@@ -102,6 +102,17 @@ function barrier(f, solid, face) {
 /** a painted line (corners: start left, end left, end right, start right) in pieces of 12 m at most */
 const pieces = q => { const n = Math.ceil(Math.hypot(q[2] - q[0], q[3] - q[1]) / 12); if (n < 2) return [q]; const o = [], at = (a, b, t) => q[a] + (q[b] - q[a]) * t; for (let i = 0; i < n; i++) { const s = i / n, t = (i + 1) / n; o.push([at(0, 2, s), at(1, 3, s), at(0, 2, t), at(1, 3, t), at(6, 4, t), at(7, 5, t), at(6, 4, s), at(7, 5, s)]); } return o; };
 /** Writes the part of a field that lies in this block. k: { g, d (null: no detail), box, at(x, z) -> what stands there } */
+/** A fence nobody mapped but every such place has: iron pickets round a school ground where it meets the pavement (none before the building itself, across a gate, a drive or a path), wire mesh between a turf field and the cars or the playground beside it. */
+function fenceOff(f, quad, own, at) {
+  const p = f.pts, STEP = 2.5, IRON = [34, 36, 38], mesh = f.kind === 'mesh', WIRE = [128, 134, 136], open = o => o === 1 || o === 2 || o === 4 || o === 7; let odd = 0;
+  for (let i = 0; i + 3 < p.length; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = Math.hypot(dx, dz), n = Math.round(l / STEP); if (n < 1) continue; const ux = dx / l, uz = dz / l, nx = -uz * f.inner, nz = ux * f.inner; // inwards
+    for (let k = 0; k < n; k++) { const ax = p[i] + dx * k / n, az = p[i + 1] + dz * k / n, bx = p[i] + dx * (k + 1) / n, bz = p[i + 1] + dz * (k + 1) / n, x = (ax + bx) / 2, z = (az + bz) / 2; if (!own(x, z) || open(at(x, z))) continue;
+      if (mesh) { let next = false; for (const r of [2.5, 5, 8, 11]) { const o = at(x - nx * r, z - nz * r); if (o === 5 || o === 2) next = true; if (o === 1 || o === 2) break; } if (!next) continue; }
+      else { let front = false; for (const r of [2, 4, 6, 8, 10]) if (at(x + nx * r, z + nz * r) === 1) front = true; if (front) continue; }
+      const c = mesh ? WIRE : IRON, h = f.h, s = .03; quad(ax - ux * s, az - uz * s, ax + ux * s, az + uz * s, 0, h + .05, 0, h + .05, c, true); quad(ax - nx * s, az - nz * s, ax + nx * s, az + nz * s, 0, h + .05, 0, h + .05, c, true); for (const y of mesh ? [.06, h - .05] : [.14, h - .22]) quad(ax, az, bx, bz, y, y + .045, y, y + .045, c, true);
+      if (mesh) { const w = .012; for (let q = 1; q < 8; q++) { const y = h * q / 8; quad(ax, az, bx, bz, y, y + w, y, y + w, c, true); } for (let q = 1; q < 8; q++) { const e = q / 8, X = ax + (bx - ax) * e, Z = az + (bz - az) * e; quad(X - ux * w / 2, Z - uz * w / 2, X + ux * w / 2, Z + uz * w / 2, .06, h, .06, h, c, true); } }
+      else for (let q = 1; q < 14; q++) { const e = q / 14, w = .011, X = ax + (bx - ax) * e, Z = az + (bz - az) * e; quad(X - ux * w, Z - uz * w, X + ux * w, Z + uz * w, .06, h, .06, h, c, true); } odd++; } } return odd;
+}
 export function drawField(f, { g, d, box, at }) {
   const F = planOf(f), own = (x, z) => x >= box[0] && x < box[2] && z >= box[1] && z < box[3];
   for (const [m, l, p1, p0, ring0] of F.ground) for (const ring of p1 === 255 && ring0.length === 8 ? pieces(ring0) : [ring0]) { const paint = p1 === 255 && ring0.length === 8, p2 = paint ? f.under : p0;
@@ -111,6 +122,7 @@ export function drawField(f, { g, d, box, at }) {
   }
   if (!d) return; const seed = f.id & 255 || 7;
   const quad = (ax, az, bx, bz, y0, y1, y2, y3, c, two) => { const l = Math.hypot(bx - ax, bz - az) || 1, w = Math.max(y1 - y0, y3 - y2); for (const t of two ? [1, -1] : [1]) { const nx = (bz - az) / l * t, nz = -(bx - ax) / l * t, i = d.v(ax, y0, az, nx, 0, nz, 0, 0, S.PLAIN, seed, 0, 1, ...c, 0); d.v(bx, y2, bz, nx, 0, nz, l, 0, S.PLAIN, seed, 0, 1, ...c, 0); d.v(bx, y3, bz, nx, 0, nz, l, w, S.PLAIN, seed, 0, 1, ...c, 0); d.v(ax, y1, az, nx, 0, nz, 0, w, S.PLAIN, seed, 0, 1, ...c, 0); if (t > 0) d.t[0].push(i, i + 2, i + 1, i, i + 3, i + 2); else d.t[0].push(i, i + 1, i + 2, i, i + 2, i + 3); } };
+  if (f.kind === 'yard' || f.kind === 'mesh') { fenceOff(f, quad, own, at); return; }
   for (const [ax, az, bx, bz, y0, y1, y2, y3, c] of F.face) { const x = (ax + bx) / 2, z = (az + bz) / 2; if (!own(x, z)) continue; if (f.line) { const o = at(x, z); if (o === 1 || o === 2 || o === 4 || o === 255) continue; } quad(ax, az, bx, bz, y0, y1, y2, y3, c, true); }
   for (const [x, z, hu, hv, an, y0, y1, c] of F.solid) { if (!own(x, z) || !hu) continue; if (f.line) { const o = at(x, z); if (o === 1 || o === 2 || o === 4 || o === 255) continue; }
     const C = Math.cos(an), Q = Math.sin(an), k = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]].map(([a, e]) => [x + a * C - e * Q, z + a * Q + e * C]); for (let i = 0; i < 4; i++) { const a = k[i], e = k[(i + 1) % 4]; quad(a[0], a[1], e[0], e[1], y0, y1, y0, y1, c); }
