@@ -2,7 +2,7 @@
 import { setOrigin, toLocal, fromLocal, lonLatToTile } from '../../../../core/geo.js';
 import { once, get, put } from '../cache.js';
 import { rotation, cost, hidden, depth, blend, mips, trust } from './core.js';
-const API = 'https://graph.mapillary.com', S = 256, LEVELS = 5, VIEWS = 6, FIELDS = 'id,computed_geometry,computed_rotation,is_pano,captured_at,sequence', Z = 17, KEPT = 18, REV = 'p22';
+const API = 'https://graph.mapillary.com', S = 256, LEVELS = 5, VIEWS = 6, FIELDS = 'id,computed_geometry,computed_rotation,is_pano,captured_at,sequence', Z = 17, KEPT = 18, REV = 'p24';
 let token = '', queue = [], blocks = new Float32Array(0), busy = 0, off = 0; const areas = new Map(), pics = new Map(), n17 = 2 ** Z, text = new TextDecoder();
 const ask = async u => { if (Date.now() < off) throw new Error('paused'); const r = await fetch(API + u, { headers: { Authorization: 'OAuth ' + token }, credentials: 'omit', signal: AbortSignal.timeout(25000) }); if (r.status === 401 || r.status === 403 || r.status === 400) { off = Date.now() + 3e5; postMessage({ bad: true }); } else if (r.status === 429) off = Date.now() + 6e4; if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
 const lonOf = x => x / n17 * 360 - 180, latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n17))) * 180 / Math.PI;

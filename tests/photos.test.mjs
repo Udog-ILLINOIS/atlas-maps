@@ -1,7 +1,7 @@
 // Street photos to building fronts: a made-up street with a known answer is photographed by made-up panoramas, then read back.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
+import { rotation, project, view, cost, hidden, depth, blend, sky, stretch, wallColour, alike, mips, CAMERA, parts, WALL, trust } from '../apps/city/live/photos/core.js';
 const ident = [Math.PI / 2, 0, 0]; // level camera looking north: x right = east, y down, z ahead = north
 const near = (a, b, e, m) => assert.ok(Math.abs(a - b) <= e, `${m || ''} ${a} is not ${b}`);
 const mul = (R, x, y, z) => [R[0] * x + R[1] * y + R[2] * z, R[3] * x + R[4] * y + R[5] * z, R[6] * x + R[7] * y + R[8] * z];
@@ -43,4 +43,8 @@ test('a band of sky above a wall of known height is cut and the wall drawn up to
 test('the wall colour is the brick, not an average with panes, stone and shade; a grey wall stays grey', () => {
   const make = f => { const px = new Uint8ClampedArray(4000), L = []; for (let i = 0; i < 1000; i++) { px.set([...f(i), 255], i * 4); L.push(i * 4); } return wallColour(px, L); };
   const c = make(i => i % 10 < 4 ? [140 + i % 7, 62, 48] : i % 10 < 7 ? [120, 140, 170] : i % 10 < 9 ? [200, 195, 185] : [30, 34, 30]); assert.ok(c[0] > 135 && c[1] < 70, c.join()); const g = make(i => i % 5 < 3 ? [150, 149, 145] : [70, 80, 95]); assert.ok(Math.abs(g[0] - g[2]) < 12, g.join());
+});
+test('a photo that shows another house than the others is told apart, and never used, not even beside a known piece', () => {
+  const W = 48, make = f => { const v = new Float32Array(W * W * 3); for (let j = 0; j < W; j++) for (let i = 0; i < W; i++) v.set(f(i, j), (j * W + i) * 3); return v; }, house = d => (i, j) => (i + d) % 16 < 7 && j % 20 > 8 ? [40, 50, 70] : [150, 70, 60], other = (i, j) => j > 24 ? [30, 30, 34] : (i >> 3) % 2 ? [210, 208, 200] : [90, 96, 90];
+  const [a, b, c] = alike([make(house(0)), make(house(1)), make(other)], W, W); assert.ok(a > .6 && b > .6 && c < .3, [a, b, c].join()); const r = { agree: .05, off: 20, patched: 0, green: .05, sharp: 6, seen: 1, views: 3 }; assert.equal(trust({ ...r, like: c }, true), 0); assert.equal(trust({ ...r, like: a }), 2); assert.equal(trust({ ...r, like: a, sharp: 15 }, true), 0);
 });
