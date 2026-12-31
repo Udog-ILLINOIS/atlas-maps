@@ -1,16 +1,18 @@
 # Handoff (overwrite, never append; under 30 lines)
-Last active: 2026-12-26T03:17Z. If under 45 min old and you are another session, exit.
-Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, with real, recognisable places.
-Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit 3cd677e.
-Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Never weaken tests. User's name/email never in commits or requests.
+Last active: 2026-12-31T00:45Z. If under 45 min old and you are another session, exit.
+Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, looking like the real place.
+Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit 39ac869 (gh-pages).
+Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Publishing on Dec 30 evening was approved if tests pass and no slower. Never weaken tests. User's name/email never in commits or requests.
 Priorities (user): 1 realistic real-world map 2 smooth 3 GTA-like play 4 decorative graphics last. When stuck: research/gta6.md.
-Key decisions: clean-room, open data only, streamed by the browser: OpenFreeMap tiles, Overture buildings, USGS + IGN France laser scans for shapes, aerial photos for colours, AWS terrain. Nothing hard-coded per building.
-Works (Dec 26): city-live 18/18, city-ui 17/17 (bot first-job part flaky, cause unknown), 384/384 browser-free tests, sky, budget. maps-ui 16/16 except a timing race in the M19 test under load.
-Package: `node tools/build.mjs site --live` -> dist/site-live (68 files, bundled). Deployed 03:14Z with approval (gh-pages b0948e4). Undo: refs/backup/pages-dec25 (56408b9, the version that froze the Mac). Each new deploy needs approval.
-Speed (software GL only; unproven on a Mac): medium GPU work -52..-69 %, triangles p95 ~0.45-0.52 M, 60 fps cap, machine probe, freeze guard, memory peak ~1 GB (target 600 MB, suspect: workers).
-Failed/weak: 2-star escape from the scene 11/17/12 of 20 (target 65 % per city); cars with drivers cannot be pushed. loop/push-occupied-cars.patch fixes that, but a truck then jumped 1.8 m in one test: find that first.
-Also weak: guessed facades/heights, Chicago Theatre plain, clicking a street for street photos does nothing (old bug, dragging the person works; tests/streetview part 12), Wikipedia/Photon unreachable from this box, details not used in the game yet (detailsFor/placeCard).
-Open for user: approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history; delete scheduled task "Atlas check-in" (deletion was blocked here).
-User feedback on the live version (Mac): extremely laggy, froze the Mac; Montrose: trees on fields, no field lines, none inside Wilson Track, no Cricket Hill; wants details for all labelled places.
-Next: the user tries it on the Mac and sends the performance report (pause menu); then memory, street-photo click, details in the game (heights, place card).
+Key decisions: clean-room, open data only, streamed by the browser, nothing hard-coded per building, no saved models: each building is made near the player from small facts.
+New Dec 30: live/records (county records: walls, floors, roof, garage; Cook County so far, add a supplier per area in records/index.js); live/photos + world/facades.js (real fronts from Mapillary panoramas, made on the device, only with the player's own key: Settings > Display > Street photo key; never put a key in the repo or site).
+How fronts work: walls near the player -> best panoramas (leafless days first) -> depth search -> each photo aligned to the others -> clearest one repaired by the rest -> trust(): picture, only the wall's colour, or nothing. Bump REV in photos/worker.js when results change.
+Tests: 404/404 browser-free, city-live 18, city-ui 17, maps-ui 16, streetview 18, world 10: all pass at 39ac869.
+Speed (software GL only; unproven on a Mac): median frame 150-156 ms before, 152-155 now, 148-152 with photos. Driving 45 mph on this box about half the near fronts are ready in time.
+Fronts checked: Southport, Lincoln, Broadway, Wilson, Marshfield (Chicago), San Francisco, London, Berlin. None where Mapillary has no panoramas (Paris Marais, Lagos, Mexico City has flat photos only).
+Undo: branch backup-pages-dec30 on GitHub (the version before Dec 30).
+Weak: walls without photos or records are still guessed; some fronts keep trees or parked cars; Mapillary's terms do not mention games; memory peak ~1 GB (target 600 MB, suspect: workers); 2-star escape 11/17/12 of 20 (target 65 %); cars with drivers cannot be pushed (loop/push-occupied-cars.patch, but a truck then jumped 1.8 m).
+Not attached: apps/maps/streetview (the viewer) is not loaded by the app; its tests load it themselves.
+Open for user: approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history.
+Next: user tries it on the Mac and sends the performance report (pause menu); flat photos as a second source; memory.
 Browser jobs go through tools/turn.sh; city-live takes CITY_PORT and CITY_ONLY.
