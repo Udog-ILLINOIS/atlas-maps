@@ -236,6 +236,7 @@ export function* solveRoadsG(tile, around) {
   }
   yield; for (const i of reach) if (fl[i] === -1) H[i] = -Math.abs(H[i]); // tunnels go down
   yield; for (let it = 0; it < 6; it++) for (const i of reach) { const a = fixed[i] ? sAdj.get(i) : adj[i]; if (a.length < 4 || hard(i)) continue; let s = 0, w = 0; for (let k = 0; k < a.length; k += 2) { const g = 1 / (a[k + 1] + 1); s += H[a[k]] * g; w += g; } H[i] = H[i] * .5 + s / w * .5; }
+  for (const r of net) if (!r.lev) for (const i of r.ids) if (H[i] < 0) H[i] = 0; // the ground is not cut open for a street beside a tunnel mouth, so it stays on top, its end in the mouth too
   if (G) for (const [i, v] of L) H[i] += fl[i] > 0 ? Math.max(0, v - G[i]) : Math.min(0, v - G[i]);
   const T = [tile.box[0] - 60, tile.box[1] - 60, tile.box[2] + 60, tile.box[3] + 60], out = [];
   yield; for (const r of net) if (hit(r.box, T)) { r.y = Float32Array.from(r.ids, i => Math.abs(H[i]) < .02 ? 0 : H[i]); if (G) r.g = Float32Array.from(r.ids, i => G[i]); r.deg = r.ids.map(i => adj[i].length >> 1); out.push(r); }
