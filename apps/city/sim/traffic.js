@@ -250,7 +250,7 @@ export class Traffic {
   /** In play the work is spread: k 0..9 is the step within a round of ten. */
   tend(x, z, k) { if (k === 0) this.populate(x, z, 0); else if (k & 1 && this.cars.length < this.want) this.trySpawn(x, z, 70); if (this.tick % 30 === 7) this.leaveKerb(x, z); this.parkedCars(x, z, 2); }
   populate(x, z, tries = this.sim.warp ? 600 : 5) {
-    this.refreshEdges(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.cap) * this.timeFactor() * (1 - 0.15 * sim.env.wet) * (0.35 + 0.65 * sim.load)), out = 80 + 90 * sim.load;
+    this.refreshEdges(x, z); const sim = this.sim, want = (this.want = Math.min(this.target, this.cap) * this.timeFactor() * (1 - 0.15 * sim.env.wet) * (0.35 + 0.65 * sim.load) * (sim.solo ? 0 : 1)), out = 80 + 90 * sim.load;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const n = this.cars[i]; if (n.v._mission) continue; const d = dist(n.v.x, n.v.z, x, z), vis = sim.visible(n.v.x, n.v.z, d, DESPAWN - 30);
       if (d > DESPAWN || (!vis && d > (sim.live ? 30 : 60) && (n.wait > 42 || n.stuck > 8 || n.dead)) || (!vis && d > out && this.cars.length > want + 6)) { if (n.wait > 42) this.stats.unstick++; this.despawn(n); }

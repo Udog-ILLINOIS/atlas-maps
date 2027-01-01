@@ -107,7 +107,7 @@ export class Player {
     for (let i = 0; i < c; i++) { const v = H.out[i]; if (v.wreck || v.driver === 'player' || v._sunk || Math.abs(v.y - p.y) > (v._t.boat ? 4 : 2.5) || Math.abs(v.speed) > 7) continue; const sh = Math.sin(v.heading), ch = Math.cos(v.heading), dx = p.x - v.x, dz = p.z - v.z, d = Math.hypot(Math.max(0, Math.abs(dx * sh - dz * ch) - v._t.length / 2), Math.max(0, Math.abs(dx * ch + dz * sh) - v._t.width / 2)) - (v._target ? 1.5 : 0); if (d < r && d < bd) { bd = d; b = v; } } return b;
   }
   tryEnter(p) {
-    const v = this.nearestCar(p); if (!v) return false; const j = v.driver === 'npc' || v.driver === 'cop'; if (v._npc) { this.sim.traffic.knock(v); v._npc.stun = 3; } if (!j) v._stay = true;
+    const v = this.nearestCar(p); if (!v || this.sim.solo && v !== this.sim.lastCar) return false; /* alone in the city: your own car */ const j = v.driver === 'npc' || v.driver === 'cop'; if (v._npc) { this.sim.traffic.knock(v); v._npc.stun = 3; } if (!j) v._stay = true;
     const lock = !j && this.locked(v), T = j ? 1.0 : lock ? 1.5 + (hash32(v.id * 13) % 1000) / 1000 : 0.55; p._enter = { v, t: T, T, j, lock, x: p.x, z: p.z, out: false }; p.anim = 'enter'; p.crouch = p.aiming = false; return true;
   }
   entering(p, dt, inp) {
