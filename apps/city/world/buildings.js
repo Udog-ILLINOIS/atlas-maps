@@ -1,4 +1,5 @@
 // Buildings: footprint + height + neighbourhood -> facade style, roof, balconies, ledges, signs, neon. No three.js.
+import { roofKit } from './roofs.js';
 import { earcut } from './earcut.js';
 import { D, look, clamp, hash1, inPoly, ringArea, offsetLine, segDist } from './worlddata.js';
 import { S, SIGN_N } from './geo.js';
@@ -256,7 +257,7 @@ export function building(q, b, d, o) {
     for (let k = 0; k < nb; k++) { const hh = hash1(id + k * 131), t0 = (k + .08) / nb, t1 = (k + .92) / nb, m = (t0 + t1) / 2, sc = NEON[(hh * 53 | 0) % 7]; if (hh < .62) awning(e, t0, t1, y, 1.5, ACCENT[(hh * 97 | 0) % 8]); if (hh < .85 && st !== S.DECO) signH(e, m, y + .82, Math.min(e.l * (t1 - t0) * .8, 4.6), .8, (id + k * 7) % SIGN_N, sc, .14); spill(X(e, m, 2), 2.4, Z(e, m, 2), hh < .5 ? [255, 205, 140] : sc, 7.5, .55); }
   }
   if (!kit && st === S.HOUSE && best.l > 5) { const e = best, ux = (e.cx - e.ax) / e.l, uz = (e.cz - e.az) / e.l, t = (e.wall.spot(e.l * (.3 + r1 * .4), 1, 0, 2.15, true) ?? e.l / 2) / e.l, x = X(e, t), z = Z(e, t); if (r2 < .55) { bx(d, x + e.nx * 1.2, z + e.nz * 1.2, 1.7, 1.2, ux, uz, 2.45, 2.62, S.PLAIN, [240, 236, 228], true); for (const o of [-1.5, 1.5]) bx(d, x + e.nx * 2.2 + ux * o, z + e.nz * 2.2 + uz * o, .1, .1, ux, uz, 0, 2.45, S.PLAIN, WHITE); } bx(d, x + e.nx * .02, z + e.nz * .02, .5, .06, ux, uz, 0, 2.15, S.PLAIN, ACCENT[ac]); }
-  if (!real && flatTop && A > 120 && st !== S.PLAIN) for (let i = 0, k = Math.min(9, 1 + A / 260 | 0); i < k; i++) { const u = a0 + L * (.12 + .76 * hash1(id + i * 17)), v = e0 + W * (.12 + .76 * hash1(id + i * 29)), m = W2(u, v); if (!inside(m[0], m[1]) || Math.abs(u - cu) < L * .24 && Math.abs(v - cv) < W * .27 && h > 15) continue; const z = .7 + hash1(id + i) * 1.1; bx(d, m[0], m[1], z, z * .7, c, s, h, h + .8 + z * .4, S.METAL, [196, 198, 198]); }
+  if (!real && flatTop && A > 90 && !q.fac?.bare && !/^(canopy|structure|kiosk|monument|stadium|garage)$/.test(q.use?.type || '') && st !== S.GARAGE) roofKit(q, { d, W2, inside, a0, a1, e0, e1, cu, cv, L, W, h, A, c, s, bx, col, id, tall: h > 15 && A > 160 });
   }
 }
 

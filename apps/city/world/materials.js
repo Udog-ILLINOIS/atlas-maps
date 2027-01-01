@@ -324,7 +324,11 @@ vec3 shade(vec3 P){
     else if(k<.84){ vec2 e=vec2(u.x,u.y*1.9); float l=length(vec2(e.x,abs(e.y)+.20))-.36; m=mix(m,D,E(l)); m=mix(m,B*.8,E(length(u)-.10)*E(l)); m=mix(m,vec3(.03),E(length(u)-.05)); m=mix(m,vec3(1.),E(length(u-vec2(.02,.025))-.014)); m=mix(m,C,E(abs(l)-.012)); }
     else { vec2 t=fract(vec2(u.x+u.y,u.x-u.y)*4.)-.5; float l=max(abs(t.x),abs(t.y)); m=mix(m,mix(D,B,step(.5,h21(floor(vec2(u.x+u.y,u.x-u.y)*4.)+seed*9.))),E(l-.36)*E(abs(u.y)-.24)); }
     m*=m; c=mix(m*1.15,vec3(.5),.06); c*=.96; if(P.y>nf*5.5) c=vC; }
-  else if(s==8){ if(uFar>.5&&uWideX.z>0.){ vec2 wq=(P.xz-uWideX.xy)*uWideX.zw; vec4 Wd=texture(uWide,wq); vec2 we=min(wq,1.-wq); c=mix(c,Wd.rgb*1.5,.6*Wd.a*step(0.,min(we.x,we.y))); } c*=.70+.22*a.r; vec2 q=vUV/7.; vec2 fw=fwidth(q)+1e-3; float j=max(box1(abs(fract(q.x)-.5),.49,.6,fw.x),box1(abs(fract(q.y)-.5),.49,.6,fw.y)); c*=1.-.2*j; ao=.95; }
+  else if(s==8){ if(uFar>.5&&uWideX.z>0.){ vec2 wq=(P.xz-uWideX.xy)*uWideX.zw; vec4 Wd=texture(uWide,wq); vec2 we=min(wq,1.-wq); c=mix(c,Wd.rgb*1.5,.6*Wd.a*step(0.,min(we.x,we.y))); } c*=.70+.22*a.r; vec2 q=vUV/7.; vec2 fw=fwidth(q)+1e-3; float j=max(box1(abs(fract(q.x)-.5),.49,.6,fw.x),box1(abs(fract(q.y)-.5),.49,.6,fw.y)); c*=1.-.2*j; ao=.95;
+#ifndef LITE
+    if(d<160.){ float nk=smoothstep(160.,90.,d); vec4 w1=nz(P.xz*.09),w2=nz(P.xz*.7); c*=1.-nk*.34*smoothstep(.55,.75,w1.r*.6+w1.a*.45); c=mix(c,c*vec3(.86,.80,.70),nk*smoothstep(.60,.72,nz(P.xz*.05+.4).g)*.7); vec2 cq=floor(vUV/3.1); float ch=h21(cq+seed*37.); vec2 cf=abs(fract(vUV/3.1)-.5); c*=1.-nk*.30*step(.93,ch)*step(max(cf.x*1.1,cf.y*1.6),.44); c*=.92+.16*w2.r; } // where water stands, where the felt was mended
+#endif
+    }
   else if(s==9){ vec2 q=vec2(vUV.x*3.4,vUV.y*2.6); if(abs(N.x*cos(0.))>9.) q=q.yx; vec2 fw=fwidth(q)+1e-3; float k=smoothstep(.8,.25,max(fw.x,fw.y)); float hump=sin(fract(q.x)*3.1416); float row=fract(q.y); c*=.82+.36*h21(floor(q))*k+.18*a.r; c*=mix(1.,.55+.55*hump,k)*mix(1.,.78+.3*row,k); rough=.7; spec=.05; }
   else if(s==10){ vec2 q=vec2(vUV.x*1.2,vUV.y*3.2); q.x+=.5*step(.5,fract(q.y*.5)); vec2 fw=fwidth(q)+1e-3; c*=.75+.35*mix(.5,h21(floor(q)),smoothstep(.9,.3,max(fw.x,fw.y)))+.15*a.a; }
   else if(s==12){ float fl=step(.004,h11(floor(uTime*14.)+seed*90.))*.93+.07; float k=mix(.18,1.,on); vec3 n=vC*(1.8+4.2*on)*iE*fl; return n*k+vC*uAmbSky*.25*day; }
