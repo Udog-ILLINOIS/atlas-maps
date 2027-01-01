@@ -33,6 +33,8 @@ export class Wall {
     if (this.parts) { let low = 1e9; for (const [a, b, c, d] of this.parts) if (b - a > .12) low = Math.min(low, c, d); if (low > 1e8) low = this.parts.reduce((m, p) => Math.min(m, p[2], p[3]), 1e9); const r = low / this.fh, m = Math.max(1, Math.round(r)); if (m < 9 && Math.abs(r - m) * this.fh > .4) this.fh = Math.max(2.3, low / m); } // a low wing has its own storeys, not the slices of the high part's
     if (this.fit && this.n) { const R = this.rows = new Int16Array(this.n), w = l / this.n, most = this.parts ? 126 : Math.min(126, k.nf); if (this.parts) for (let i = 0; i < this.n; i++) { const e = windowRect(this.st, this.seed, 0, this.nf), t = this.top((i + e[0]) * w - .05, (i + e[1]) * w + .05) - .12; let j = 0; while (j < most && this.head(j) < t) j++; R[i] = k.n ? j : 0; } else R.fill(most); }
   }
+  /** The wall keeps its brick or boards but the shader draws no windows on it: they are set one by one (world/openings.js) */
+  blank() { this.own = this.rows; this.fit = false; this.shut = null; this.trim = true; if (this.n) this.rows = new Int16Array(this.n); return this; }
   /** Lowest point of the roof line between m0 and m1 metres along the wall; 0 where the wall is missing */
   top(m0, m1) {
     if (!this.parts) return this.h; const a = Math.max(0, m0 / this.l), b = Math.min(1, m1 / this.l); let y = 1e9, seen = 0; for (const [t0, t1, h0, h1] of this.parts) { const p = Math.max(a, t0), q = Math.min(b, t1); if (q - p < 1e-4) continue; seen += q - p; const at = t => h0 + (h1 - h0) * (t - t0) / (t1 - t0 || 1); y = Math.min(y, at(p), at(q)); } return seen > (b - a) - .3 / this.l ? y : 0;
