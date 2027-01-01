@@ -41,3 +41,9 @@ test('a tree over a small house does not make it a tower', () => {
   assert.ok(overgrown(q(34, 6.6, 20.2, {}, 'garage'))); const two = q(96, 12.8, 13.3, { floors: 2 }); assert.ok(overgrown(two)); assert.ok(two.h < 8.5); assert.ok(overgrown(q(140, 7, 15, { floors: 2 })));
   for (const a of [[150, 11.2, 11.4, { rec: { floors: 3 } }], [150, 11.7, 11.4, { rec: { floors: 2 } }], [96, 12.8, 13.3, {}], [90, 30, 31, { floors: 2 }, 'church'], [700, 15, 14.5, { floors: 2 }], [70, 8, 8.5, {}]]) { const b = q(...a); assert.ok(!overgrown(b), JSON.stringify(a)); assert.equal(b.h, a[1]); }
 });
+
+test('a wall colour that was seen decides the material where no record does, and a record wins over it', () => at(...CHICAGO, () => {
+  let n = 0;
+  for (let i = 0; i < 60; i++) { const q = () => house(7, 18, 10, 'flats', null, i * 31 + 5), red = homePlan(q(), S.BRICK, null, [150, 82, 58]), blue = homePlan(q(), S.BRICK, null, [110, 140, 170]), rec = homePlan(house(7, 18, 10, 'flats', { wall: 'brick', floors: 3, year: 1910 }, i * 31 + 5), S.BRICK, null, [110, 140, 170]); if (!red || !blue) continue; n++; assert.equal(red.sty, S.BRICK); assert.equal(red.grey, false); assert.notEqual(blue.sty, S.STONE); assert.equal(blue.wall, 'siding'); assert.equal(rec.wall, 'brick'); }
+  assert.ok(n > 40);
+}));
