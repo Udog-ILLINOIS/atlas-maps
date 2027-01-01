@@ -28,7 +28,7 @@ export const MIX = [['sedan', 26], ['compact', 20], ['suv', 20], ['pickup', 9], 
 const MIXT = MIX.reduce((s, m) => s + m[1], 0);
 export const COLORS = [0xf2efe8, 0x1c1e22, 0x9aa0a6, 0x5b6168, 0xc23b2e, 0x2458a6, 0x1f7a78, 0xe7b23c, 0xf08a5d, 0x7fc8c2, 0xd96c8f, 0x3f5d3a];
 /** As common as on a real street: white, black, grey and silver are three cars in four, pink is not one in a hundred */
-export const STREET = [26, 22, 15, 14, 8, 9, 1, 1, 1, 1, 0, 2].flatMap((n, i) => Array(n).fill(COLORS[i]));
+export const STREET = [27, 24, 16, 16, 5, 8, 1, 1, 0, 0, 0, 2].flatMap((n, i) => Array(n).fill(COLORS[i]));
 export function pickType(rng, wealthy = false) { let r = rng.next() * MIXT; for (const [k, w] of MIX) { r -= w; if (r <= 0) return wealthy && k === 'compact' && rng.chance(0.5) ? 'super' : k; } return 'sedan'; }
 
 export const RAIL = 0, LOOSE = 1, PARKED = 2, WRECK = 3;
