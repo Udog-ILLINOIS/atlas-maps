@@ -1,7 +1,7 @@
 // Shader text for walls without rows of windows (S.BLIND), for single made things on a wall or a forecourt (S.PANE) and for concrete slabs under filling stations (M.APRON).
 // Used inside the facade and ground shaders of materials.js, whose names (c, N, P, V, uv, seed, on, iE, SHD, lit, nz, ..) it shares.
 
-/** S.BLIND: what the wall is made of. aB.z: 1 brick, 2 painted or plain block, 3 ribbed metal, 4 cast panels, 5 render, 6 boards. u runs in metres along the wall, so the courses fit round every pipe and pier. */
+/** S.BLIND: what the wall is made of. aB.z: 1 brick, 2 painted or plain block, 3 ribbed metal, 4 cast panels, 5 render with joints, 6 boards, 7 plain render of a home. u runs in metres along the wall, so the courses fit round every pipe and pier. */
 export const BLIND_FS = /* glsl */`
   else if(s==30&&wall){
     int k=int(nb+.5); vec2 T=normalize(vec2(-N.z,N.x)); float u=dot(P.xz,T),y=P.y,yy=uv.y*3.,far=clamp(nf*3.-yy,0.,99.); vec4 big=nz(vec2(u*.013,y*.021)+seed*3.),mid=nz(vec2(u,y)*.11+seed*5.);
@@ -11,7 +11,7 @@ export const BLIND_FS = /* glsl */`
     else if(k==3){ float r=u*3.6,fw=fwidth(r)+1e-3,n1=smoothstep(.9,.25,fw); float p=abs(fract(r)-.5)*2.; c*=mix(.94,.74+.34*smoothstep(.15,.55,p),n1); N=normalize(N+vec3(T.x,0.,T.y)*(smoothstep(.1,.3,p)-smoothstep(.55,.75,p))*sign(fract(r)-.5)*.35*n1); float sh=abs(fract(y/2.9)-.5),fy=fwidth(y/2.9)+1e-4; c*=1.-.3*box1(sh,.494,.6,fy); c*=.90+.14*big.r; rough=.5; spec=.07; }
     else if(k==4){ vec2 q=vec2(u/5.5,y/3.3),fw=fwidth(q)+1e-4,f4=abs(fract(q)-.5); vec2 id=floor(q); c*=(.86+.16*h21(id+seed*7.))*(.90+.14*mid.r); c*=1.-.55*max(box1(f4.x,.4975-fw.x*.3,.6,fw.x),box1(f4.y,.4965-fw.y*.3,.6,fw.y))*smoothstep(.2,.02,max(fw.x,fw.y)); vec2 e=vec2(f4.x*5.5,f4.y*3.3); c*=1.-.13*box1(max(e.x-2.35,e.y-1.25),-.02,.015,fwidth(u)+.01); float gr=nz(vec2(u,y)*2.3).g; c*=.93+.14*gr*smoothstep(40.,8.,d); }
     else if(k==6){ float b=y/.115,fb=fwidth(b)+1e-3,n1=smoothstep(.9,.25,fb),t=fract(b); c*=mix(.93,(1.-.42*smoothstep(.16,.0,t))*(.95+.07*t),n1); c*=.94+.10*h11(floor(b)+floor(u/3.7+h11(floor(b))*3.)*7.); N=normalize(N+vec3(0.,-.10*n1,0.)); }
-    else { vec2 q=vec2(u/4.6,y/3.1),fw=fwidth(q)+1e-4,f4=abs(fract(q)-.5); c*=.88+.14*big.r+.08*mid.g; c*=1.-.25*max(box1(f4.x,.4975-fw.x*.3,.6,fw.x),box1(f4.y,.4965-fw.y*.3,.6,fw.y))*smoothstep(.2,.02,max(fw.x,fw.y)); c*=.95+.10*nz(vec2(u,y)*1.3).r*smoothstep(30.,8.,d); float cr=smoothstep(.03,.0,abs(nz(vec2(u,y)*.05+seed).b-.5))*step(.6,big.a); c*=1.-.12*cr*smoothstep(50.,15.,d); }
+    else { vec2 q=vec2(u/4.6,y/3.1),fw=fwidth(q)+1e-4,f4=abs(fract(q)-.5); c*=.88+.14*big.r+.08*mid.g; c*=1.-(k==7?0.:.25)*max(box1(f4.x,.4975-fw.x*.3,.6,fw.x),box1(f4.y,.4965-fw.y*.3,.6,fw.y))*smoothstep(.2,.02,max(fw.x,fw.y)); c*=.95+.10*nz(vec2(u,y)*1.3).r*smoothstep(30.,8.,d); float cr=smoothstep(.03,.0,abs(nz(vec2(u,y)*.05+seed).b-.5))*step(.6,big.a); c*=1.-.12*cr*smoothstep(50.,15.,d); }
     c*=1.-.28*smoothstep(.55,.95,nz(vec2(u*.31+seed*9.,y*.013)).r)*smoothstep(5.,.0,far); /* rain runs down from the coping */
     c*=mix(.66,1.,smoothstep(-.05,.9,yy+.45*(mid.r-.5))); return lit(c,N,P,rough,spec,1.,SHD); }`;
 
