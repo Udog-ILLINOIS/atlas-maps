@@ -1,0 +1,99 @@
+New York NY,40.713,-74.006
+Los Angeles CA,34.052,-118.244
+Houston TX,29.760,-95.370
+Phoenix AZ,33.448,-112.074
+Philadelphia PA,39.953,-75.165
+San Antonio TX,29.424,-98.494
+San Diego CA,32.716,-117.161
+Dallas TX,32.777,-96.797
+Austin TX,30.267,-97.743
+San Jose CA,37.338,-121.886
+Jacksonville FL,30.332,-81.656
+Columbus OH,39.961,-82.999
+Charlotte NC,35.227,-80.843
+Indianapolis IN,39.768,-86.158
+San Francisco CA,37.775,-122.419
+Seattle WA,47.606,-122.332
+Denver CO,39.739,-104.990
+Oklahoma City OK,35.468,-97.516
+Nashville TN,36.163,-86.781
+El Paso TX,31.762,-106.485
+Washington DC,38.907,-77.037
+Boston MA,42.360,-71.059
+Las Vegas NV,36.170,-115.140
+Portland OR,45.515,-122.678
+Detroit MI,42.331,-83.046
+Louisville KY,38.253,-85.759
+Memphis TN,35.150,-90.049
+Baltimore MD,39.290,-76.612
+Milwaukee WI,43.039,-87.906
+Albuquerque NM,35.084,-106.650
+Tucson AZ,32.222,-110.975
+Fresno CA,36.738,-119.787
+Sacramento CA,38.582,-121.494
+Kansas City MO,39.100,-94.579
+Atlanta GA,33.749,-84.388
+Omaha NE,41.257,-95.935
+Raleigh NC,35.780,-78.638
+Miami FL,25.762,-80.192
+Minneapolis MN,44.978,-93.265
+Tulsa OK,36.154,-95.993
+Tampa FL,27.951,-82.457
+New Orleans LA,29.951,-90.072
+Cleveland OH,41.499,-81.694
+Honolulu HI,21.307,-157.858
+Anchorage AK,61.218,-149.900
+Pittsburgh PA,40.441,-79.996
+Cincinnati OH,39.103,-84.512
+St Louis MO,38.627,-90.199
+Orlando FL,28.538,-81.379
+Lincoln NE,40.814,-96.702
+Buffalo NY,42.886,-78.878
+Madison WI,43.073,-89.401
+Boise ID,43.615,-116.202
+Spokane WA,47.659,-117.426
+Des Moines IA,41.587,-93.625
+Salt Lake City UT,40.761,-111.891
+Birmingham AL,33.519,-86.810
+Rochester NY,43.157,-77.615
+Richmond VA,37.541,-77.436
+Little Rock AR,34.746,-92.290
+Jackson MS,32.299,-90.185
+Charleston SC,32.777,-79.931
+Savannah GA,32.081,-81.091
+Knoxville TN,35.961,-83.921
+Providence RI,41.824,-71.413
+Hartford CT,41.764,-72.685
+Burlington VT,44.476,-73.212
+Portland ME,43.659,-70.257
+Manchester NH,42.996,-71.455
+Wilmington DE,39.739,-75.540
+Newark NJ,40.736,-74.172
+Charleston WV,38.350,-81.633
+Fargo ND,46.877,-96.790
+Sioux Falls SD,43.546,-96.731
+Billings MT,45.783,-108.501
+Cheyenne WY,41.140,-104.820
+Wichita KS,37.687,-97.330
+Santa Fe NM,35.687,-105.938
+Flagstaff AZ,35.198,-111.651
+Ann Arbor MI,42.281,-83.743
+Grand Rapids MI,42.963,-85.668
+Duluth MN,46.787,-92.101
+Eugene OR,44.052,-123.087
+Asheville NC,35.595,-82.551
+Chattanooga TN,35.046,-85.310
+Mobile AL,30.695,-88.040
+Baton Rouge LA,30.451,-91.187
+Reno NV,39.530,-119.814
+Colorado Springs CO,38.834,-104.821
+Peoria IL,40.694,-89.589
+Topeka KS,39.049,-95.677
+Lexington KY,38.040,-84.503
+Tallahassee FL,30.438,-84.281
+Syracuse NY,43.048,-76.147
+Lansing MI,42.733,-84.556
+Green Bay WI,44.513,-88.016
+Amarillo TX,35.207,-101.831
+Bakersfield CA,35.373,-119.019
+Chicago IL,41.878,-87.630

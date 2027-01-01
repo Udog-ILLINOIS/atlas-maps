@@ -1,0 +1,5 @@
+/** What a pixel can be, in photo and game alike. 0: nobody said. vehicle, own (the camera's own car or hand), person: never scored, they come and go. */
+export const CLASS = ['none', 'sky', 'road', 'walk', 'ground', 'tree', 'building', 'barrier', 'pole', 'sign', 'water', 'bridge', 'vehicle', 'own', 'person'];
+const R = [[/sky$/, 'sky'], [/flat--(road|crosswalk|bike-lane|parking|service-lane|road-shoulder|traffic-island|driveway)|^marking/, 'road'], [/flat--(sidewalk|pedestrian|curb-cut)|barrier--curb/, 'walk'], [/terrain|nature--(sand|snow|mountain)|flat--rail-track|void--ground/, 'ground'], [/vegetation/, 'tree'],
+  [/structure--(building|garage|tunnel)/, 'building'], [/structure--bridge/, 'bridge'], [/construction--barrier/, 'barrier'], [/support|street-light|traffic-light|wire-group/, 'pole'], [/sign/, 'sign'], [/water/, 'water'], [/^object--vehicle/, 'vehicle'], [/ego-vehicle|car-mount/, 'own'], [/^(human|animal)/, 'person']];
+export const classOf = v => { for (const [r, c] of R) if (r.test(v)) return CLASS.indexOf(c); return -1; };
