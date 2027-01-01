@@ -3,6 +3,12 @@ import { height } from './measure.js';
 import { refit } from './refit.js';
 const TARS = [[74, 71, 68], [87, 81, 75], [93, 77, 65], [64, 67, 70], [107, 102, 95], [78, 65, 57], [98, 100, 102]];
 const GREY = [[186, 184, 178], [150, 146, 140], [206, 203, 196], [128, 126, 122]];
+/** The outer walls of a measured building put exactly on the lines of its outline: the scan leaves them a hand off, enough to bury half a window in the brick */
+function straight(s, rings) {
+  const E = s?.edges; if (!E?.length || s.loft) return s; const L = []; for (const r of rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]) || 1; L.push([r[i], r[i + 1], (r[j] - r[i]) / l, (r[j + 1] - r[i + 1]) / l]); }
+  const on = new Map(); for (let i = 0; i < E.length; i += 7) { const k = L[E[i + 4]]; if (!k) continue; for (const a of [E[i], E[i + 1]]) { const l = on.get(a); if (!l) on.set(a, [k]); else if (!l.includes(k)) l.push(k); } }
+  const v = s.v.slice(); for (const [a, l] of on) { const x = v[2 * a], z = v[2 * a + 1]; let X = x, Z = z; const [p, q] = l, c = q ? p[2] * q[3] - p[3] * q[2] : 0; if (q && Math.abs(c) > .05) { const t = ((q[0] - p[0]) * q[3] - (q[1] - p[1]) * q[2]) / c; X = p[0] + p[2] * t; Z = p[1] + p[3] * t; } else { const t = (x - p[0]) * p[2] + (z - p[1]) * p[3]; X = p[0] + p[2] * t; Z = p[1] + p[3] * t; } if (Math.hypot(X - x, Z - z) < .6) { v[2 * a] = X; v[2 * a + 1] = Z; } } return { ...s, v };
+}
 /** Which faces of a stadium are open seating: they rise away from the field at the pitch of a stand, and nothing higher stands between them and the field. Everything else is roof. */
 export function seating(s, rings = []) {
   const v = s.v, F = s.faces, out = new Set(), tri = [], mid = f => { let x = 0, z = 0, A = 0; for (let i = 0; i < f.t.length; i += 3) { const [a, b, c] = [f.t[i], f.t[i + 1], f.t[i + 2]], k = Math.abs((v[2 * b] - v[2 * a]) * (v[2 * c + 1] - v[2 * a + 1]) - (v[2 * c] - v[2 * a]) * (v[2 * b + 1] - v[2 * a + 1])) / 2 + 1e-9; A += k; x += k * (v[2 * a] + v[2 * b] + v[2 * c]) / 3; z += k * (v[2 * a + 1] + v[2 * b + 1] + v[2 * c + 1]) / 3; } return [x / A, z / A, A]; };
@@ -46,12 +52,12 @@ function drawLoft(s, b, k, nf, st, c) {
 }
 /** Where every outer wall really ends: per edge of the outline [[t0, t1, height at t0, height at t1]..], t = share of the edge. null for lofts */
 export function outerWalls(q) {
-  const s = refit(q.shape, q.rings); if (!s?.edges?.length || s.loft) return null; const { v, faces: F, edges: E } = s, out = Array.from({ length: q.rings.reduce((a, r) => a + r.length / 2, 0) }, () => []);
+  const s = straight(refit(q.shape, q.rings), q.rings); if (!s?.edges?.length || s.loft) return null; const { v, faces: F, edges: E } = s, out = Array.from({ length: q.rings.reduce((a, r) => a + r.length / 2, 0) }, () => []);
   for (let i = 0; i < E.length; i += 7) { const src = E[i + 4]; if (src < 0 || !out[src]) continue; let y0 = -.25, y1 = -.25; for (const f of [F[E[i + 2]], F[E[i + 3]]]) if (f?.p) { y0 = Math.max(y0, height(f, v, E[i])); y1 = Math.max(y1, height(f, v, E[i + 1])); } const t0 = E[i + 5], t1 = E[i + 6]; if (y0 > .3 || y1 > .3) out[src].push(t0 < t1 ? [t0, t1, y0, y1] : [t1, t0, y1, y0]); } return out;
 }
 /** Walls and roof only. The street edges keep the building's facade; steps on the roof get it when they are tall enough to hold a window. */
 export function drawShape(q, b, d, k) {
-  const s = refit(q.shape, q.rings), v = s.v, F = s.faces, E = s.edges, S = k.S, nf = h => Math.max(1, Math.min(255, Math.round(h / k.fh))), small = k.A < 420, roof = q.o?.roof?.colour, rc = roof ? [1, 3, 5].map(i => parseInt(roof.slice(i, i + 2), 16)) : null, tint = GREY[k.r3 * 4 | 0], pitch = rc || k.roofC || TARS[k.r2 * TARS.length | 0], /* felt and shingles are dark */ base = -.25;
+  const s = straight(refit(q.shape, q.rings), q.rings), v = s.v, F = s.faces, E = s.edges, S = k.S, nf = h => Math.max(1, Math.min(255, Math.round(h / k.fh))), small = k.A < 420, roof = q.o?.roof?.colour, rc = roof ? [1, 3, 5].map(i => parseInt(roof.slice(i, i + 2), 16)) : null, tint = GREY[k.r3 * 4 | 0], pitch = rc || k.roofC || TARS[k.r2 * TARS.length | 0], /* felt and shingles are dark */ base = -.25;
   if (s.loft) return drawLoft(s, b, k, nf, s.crown || s.bare ? S.PLAIN : k.st, s.crown ? rc || k.roofC || GREY[2] : k.col);
   const rings = q.rings, ex = []; for (const r of rings) for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length, l = Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1]); ex.push(l, Math.max(1, k.bays ? k.bays(l) : Math.round(l / 3))); }
   const seats = k.slope !== undefined ? seating(s, q.rings) : null, light = seats && !rc && !k.roofC ? GREY[2] : null;
