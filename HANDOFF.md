@@ -1,7 +1,7 @@
 # Handoff (overwrite, never append; under 30 lines)
 Last active: 2027-01-01T02:50Z. If under 45 min old and you are another session, exit.
 Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, looking like the real place.
-Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work` (ahead of live: homes, graves, stations; NOT published, needs a yes). Live = commit 9055fc0 (gh-pages, published Dec 31 with the user's yes; undo: rebuild ed9d976).
+Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit ed45e11 (gh-pages, published Jan 1 with the user's yes; undo: rebuild 9055fc0).
 Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Each publish needs a new yes. Never weaken tests. User's name/email never in commits or requests.
 Priorities (user): 1 realistic real-world map 2 smooth 3 GTA-like play 4 decorative graphics last. When stuck: research/gta6.md.
 Key decisions: clean-room, open data only, streamed by the browser, nothing hard-coded per building, no saved models.
