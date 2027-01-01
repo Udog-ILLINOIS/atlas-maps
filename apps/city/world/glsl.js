@@ -42,7 +42,7 @@ vec3 skyL(vec3 d){ // sky-view table: azimuth from the sun, square-root elevatio
 }
 float shTap(sampler2DShadow m,vec3 p,float r){
   if(uShPar.z<1.5) return texture(m,p); // one filtered tap is already four samples
-  float rot=ign(gl_FragCoord.xy)*6.283,s=0.,c=cos(rot),n=sin(rot); mat2 R=mat2(c,n,-n,c); int k1=int(uShPar.z);
+  float rot=.4+.35*ign(gl_FragCoord.xy),s=0. /* each tap is already a blend of four texels: turning them all the way round per pixel only drew a hatch over the soft edge */,c=cos(rot),n=sin(rot); mat2 R=mat2(c,n,-n,c); int k1=int(uShPar.z);
   const vec2 k[6]=vec2[6](vec2(-.33,.75),vec2(.72,.42),vec2(.1,-.25),vec2(-.82,-.12),vec2(.62,-.72),vec2(-.35,-.88));
   for(int i=0;i<6;i++){ if(i>=k1) break; s+=texture(m,vec3(p.xy+R*k[i]*r,p.z)); } return s/float(k1);
 }
