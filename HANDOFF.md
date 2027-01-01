@@ -1,7 +1,7 @@
 # Handoff (overwrite, never append; under 30 lines)
-Last active: 2027-01-01T07:00Z. If under 45 min old and you are another session, exit.
+Last active: 2027-01-01T15:32Z. If under 45 min old and you are another session, exit.
 Goal: a world map (Atlas Maps) you can drop into and drive GTA-style anywhere on earth, looking like the real place.
-Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work` (ahead of live: the Ocean Drive block below). Live = commit 47266e7 (gh-pages, published Jan 1 with the user's yes; undo: rebuild 9055fc0).
+Location: /home/user/atlas = https://github.com/Udog-ILLINOIS/atlas-maps, branch `work`. Live = commit da1bcbe (gh-pages, published Jan 1 with the user's yes; undo: rebuild 47266e7).
 Limits (user): no spending, messaging, publishing/deploy, merge to main, or deletes outside the project without approval. Each publish needs a new yes. Never weaken tests. User's name/email never in commits or requests.
 Priorities (user): 1 realistic real-world map 2 smooth 3 GTA-like play 4 decorative graphics last. When stuck: research/gta6.md.
 Key decisions: clean-room, open data only, streamed by the browser, nothing hard-coded per building, no saved models.
@@ -23,4 +23,4 @@ Weak (new): windows read from photos about 87 % right, 60-70 % found, doors 6 of
 Weak (new): about 60 % of the cars in a lot are found; narrow bike-lane dividers are not built; a few cut windows in measured Chicago; a dark patch may stay in a park; blue-black cars look like shadow.
 Weak: walls without photos are guessed (side and back walls, any place without a key); some fronts keep trees, cars or a traffic light; Los Angeles photos are badly placed; Mapillary's terms do not mention games; the county photo states no licence; 2-star escape 11/17/12 of 20 (target 65 %); cars with drivers cannot be pushed (loop/push-occupied-cars.patch, but a truck then jumped 1.8 m).
 Open for user: approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history; build a key into the public site or not (it would be public).
-Next: user approves the block (or names faults) -> spread; separate yes needed to publish. user may add the key in pause menu > Display (never build it into the site: user agrees), and send the performance report.
+Next: user approves the block (or names faults) -> spread; each later publish needs a new yes. user may add the key in pause menu > Display (never build it into the site: user agrees), and send the performance report.
