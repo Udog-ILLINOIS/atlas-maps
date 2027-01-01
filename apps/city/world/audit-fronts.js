@@ -5,7 +5,7 @@ import { Geo, S } from './geo.js';
 import { district, ringArea } from './worlddata.js';
 import { streetEdges, windowRect, traded, DOORLESS } from './wall-plan.js';
 
-export const WALL = new Set([S.HOUSE, S.DECO, S.CONDO, S.OFFICE, S.WAREHOUSE, S.SHOP, S.GARAGE, S.MIDRISE, S.BRICK, S.STONE, S.SCHOOL, S.GOTHIC, S.BOARDS]), HOMEWALL = new Set([...WALL, S.PLAIN]);
+export const WALL = new Set([S.HOUSE, S.DECO, S.CONDO, S.OFFICE, S.WAREHOUSE, S.SHOP, S.GARAGE, S.MIDRISE, S.BRICK, S.STONE, S.SCHOOL, S.GOTHIC, S.BOARDS]), HOMEWALL = new Set([...WALL, S.PLAIN, S.BLIND]);
 /** interior kinds of the front shader that say "a shop": everything but doors, lobbies and offices */
 const TRADE = new Set([0, 1, 2, 3, 4, 5, 7, 10, 11]);
 const NAME = Object.fromEntries(Object.entries(S).map(([k, v]) => [v, k]));
