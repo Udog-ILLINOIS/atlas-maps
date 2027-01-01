@@ -1,7 +1,7 @@
 // The jobs a mesh worker runs. Imported by worker.js and, when Workers are unavailable or ablated, by the main thread.
 import { identifyG } from '../live/identity.js';
 import { rebrand } from './brands.js';
-import { drain, setLook, MIAMI, WorldData, buildCellPhysG, parseTile, tileBox, ringBox, resetRelief } from './worlddata.js';
+import { drain, setLook, MIAMI, D, district, hash1, WorldData, buildCellPhysG, parseTile, tileBox, ringBox, resetRelief } from './worlddata.js';
 import { buildCellMeshG, buildFarG } from './mesher.js';
 import { LiveSource } from '../live/tiles.js';
 import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
@@ -58,7 +58,7 @@ const SORT = { restaurant: 'restaurant', coffee: 'cafe', fastfood: 'fast_food', 
 const KIND = { house: 'house', apartments: 'apartments', commercial: 'commercial', retail: 'retail', hotel: 'hotel', office: 'office', church: 'church', school: 'school', hospital: 'hospital', civic: 'civic', parking: 'parking', industrial: 'industrial', garage: 'garage', warehouse: 'warehouse' };
 export function* nameStoryG(t) {
   if (t.told) return; t.told = true; for (const q of t.buildings) q.o ||= { class: KIND[q.kind] || (/^(shed|roof|carport|shelter)$/.test(q.kind) ? 'roof' : '') };
-  yield* identifyG(t.buildings, t.pois.filter(p => SORT[p.cat]).map(p => { const s = SORT[p.cat]; return { x: p.x, z: p.z, name: p.name || '', c: s[1].length > 1 ? s[0] : s, s: s[1].length > 1 ? s[1] : '' }; }), [], t.roads); rebrand(t.buildings);
+  yield* identifyG(t.buildings, t.pois.filter(p => SORT[p.cat]).map(p => { const s = SORT[p.cat]; return { x: p.x, z: p.z, name: p.name || '', c: s[1].length > 1 ? s[0] : s, s: s[1].length > 1 ? s[1] : '' }; }), [], t.roads); for (const q of t.buildings) { const u = q.use; if (u?.type === 'office' && !u.name && q.h > 7.5 && q.A > 180 && q.mh < 1 && hash1(q.id * 5 + 3) < .7 && district(q.cx, q.cz) === D.DECO) { u.type = 'hotel'; } } /* in the old beach a house of several floors that nobody named is far more likely a hotel than an office */ rebrand(t.buildings);
 }
 export const nameStory = t => { for (const _ of nameStoryG(t)); };
 /** Measured, but nothing found: the same as not measured, so no new mesh for it. (An empty list of trees does say something.) */
