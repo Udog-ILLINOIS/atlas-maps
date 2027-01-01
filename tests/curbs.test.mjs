@@ -1,0 +1,15 @@
+// Street widths from surveyed kerbs (live/curbs): the reader, the cutting of map lines, and what Chicago really has.
+import test from 'node:test'; import assert from 'node:assert/strict'; import * as geo from '../core/geo.js'; import { blocksOf } from '../apps/city/live/curbs/read.js'; import { cutByCurbs, curbsAt } from '../apps/city/live/curbs/index.js'; import { parseLive } from '../apps/city/live/tiles.js'; import { sourceCredits } from '../apps/city/live/credits.js'; import { tile } from './live-tiles.mjs';
+const road = (pts, o) => ({ pts, kind: 'residential', name: '', ...o });
+test('each block gets its own width; one kerb alone or a kerb across says nothing', () => {
+  const R = [road([0, 0, 100, 0, 200, 0]), road([100, -60, 100, 0, 100, 60])], S = [8, 5, 92, 5, 8, -5, 92, -5, 108, 4, 192, 4, 108, -3, 192, -3, 95, 10, 95, 55]; const B = blocksOf(R, S);
+  assert.deepEqual(B.map(b => [Math.round(b.x0), Math.round(b.x1), b.half]), [[0, 100, 5], [100, 200, 3.5]]); });
+test('a line is cut where the width changes, nowhere else, and keeps its shape', () => {
+  const L = { transportation: { extent: 4096, features: [{ type: 2, props: { class: 'minor' }, geom: [[0, 100, 400, 100, 1000, 100]] }, { type: 2, props: { class: 'minor' }, geom: [[0, 900, 1000, 900]] }, { type: 2, props: { class: 'service' }, geom: [[0, 100, 1000, 100]] }] } };
+  assert.ok(cutByCurbs(L, 1, 2, { '1/2': [0, 100, 200, 100, 50, 200, 100, 400, 100, 52, 400, 100, 1000, 100, 70] })); const [a, b, c] = L.transportation.features; assert.deepEqual(a.geom.map(g => [...g]), [[0, 100, 400, 100], [400, 100, 1000, 100]]); assert.deepEqual(a.halves, [5, 7]); assert.equal(b.geom.length, 1); assert.deepEqual(b.halves, [0]); assert.equal(c.halves, undefined);
+  assert.equal(cutByCurbs(L, 9, 9, {}), false); });
+test('Chicago: Waveland and Sheffield are as narrow as they are; the ends of cut lines still meet', async () => {
+  const lon = -87.6551, lat = 41.9478; geo.setOrigin(lon, lat); const t = parseLive(await tile(14, 4202, 6085), 4202, 6085, 14), near = n => t.roads.filter(r => r.name === n && r.kind !== 'service' && r.pts.some((v, i) => !(i & 1) && Math.hypot(v, r.pts[i + 1]) < 280)).map(r => r.w) /* by the ballpark; farther west Waveland is wider */;
+  for (const [n, a, b] of [['West Waveland Avenue', 8.5, 10.5], ['North Sheffield Avenue', 9, 12]]) { const w = near(n); assert.ok(w.length && w.every(x => x >= a && x <= b), n + ' ' + w); }
+  const S = t.roads.filter(r => r.name === 'North Sheffield Avenue' && r.kind !== 'service'), E = S.flatMap(r => [r.pts.slice(0, 2), r.pts.slice(-2)]).map(p => [...p].join()); assert.ok(S.length > 1 && E.length - new Set(E).size >= S.length - 1, 'a gap in the street'); });
+test('the city is credited with its own words where its data is used, and only there', () => { const at = (lon, lat) => sourceCredits({ lon, lat }).some(c => /City of Chicago makes no claims/.test(c[0])); assert.ok(curbsAt(-87.655, 41.9478) && at(-87.655, 41.9478)); assert.ok(!at(2.35, 48.85)); });

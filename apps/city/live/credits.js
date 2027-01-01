@@ -2,6 +2,7 @@
 import { creditOf } from './ground/photos.js';
 import { airCredit } from './air/sources.js';
 import { CREDIT as TERRAIN } from './ground/terrain.js';
+import { CURB_CREDIT, curbsAt } from './curbs/index.js';
 import { supplier } from './records/index.js';
 import { usgs, ign } from './shapes/providers.js';
 import { LIVE_CREDIT } from '../../../core/source.js';
@@ -14,5 +15,6 @@ export function sourceCredits({ photos, scans, measured, fronts, air, lon, lat }
   if (scans) for (const p of [usgs, ign]) if (p.near(lon, lat)) o.push([p.attribution, null]);
   for (const t of airCredit(air)) o.push(split(t));
   for (const t of creditOf(photos)) o.push(split(t)); if (photos) o.push([TERRAIN, 'https://github.com/tilezen/joerd/blob/master/docs/attribution.md']);
+  if (curbsAt(lon, lat)) o.push(CURB_CREDIT);
   return o.filter((c, i) => o.findIndex(q => q[0] === c[0]) === i);
 }

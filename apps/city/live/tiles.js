@@ -13,6 +13,7 @@ import { mapTile } from './cache.js';
 import { drivesLeft } from './driving-side.js';
 import { roadStyle } from './roadstyle.js';
 import { measureStreets } from './ground/streets.js';
+import { cutByCurbs } from './curbs/index.js';
 
 const WANT = new Set(['building', 'landcover', 'landuse', 'transportation', 'transportation_name', 'water', 'aeroway', 'poi']), DEC = new TextDecoder();
 /** Shop names and house numbers are most of a city tile: cut out layers we never read before decoding. */
@@ -126,7 +127,7 @@ export function* parseLiveG(buf, tx, ty, tz = 14, better = null, lazy = false, e
   // names travel in their own layer: find the one lying on the line
   const G = 64, names = new Map(); if (tz === 14) for (const F of feats('transportation_name')) if (F.type === 2 && F.props.name && F.props.class !== 'path') for (const g of F.geom) for (let i = 2; i < g.length; i += 2) { const n = Math.max(1, Math.ceil(Math.hypot(g[i] - g[i - 2], g[i + 1] - g[i - 1]) / 24)); for (let k = 0; k <= n; k++) { const x = g[i - 2] + (g[i] - g[i - 2]) * k / n, y = g[i - 1] + (g[i + 1] - g[i - 1]) * k / n, q = Math.floor(x / G) * 1024 + Math.floor(y / G); let c = names.get(q); if (!c) names.set(q, c = []); c.push(x, y, F.props.name); } }
   const nameAt = (x, y) => { let b = 900, s = ''; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const c = names.get((Math.floor(x / G) + i) * 1024 + Math.floor(y / G) + j); if (c) for (let k = 0; k < c.length; k += 3) { const d = (c[k] - x) ** 2 + (c[k + 1] - y) ** 2; if (d < b) { b = d; s = c[k + 2]; } } } return s; };
-  yield; const SW = tz === 14 ? measureStreets(L, tz, tx, ty) : null; let id = 0, fi = -1; for (const F of feats('transportation')) {
+  yield; if (tz === 14) cutByCurbs(L, tx, ty); const SW = tz === 14 ? measureStreets(L, tz, tx, ty) : null; let id = 0, fi = -1; for (const F of feats('transportation')) {
     if (!(++fi & 31)) yield; const p = F.props, c = p.class; if (F.type === 3) { if (c === 'pier' || p.subclass === 'pier') { if (!extra) lu(F, 'pier'); } else if (c === 'path' && !p.brunnel) lu(F, 'plaza'); continue; }
     if (F.type !== 2 || p.indoor || p.subclass === 'corridor' || p.subclass === 'platform') continue; const rail = c === 'rail' || c === 'transit', kind = KIND[c] || (rail ? 'rail' : c === 'path' ? p.subclass || 'footway' : c === 'pier' ? 'pier' : null); if (!kind) continue;
     if (rail && (p.brunnel === 'tunnel' || p.service === 'yard') || kind === 'pier') continue; const lev = p.brunnel === 'bridge' ? clamp(p.layer || 1, 1, 4) : 0;

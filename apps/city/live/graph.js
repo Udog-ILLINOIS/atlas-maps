@@ -10,6 +10,7 @@ import { C, CLASSES, FLAG } from '../../../core/roadgraph.js';
 import { roadsOf, network, tables } from '../../maps/localroute.js';
 import { roadStyle } from './roadstyle.js';
 import { measureStreets } from './ground/streets.js';
+import { cutByCurbs } from './curbs/index.js';
 import { drivesLeft } from './driving-side.js';
 import { indexRoads } from '../sim/roadindex.js';
 import { RoadNet } from '../sim/roadnet.js';
@@ -51,7 +52,7 @@ export class Roads {
     if (this.parts.size > 60) { const keep = new Set(tiles.map((t) => t[0] + '/' + t[1])); for (const k of this.parts.keys()) if (!keep.has(k) && this.parts.size > 40) this.parts.delete(k); }
   }
   part(b, x, y) {
-    const t0 = performance.now(); if (!b) return { lines: [], names: [], pois: [] }; const T = decodeTile(only(b)), p = roadsOf(T, x, y), pois = []; const t1 = performance.now(); p.streets = measureStreets(T, Z, x, y); this.ms.widths = (this.ms.widths ?? 0) + performance.now() - t1;
+    const t0 = performance.now(); if (!b) return { lines: [], names: [], pois: [] }; const T = decodeTile(only(b)); cutByCurbs(T, x, y); const p = roadsOf(T, x, y), pois = []; const t1 = performance.now(); p.streets = measureStreets(T, Z, x, y); this.ms.widths = (this.ms.widths ?? 0) + performance.now() - t1;
     p.lines = p.lines.filter((l) => l.c <= C.alley && !(l.fl & FLAG.TUNNEL && l.layer < 0)); // the game has no underground, nor needs every parking aisle
     for (const [c, sub, gx, gy] of poisOf(b)) { const kind = POI[c] ?? POI[sub]; if (kind && gx >= 0 && gy >= 0 && gx < E && gy < E) pois.push({ kind, sub: sub || c, x: x * E + gx, y: y * E + gy }); }
     this.ms.decode = (this.ms.decode ?? 0) + performance.now() - t0; return { ...p, pois };
