@@ -5,6 +5,7 @@ import { decodeTileG } from '../../../core/mvt.js';
 import { tileToLocal, setOrigin, lonLatToTile, fromLocal } from '../../../core/geo.js';
 import { D, WorldData, tileBox, clipLine, clipPoly, ringBox, ringArea, inPoly, hash1, clamp, setLook, drain, inMiami, miamiKnown, miamiDistrict } from '../world/worlddata.js';
 import { identifyG } from './identity.js';
+import { claim } from '../world/special/index.js';
 import { rebrand } from '../world/brands.js';
 import { hooks } from './hooks.js';
 import { slices } from './budget.js';
@@ -138,7 +139,7 @@ export function* parseLiveG(buf, tx, ty, tz = 14, better = null, lazy = false, e
     yield; yield* buildings(better || feats('building'), out, zone, loc, E); const lands = [];
     for (const F of feats('landuse')) if (F.type === 3) for (const w of rings(F.geom)) { const R = w.map(loc); lands.push({ rings: R, box: ringBox(R[0]), A: Math.abs(ringArea(R[0])), c: F.props.class, name: F.props.name }); }
     for (const F of feats('poi')) for (const g of F.geom) { if (g[0] < -200 || g[1] < -200 || g[0] > E + 200 || g[1] > E + 200) continue; const q = T(g[0], g[1]), a = F.props; out.pois.push({ x: q[0], z: -q[1], c: a.class, s: a.subclass, name: a.name || '' }); }
-    askNames(out, lands); if (lazy) { out.rich = 0; out.rest = []; } else yield* out.identify();
+    askNames(out, lands); claim(out); if (lazy) { out.rich = 0; out.rest = []; } else yield* out.identify();
   } return out;
 }
 /** Out here on purpose: a function made inside parseLiveG would keep the whole decoded tile in memory for as long as nobody asks for the names. */

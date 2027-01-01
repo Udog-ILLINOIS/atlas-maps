@@ -1,8 +1,9 @@
 // The jobs a mesh worker runs. Imported by worker.js and, when Workers are unavailable or ablated, by the main thread.
 import { identifyG } from '../live/identity.js';
 import { rebrand } from './brands.js';
-import { drain, setLook, MIAMI, D, district, hash1, WorldData, buildCellPhysG, parseTile, tileBox, ringBox, resetRelief } from './worlddata.js';
+import { drain, setLook, MIAMI, D, district, hash1, WorldData, buildCellPhysG, parseTile, tileBox, ringBox, resetRelief, surf } from './worlddata.js';
 import { buildCellMeshG, buildFarG } from './mesher.js';
+import { SPECIALS, placed, make } from './special/index.js';
 import { LiveSource } from '../live/tiles.js';
 import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
 import { terrainReady } from '../live/ground/terrain.js'; // sets hooks.terrain
@@ -82,6 +83,8 @@ export async function farLive(x, y, low) {
   const k = REV ? `far|${frame}|${x}/${y}/${low ? 1 : 0}` : '', e = k && await get(k); if (e) return e; const t = await W.rawTile(x, y); await named(t, behind); if (hooks.terrain) await hooks.terrain.load(t.box);
   const r = await behind(buildFarG([t], t.box, { low, tallFrom: 17 })); if (k && !fell.has(x + '/' + y) && whole(x, y)) later(k, structuredClone(r)); return r;
 }
+/** A building of its own kind (world/special), near or distant version, on its ground */
+export async function special(id, near) { const e = SPECIALS.find(q => q.id === id), b = placed(e).box; if (hooks.terrain) await hooks.terrain.load([b[0] - 40, b[1] - 40, b[2] + 40, b[3] + 40]); return make(id, near, surf); }
 export async function wide() { const t = live.wide; if (live.big) for (const q of t) for (const p of q.water) if (p.kind === 'river' && live.big.share(p.rings, p.box) > .6) p.kind = 'ocean'; /* these tiles were read before the big water was known */ const b = [1e9, 1e9, -1e9, -1e9]; for (const q of t) { b[0] = Math.min(b[0], q.box[0]); b[1] = Math.min(b[1], q.box[1]); b[2] = Math.max(b[2], q.box[2]); b[3] = Math.max(b[3], q.box[3]); } return run(buildFarG(t, b, { drop: .35 })); }
 export async function far(x, y) { const js = []; for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) js.push(read(13, 2 * x + i, 2 * y + j)); return run(buildFarG(await Promise.all(js), tileBox(12, x, y))); }
 export const farList = async () => [...W.index].filter(k => k.startsWith('12/')).map(k => k.split('/').slice(1).map(Number));
