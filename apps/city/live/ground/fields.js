@@ -1,8 +1,9 @@
 // Lays out sports fields by the rules of their sport on the outline the map gives: lines, infields, lanes, goals, hoops, nets, bases; also playground gear, fences,
 // hedges, golf pins and gravestones. Everything becomes a few opaque triangles in the block's own ground and detail buffers. Pure; runs in the mesh workers.
 import { M, S } from '../../world/geo.js';
-import { clipRing, inPoly, ringBox, hash1 } from '../../world/worlddata.js';
+import { clipRing, inPoly, hash1 } from '../../world/worlddata.js';
 import { grow } from './places.js';
+import { drawGraves } from './graves.js';
 
 const WHITE = [232, 232, 226], STEEL = [118, 122, 126], DARK = [52, 56, 60], NET = [206, 210, 208], GREEN = [40, 74, 50], ORANGE = [214, 84, 34], CHAIN = [96, 102, 106], TAU = Math.PI * 2;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -131,7 +132,8 @@ function fenceOff(f, quad, own, at) {
       if (mesh) { const w = .012; for (let q = 1; q < 8; q++) { const y = h * q / 8; quad(ax, az, bx, bz, y, y + w, y, y + w, c, true); } for (let q = 1; q < 8; q++) { const e = q / 8, X = ax + (bx - ax) * e, Z = az + (bz - az) * e; quad(X - ux * w / 2, Z - uz * w / 2, X + ux * w / 2, Z + uz * w / 2, .06, h, .06, h, c, true); } }
       else for (let q = 1; q < 14; q++) { const e = q / 14, w = .011, X = ax + (bx - ax) * e, Z = az + (bz - az) * e; quad(X - ux * w, Z - uz * w, X + ux * w, Z + uz * w, .06, h, .06, h, c, true); } odd++; } } return odd;
 }
-export function drawField(f, { g, d, box, at, seen }) {
+export function drawField(f, { g, d, box, at, seen, is, lanes, stones }) {
+  if (f.kind === 'graves') { if (d && is) drawGraves(f, { d, box, is, lanes: lanes?.() || [], seen: stones }); return; }
   const F = f.kind === 'playground' && seen && seenGear(f, seen) || planOf(f), own = (x, z) => x >= box[0] && x < box[2] && z >= box[1] && z < box[3];
   for (const [m, l, p1, p0, ring0] of F.ground) for (const ring of p1 === 255 && ring0.length === 8 ? pieces(ring0) : [ring0]) { const paint = p1 === 255 && ring0.length === 8, p2 = paint ? f.under : p0;
     let a = 1e9, b = 1e9, c = -1e9, e = -1e9; for (let i = 0; i < ring.length; i += 2) { a = Math.min(a, ring[i]); c = Math.max(c, ring[i]); b = Math.min(b, ring[i + 1]); e = Math.max(e, ring[i + 1]); } if (c <= box[0] || a >= box[2] || e <= box[1] || b >= box[3]) continue; const r = a >= box[0] && c <= box[2] && b >= box[1] && e <= box[3] ? ring : clipRing(ring, box); if (r.length < 6) continue;
@@ -146,5 +148,4 @@ export function drawField(f, { g, d, box, at, seen }) {
   for (const [x, z, hu, hv, an, y0, y1, c] of F.solid) { if (!own(x, z) || !hu) continue; if (f.line) { const o = at(x, z); if (o === 1 || o === 2 || o === 4 || o === 255) continue; }
     const C = Math.cos(an), Q = Math.sin(an), k = [[-hu, -hv], [hu, -hv], [hu, hv], [-hu, hv]].map(([a, e]) => [x + a * C - e * Q, z + a * Q + e * C]); for (let i = 0; i < 4; i++) { const a = k[i], e = k[(i + 1) % 4]; quad(a[0], a[1], e[0], e[1], y0, y1, y0, y1, c); }
     if (hu * hv > .004) { const i = d.n; for (const p of k) d.v(p[0], y1, p[1], 0, 1, 0, p[0], p[1], S.PLAIN, seed, 0, 1, ...c, 0); d.t[0].push(i, i + 2, i + 1, i, i + 3, i + 2); } }
-  if (f.kind === 'graves') { const b = ringBox(f.rings[0]), F2 = frameOf(f.rings[0]), an = Math.atan2(F2.s, F2.c); for (let z = Math.max(box[1], Math.ceil(b[1] / 5) * 5); z < Math.min(box[3], b[3]); z += 5) for (let x = Math.max(box[0], Math.ceil(b[0] / 5) * 5); x < Math.min(box[2], b[2]); x += 5) { const h = hash1(x * 31 + z * 17 | 0), px = x + h * 1.4, pz = z + hash1(x * 7 + z | 0); if (h < .3 || !own(px, pz) || at(px, pz) !== 8 || !inPoly(f.rings, px, pz)) continue; const y = .5 + h * .6, c = h < .6 ? [158, 154, 146] : h < .85 ? [120, 118, 114] : [196, 192, 184], u = Math.sin(an) * .35, v = Math.cos(an) * .35; quad(px - u, pz + v, px + u, pz - v, 0, y, 0, y, c, true); } }
 }
