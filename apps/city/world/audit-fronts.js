@@ -5,14 +5,14 @@ import { Geo, S } from './geo.js';
 import { district, ringArea } from './worlddata.js';
 import { streetEdges, windowRect, traded, DOORLESS } from './wall-plan.js';
 
-const WALL = new Set([S.HOUSE, S.DECO, S.CONDO, S.OFFICE, S.WAREHOUSE, S.SHOP, S.GARAGE, S.MIDRISE, S.BRICK, S.STONE, S.SCHOOL, S.GOTHIC, S.BOARDS]), HOMEWALL = new Set([...WALL, S.PLAIN]);
+export const WALL = new Set([S.HOUSE, S.DECO, S.CONDO, S.OFFICE, S.WAREHOUSE, S.SHOP, S.GARAGE, S.MIDRISE, S.BRICK, S.STONE, S.SCHOOL, S.GOTHIC, S.BOARDS]), HOMEWALL = new Set([...WALL, S.PLAIN]);
 /** interior kinds of the front shader that say "a shop": everything but doors, lobbies and offices */
 const TRADE = new Set([0, 1, 2, 3, 4, 5, 7, 10, 11]);
 const NAME = Object.fromEntries(Object.entries(S).map(([k, v]) => [v, k]));
 export const KINDS = ['cut', 'overlap', 'sign hidden', 'sign off the wall', 'sign over windows', 'no door', 'shop without evidence', 'corner not wrapped', 'name twice'];
 
 /** Upright quads and triangles of a buffer: [{ nx, nz, o (distance of the plane), P: [[s, y, u, v]..], st, seed, b2, nf, rows, from }], s = metres along the wall */
-function faces(g, cx, cz) { // measured from the building's own middle: far from it a hair of a turn is a metre
+export function faces(g, cx, cz) { // measured from the building's own middle: far from it a hair of a turn is a metre
   const out = [], t = g.t[0]; for (let i = 0; i < t.length;) {
     const quad = i + 5 < t.length && t[i] === t[i + 3] && (t[i + 1] === t[i + 5] || t[i + 2] === t[i + 4]), ids = quad ? [...new Set([t[i], t[i + 1], t[i + 2], t[i + 3], t[i + 4], t[i + 5]])].sort((a, b) => a - b) : [t[i], t[i + 1], t[i + 2]]; i += quad ? 6 : 3;
     const a = ids[0], nx = g.a[a * 4] / 127, nz = g.a[a * 4 + 2] / 127; if (Math.abs(g.a[a * 4 + 1]) > 30 || Math.hypot(nx, nz) < .8) continue; let l = 0, X = nx, Z = nz; for (const k of ids) for (const m of ids) { const x = g.p[m * 3] - g.p[k * 3], z = g.p[m * 3 + 2] - g.p[k * 3 + 2], e = Math.hypot(x, z); if (e > l) { l = e; const t = z * nx - x * nz > 0 ? 1 : -1; X = z / e * t; Z = -x / e * t; } } // from the corners: the stored normal is too coarse to place a plane
@@ -22,10 +22,10 @@ function faces(g, cx, cz) { // measured from the building's own middle: far from
 const inside = (P, s, y) => { let p = 0, n = 0; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length], c = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (s - a[0]); if (c > 1e-6) p++; else if (c < -1e-6) n++; } return !(p && n); };
 /** Corners in the order one walks round them: measured walls store them crosswise */
 const loop = P => { if (P.length < 4) return P; let s = 0, y = 0; for (const p of P) { s += p[0] / P.length; y += p[1] / P.length; } return [...P].sort((a, b) => Math.atan2(a[1] - y, a[0] - s) - Math.atan2(b[1] - y, b[0] - s)); };
-const box = P => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [s, y] of P) { a = Math.min(a, s); c = Math.max(c, s); b = Math.min(b, y); d = Math.max(d, y); } return [a, b, c, d]; };
+export const box = P => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; for (const [s, y] of P) { a = Math.min(a, s); c = Math.max(c, s); b = Math.min(b, y); d = Math.max(d, y); } return [a, b, c, d]; };
 const meet = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])), size = r => (r[2] - r[0]) * (r[3] - r[1]);
 /** The windows the facade shader draws on one wall face -> [s0, y0, s1, y1] in metres */
-function windows(f) {
+export function windows(f) {
   const [a, b, c] = f.P, d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]); if (Math.abs(d) < 1e-6) return []; const lin = k => { const x = ((b[k] - a[k]) * (c[1] - a[1]) - (c[k] - a[k]) * (b[1] - a[1])) / d, y = ((b[0] - a[0]) * (c[k] - a[k]) - (c[0] - a[0]) * (b[k] - a[k])) / d; return [x, y, a[k] - x * a[0] - y * a[1]]; }, U = lin(2), V = lin(3);
   if (Math.abs(U[0]) < 1e-6 || Math.abs(V[1]) < 1e-6) return []; let u0 = 1e9, u1 = -1e9, v0 = 1e9, v1 = -1e9; for (const p of f.P) { u0 = Math.min(u0, p[2]); u1 = Math.max(u1, p[2]); v0 = Math.min(v0, p[3]); v1 = Math.max(v1, p[3]); } const rows = f.rows > 0 ? f.rows - 1 : f.nf, gap = f.b2 >> 2, out = [];
   for (let j = 0; j < Math.min(rows, v1); j++) { const R = windowRect(f.st, f.seed / 255, j, f.nf); if (!R) return out; if (j + R[3] < v0) continue; for (let i = Math.floor(u0 + 1e-3); i < u1 - 1e-3; i++) { if (gap && j === 0 && i >= f.c3 && i < f.c3 + gap) continue; const x0 = (i + R[0] - U[2]) / U[0], x1 = (i + R[1] - U[2]) / U[0], y0 = (j + R[2] - V[2]) / V[1], y1 = (j + R[3] - V[2]) / V[1]; out.push([Math.min(x0, x1), y0, Math.max(x0, x1), y1]); } } return out;

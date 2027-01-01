@@ -2,8 +2,9 @@
 // What a footprint is comes from live/identity.js (use.type, use.look); nothing here knows a place by name. No three.js.
 import { S } from './geo.js';
 import { earcut } from './earcut.js';
-import { hash1, inPoly } from './worlddata.js';
+import { hash1, inPoly, segDist } from './worlddata.js';
 import { archPlan } from '../live/identity.js';
+import { gasCanopy } from './station.js';
 
 const STONE = [[206, 194, 170], [196, 182, 156], [212, 203, 184], [188, 178, 160], [201, 186, 158]], DARK = [44, 38, 33], dim = (c, k) => c.map(v => Math.min(255, v * k | 0)), pk = c => c[0] << 16 | c[1] << 8 | c[2];
 const PAINT = [[196, 44, 36], [24, 92, 60], [28, 78, 150], [226, 150, 26], [40, 44, 52], [122, 32, 78]];
@@ -72,12 +73,15 @@ function arch(q, k, T, C) {
 
 const say = (k, x, y, z, nx, nz, w, h, text, ink, board = null, fl = 1) => { const o = k.o; if (!text || !o.signs) return; o.signs.push(x, y, z, Math.atan2(nx, -nz), w, h, board ? pk(board) : -1, pk(ink), fl); o.texts.push(text); };
 
+/** in a street that leads somewhere; the lanes across a forecourt do not count */
+const inStreet = (x, z, T) => !T?.solved || T.solved.near(x, z).some(r => { if (r.lev || r.tunnel || r.kind === 'service') return false; for (let i = 0; i + 3 < r.pts.length; i += 2) if (segDist(x, z, r.pts[i], r.pts[i + 1], r.pts[i + 2], r.pts[i + 3]) < r.w / 2 + .3) return true; return false; });
+
 function canopy(q, k) {
-  const { b, d, E, ring, h, wall, cap, bx, o, r1 } = k, u = q.use, T = tools(q, k), look = u.look, show = look === 'marquee', gas = look === 'gas', f = frame(q); let s = 0; for (const c of u.name || String(q.id)) s = s * 31 + c.charCodeAt(0) >>> 0; const paint = PAINT[s % PAINT.length], th = show ? 1.25 : gas ? 1.25 : .35, top = gas ? Math.max(h, 5) : show ? Math.max(h, 4.3) : Math.max(h, 2.7), y = top - th, C = show ? [238, 231, 214] : gas ? [240, 240, 236] : k.colour || [176, 180, 182];
-  if (gas) T.slab(scaled(ring, T.mx, T.mz, 1.8), -.35, .05, [152, 150, 144]); T.slab(ring, y, top, C); cap(b, [ring], y - .01, gas || show ? S.NEON : S.PLAIN, gas ? [112, 116, 118] : show ? [150, 116, 60] : dim(C, .8), -1);
-  for (const e of E) { if (e.l < .6) continue; const L = (a, c, col, sty = S.PLAIN, off = .03) => wall(b, e.ax + e.nx * off, e.az + e.nz * off, e.cx + e.nx * off, e.cz + e.nz * off, a, c, 0, 1, 0, 1, sty, col); if (gas) L(y + .02, y + .34, paint); if (show) { L(y - .02, y + .09, [255, 196, 90], S.NEON); L(top - .09, top + .02, [255, 196, 90], S.NEON); } if (d && u.name && e.l > 3.4 && (gas || show)) { const m = [(e.ax + e.cx) / 2 + e.nx * .09, (e.az + e.cz) / 2 + e.nz * .09], back = show && o.T && o.at && [1.2, 2.4].some(t => o.at(m[0] + e.nx * t, m[1] + e.nz * t) === 1); if (!back) say(k, m[0], show ? y + th / 2 : y + .8, m[1], e.nx, e.nz, Math.min(e.l * .86, 9), show ? .85 : .84, u.name, show ? [126, 20, 28] : paint); } }
-  if (show || h > 14) return; const nu = Math.max(2, Math.min(9, Math.round(f.L / 9) + 1)), nv = f.W < 5 ? 1 : Math.max(2, Math.min(6, Math.round(f.W / 11) + 1)), inset = Math.min(1.6, f.W * .2, f.L * .2), pw = gas ? .24 : look === 'shelter' ? .06 : .16; for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = f.at((i / (nu - 1) - .5) * (f.L - 2 * inset), nv < 2 ? 0 : (j / (nv - 1) - .5) * (f.W - 2 * inset)); if (!inPoly([ring], p[0], p[1]) || o.at && [[0, 0], [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]].some(([x, z], n) => { const v = o.at(p[0] + x, p[1] + z); return v === 2 || !n && v === 1; })) continue; bx(b, p[0], p[1], pw, pw, f.c, f.s, y0of(k), y, S.PLAIN, gas ? [226, 226, 222] : [112, 116, 118]); }
-  if (look === 'shelter' && f.L > 2) { const m = f.at(0, -f.W / 2 + .1); bx(b, m[0], m[1], f.L / 2 - .15, .03, f.c, f.s, .3, y - .2, S.METAL, [150, 172, 180]); } if (gas && o.lamps) o.lamps.push(f.cx, y - .2, f.cz, .95, .98, 1.05, 16, 1); void r1;
+  const { b, d, E, ring, h, wall, cap, bx, o, r1 } = k, u = q.use, T = tools(q, k), look = u.look, show = look === 'marquee', f = frame(q); if (look === 'gas') { gasCanopy({ b, d, ring, f, top: h > 4.6 && h < 9 ? h : 5.35, name: u.name, id: q.id, o: { ...o, ok: (x, z, mid) => { const v = o.at?.(x, z); return (v !== 2 || !inStreet(x, z, o.T)) && v !== 4 && (v !== 1 || !mid && inPoly([ring], x, z)); } } }); return; } const th = show ? 1.25 : .35, top = show ? Math.max(h, 4.3) : Math.max(h, 2.7), y = top - th, C = show ? [238, 231, 214] : k.colour || [176, 180, 182];
+  T.slab(ring, y, top, C); cap(b, [ring], y - .01, show ? S.NEON : S.PLAIN, show ? [150, 116, 60] : dim(C, .8), -1);
+  for (const e of E) { if (e.l < .6) continue; const L = (a, c, col, sty = S.PLAIN, off = .03) => wall(b, e.ax + e.nx * off, e.az + e.nz * off, e.cx + e.nx * off, e.cz + e.nz * off, a, c, 0, 1, 0, 1, sty, col); if (show) { L(y - .02, y + .09, [255, 196, 90], S.NEON); L(top - .09, top + .02, [255, 196, 90], S.NEON); } if (d && u.name && e.l > 3.4 && show) { const m = [(e.ax + e.cx) / 2 + e.nx * .09, (e.az + e.cz) / 2 + e.nz * .09], back = show && o.T && o.at && [1.2, 2.4].some(t => o.at(m[0] + e.nx * t, m[1] + e.nz * t) === 1); if (!back) say(k, m[0], y + th / 2, m[1], e.nx, e.nz, Math.min(e.l * .86, 9), .85, u.name, [126, 20, 28]); } }
+  if (show || h > 14) return; const nu = Math.max(2, Math.min(9, Math.round(f.L / 9) + 1)), nv = f.W < 5 ? 1 : Math.max(2, Math.min(6, Math.round(f.W / 11) + 1)), inset = Math.min(1.6, f.W * .2, f.L * .2), pw = look === 'shelter' ? .06 : .16; for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const p = f.at((i / (nu - 1) - .5) * (f.L - 2 * inset), nv < 2 ? 0 : (j / (nv - 1) - .5) * (f.W - 2 * inset)); if (!inPoly([ring], p[0], p[1]) || o.at && [[0, 0], [1.6, 0], [-1.6, 0], [0, 1.6], [0, -1.6]].some(([x, z], n) => { const v = o.at(p[0] + x, p[1] + z); return v === 2 || !n && v === 1; })) continue; bx(b, p[0], p[1], pw, pw, f.c, f.s, y0of(k), y, S.PLAIN, [112, 116, 118]); }
+  if (look === 'shelter' && f.L > 2) { const m = f.at(0, -f.W / 2 + .1); bx(b, m[0], m[1], f.L / 2 - .15, .03, f.c, f.s, .3, y - .2, S.METAL, [150, 172, 180]); } void r1;
 }
 const y0of = k => Math.min(0, k.low0);
 
