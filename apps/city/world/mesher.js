@@ -1,5 +1,6 @@
 // Turns one cell of world data into geometry. Pure JS (no three.js, no DOM): runs in a Worker, on the main thread or in Node.
 import { earcut } from './earcut.js';
+import { hollow, tidy } from './special/index.js';
 import { drain, look, WATER_Y, KERB, HF_N, D, district, clamp, hash1, inPoly, ringArea, ringBox, clipPoly, hit, offsetLine, outside, segDist, nearestSeg, walkWidth, clipLine, footOf, pondOf, BIG } from './worlddata.js';
 import { Geo, M, P, TREE } from './geo.js';
 import { building, lite } from './buildings.js';
@@ -83,7 +84,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
     }
     for (let j = 0; j < HF_N; j++) for (let i = 0; i < HF_N; i++) { const a = s + j * n + i; g.t[0].push(a, a + n, a + 1, a + 1, a + n, a + n + 1); }
   } else {
-    const N = 8; for (const poly of cell.land) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const c = clipPoly(poly, [x0 + W * i / N, z0 + H * j / N, x0 + W * (i + 1) / N, z0 + H * (j + 1) / N]); if (c) flat(c, M.LAND, 0, 0, uAt); }
+    const N = 8; for (const poly of cell.land) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const lay = b => { const c = clipPoly(poly, b); if (c) flat(c, M.LAND, 0, 0, uAt); }, sq = [x0 + W * i / N, z0 + H * j / N, x0 + W * (i + 1) / N, z0 + H * (j + 1) / N]; if (!hollow(sq, lay)) lay(sq); }
     for (const t of around) for (const p of t.earth) if (hit(p.box, box)) for (const r of p.rings) for (let i = 0; i < r.length; i += 2) { // sea walls
       const j = (i + 2) % r.length, e = .8, E = t.box; if (r[i] < E[0] + e && r[j] < E[0] + e || r[i] > E[2] - e && r[j] > E[2] - e || r[i + 1] < E[1] + e && r[j + 1] < E[1] + e || r[i + 1] > E[3] - e && r[j + 1] > E[3] - e) continue;
       for (const s of clipLine([r[i], r[i + 1], r[j], r[j + 1]], box)) { const l = Math.hypot(s[2] - s[0], s[3] - s[1]); if (l < .05) continue; const nx = (s[3] - s[1]) / l, nz = -(s[2] - s[0]) / l, w = .5; wall(s[0], s[1], s[2], s[3], 0, 0, -4.2, -4.2, nx, nz, M.SEAWALL); quad([s[0], s[1], s[2], s[3], s[2] - nx * w, s[3] - nz * w, s[0] - nx * w, s[1] - nz * w], [0, 0, 0, 0], M.KERB, 3, 0, 0, [0, 0, l, 0, l, w, 0, w]); docks(s, nx, nz, l); }
@@ -286,7 +287,7 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   }
   if (dist === D.PORT) for (let j = 0; j < 80; j++) for (let i = 0; i < 16; i++) { const gz = Math.floor(z0 / 3.1) + j, gx = Math.floor(x0 / 13.4) + i, x = (gx + .5) * 13.4, z = (gz + .5) * 3.1; if (x < x0 || x >= x1 || z < z0 || z >= z1 || gz % 9 === 0 || gz % 9 === 1 || gx % 6 === 0 || hash1((gz / 9 | 0) * 31 + (gx / 6 | 0) * 7) < .38) continue; let ok = hash1(gx * 97 + gz) < .93; for (const [a, e] of [[-6.5, 0], [6.5, 0], [0, -1.5], [0, 1.5], [0, 0]]) { const o = at(x + a, z + e); if (o !== 0 && o !== 5) ok = false; } if (ok) props.push(x, 0, z, Math.PI / 2, 1, P.BOX, hash1(gx * 13 + gz * 57) * 255 | 0); }
   yield* liftCell(T, box, cell.cx, cell.cy, { g, b, d, trees, props, lamps, signs, walls, spans, decks });
-  return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false, !!cell.hf), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), walls: Float64Array.from(walls), texts, lamps: Float32Array.from(lamps), stalls: Float32Array.from(stalls), what: squeeze(crowned()), sigs: Float32Array.from(sigs) };
+  tidy(box, g, trees); return { cx: cell.cx, cy: cell.cy, box, ground: g.done(false, !!cell.hf), build: b.done(true), detail: d.done(true), trees: Float32Array.from(trees), props: Float32Array.from(props), signs: Float64Array.from(signs), walls: Float64Array.from(walls), texts, lamps: Float32Array.from(lamps), stalls: Float32Array.from(stalls), what: squeeze(crowned()), sigs: Float32Array.from(sigs) };
 }
 export const buildCellMesh = (...a) => drain(buildCellMeshG(...a));
 

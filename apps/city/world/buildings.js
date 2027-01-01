@@ -90,6 +90,7 @@ function wing(q, T) {
   const u = q.o?.uid; if (!u || !q.use?.name || !T?.around || q.o.parent) return false; let M = LARGEST.get(T); if (!M) { LARGEST.set(T, M = new Map()); for (const t of T.around) for (const p of t.buildings) if (p.o?.uid && !p.o.parent) { const m = M.get(p.o.uid); if (!m || p.A > m.A) M.set(p.o.uid, p); } } const m = M.get(u); return !!m && m.id !== q.id && m.A > q.A;
 }
 export function building(q, b, d, o) {
+  if (q.special) return; // made by hand: world/special
   if (wing(q, o.T)) q = { ...q, use: { ...q.use, name: '' } };
   const rec = q.o?.rec, { dist, T, lamps } = o, use = q.use, rg = use && region();
   const id = q.fac?.id ?? q.id, r1 = hash1(id), r2 = hash1(id + 77), r3 = hash1(id + 991), st = styleOf(q, dist); let ring = q.shape?.outline || q.rings[0];
@@ -263,6 +264,7 @@ export function building(q, b, d, o) {
 
 /** Distant low building: a box with the footprint's area along its longest side, and a flat roof. 20 vertices. */
 export function lite(q, b, dist) {
+  if (q.special) return;
   const p = q.rings[0], st = styleOf(q, dist), r2 = hash1(q.id + 77), lk = look(), pal = st === S.BRICK ? BRICKS : st === S.STONE ? LIME : lk && lk.wall === 'brick' ? SIDING : lk && lk.wall === 'tile' ? GREYS : lk && lk.wall === 'stucco' ? TINTS : PLASTER, GL = st === S.GLASS && lk ? glass(q, hash1((q.fac?.id ?? q.id) + 77)) : null, qc = calm(q.fac?.col || q.col), skin = st === S.BLIND ? skinOf(q, lk) : null, col = GL ? GL[1] : qc ? Math.max(...qc) > 60 ? qc : [58, 56, 55] : skin ? skin.colour : pal[r2 * pal.length | 0]; let bl = 0, c = 1, s = 0; for (let i = 0; i < p.length; i += 2) { const j = (i + 2) % p.length, x = p[j] - p[i], z = p[j + 1] - p[i + 1], l = Math.hypot(x, z); if (l > bl) { bl = l; c = x / l; s = z / l; } }
   let a0 = 1e9, a1 = -1e9, e0 = 1e9, e1 = -1e9; for (let i = 0; i < p.length; i += 2) { const u = p[i] * c + p[i + 1] * s, v = -p[i] * s + p[i + 1] * c; a0 = Math.min(a0, u); a1 = Math.max(a1, u); e0 = Math.min(e0, v); e1 = Math.max(e1, v); }
   const k = Math.sqrt(Math.min(1, q.A / ((a1 - a0) * (e1 - e0) || 1))), cu = (a0 + a1) / 2, cv = (e0 + e1) / 2, hx = (a1 - a0) / 2 * k, hz = (e1 - e0) / 2 * k, P = [[-hx, -hz], [hx, -hz], [hx, hz], [-hx, hz]].map(([u, v]) => [(cu + u) * c - (cv + v) * s, (cu + u) * s + (cv + v) * c]), nf = Math.max(1, Math.round((q.h - q.mh) / (FH[st] || 3.3))), seed = GL ? GL[0] : hash1(q.fac?.id ?? q.id) * 255 | 0, sg = Math.min(255, nf);
