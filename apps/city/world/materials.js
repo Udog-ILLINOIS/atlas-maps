@@ -87,7 +87,7 @@ vec3 shade(vec3 P){
     if(m!=14){ vec2 q=p/1.52,fw=fwidth(q)+1e-4,f=abs(fract(q)-.5); float j=max(line(f.x-.5,.014,fw.x),line(f.y-.5,.014,fw.y))*smoothstep(.55,.12,max(fw.x,fw.y)); c*=1.-.42*j; float tone=h21(floor(q)); c*=mix(1.,.9+.2*tone,smoothstep(.6,.2,max(fw.x,fw.y)));
 #ifndef LITE
       if(d<38.){ float nk=smoothstep(38.,22.,d); vec2 ce=floor(q),lf=fract(q); float hs=h21(ce+7.3); vec4 w1=nz(p*.33),w2=nz(p*2.1); 
-        c*=1.-nk*.30*smoothstep(.56,.78,w1.r*.6+w1.a*.5); c=mix(c,c*vec3(1.10,.94,.78),nk*.55*smoothstep(.62,.80,nz(p*.17+.31).a)); // old spills, rust
+        c*=1.-nk*.20*smoothstep(.56,.78,w1.r*.6+w1.a*.5); c=mix(c,c*vec3(1.06,.96,.86),nk*.4*smoothstep(.62,.80,nz(p*.17+.31).a)); // old spills, rust
         if(hs>.80){ float a1=hs*91.; vec2 cd=vec2(cos(a1),sin(a1)); float cw=abs(dot(lf-.5,cd)+(w1.g-.5)*.55+(w2.r-.5)*.05); c*=1.-nk*.55*smoothstep(.011+fw.x,.002,cw); } // a slab that has cracked
         vec2 gq=p/.31,gc=floor(gq); float gh=h21(gc*1.7+3.); if(gh>.90&&d<16.){ vec2 gp=fract(gq)-.5-(vec2(h21(gc+1.),h21(gc+2.))-.5)*.6; c*=1.-.42*smoothstep(.10,.06,length(gp*vec2(1.,1.2+gh)))*smoothstep(16.,10.,d); } // trodden chewing gum
         c*=1.-nk*.22*smoothstep(.40,.5,max(f.x,f.y))*(.4+w2.a); N=normalize(N+vec3(w2.r-.5,0.,w2.g-.5)*.10*nk); }
@@ -331,7 +331,7 @@ vec3 shade(vec3 P){
     }
   else if(s==9){ vec2 q=vec2(vUV.x*3.4,vUV.y*2.6); if(abs(N.x*cos(0.))>9.) q=q.yx; vec2 fw=fwidth(q)+1e-3; float k=smoothstep(.8,.25,max(fw.x,fw.y)); float hump=sin(fract(q.x)*3.1416); float row=fract(q.y); c*=.82+.36*h21(floor(q))*k+.18*a.r; c*=mix(1.,.55+.55*hump,k)*mix(1.,.78+.3*row,k); rough=.7; spec=.05; }
   else if(s==10){ vec2 q=vec2(vUV.x*1.2,vUV.y*3.2); q.x+=.5*step(.5,fract(q.y*.5)); vec2 fw=fwidth(q)+1e-3; c*=.75+.35*mix(.5,h21(floor(q)),smoothstep(.9,.3,max(fw.x,fw.y)))+.15*a.a; }
-  else if(s==12){ float fl=step(.004,h11(floor(uTime*14.)+seed*90.))*.93+.07; float k=mix(.18,1.,on); vec3 n=vC*(1.8+4.2*on)*iE*fl; return n*k+vC*uAmbSky*.25*day; }
+  else if(s==12){ float fl=step(.004,h11(floor(uTime*14.)+seed*90.))*.93+.07; float k=mix(.18,1.,on); vec3 n=vC*(1.8+7.5*on*mix(1.,2.2,smoothstep(30.,160.,d)))*iE*fl; /* a thin tube far away is less than a pixel: it is as bright as it was wide */ return n*k+vC*uAmbSky*.25*day; }
   else if(s==13){ float b=fract(P.y*6.); c*=.75+.25*step(.3,b)*smoothstep(1.,.3,fwidth(P.y*6.))+.05; rough=.45; spec=.25; em=mirror(N,P,.4,.2,.5); }
   else if(s==14){ vec3 rf=mirror(N,P,.08,.08,1.); float pst=box1(abs(fract(vUV.x)-.5),.475,.6,w.x)+box1(vUV.y,.93,1.1,w.y); pst=clamp(pst,0.,1.); vec3 k=mix(vec3(.15,.20,.20)*uAmbSky+rf,lit(vec3(.72),N,P,.4,.2,1.,SHD),pst); return k; }
   else if(s==15){ float sl=float(vS.z); vec2 t=sl<63.5?vec2((mod(sl,4.)+1.-uv.x)/4.,(floor(sl/4.)+1.-uv.y)*80./2048.):vec2((mod(sl,32.)+1.-uv.x)/32.,(1280.+(floor(sl/32.)-1.-uv.y)*384.)/2048.);

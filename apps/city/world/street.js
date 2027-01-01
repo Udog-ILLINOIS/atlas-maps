@@ -43,6 +43,14 @@ export function dressRoad(r, k) {
     s += l;
   }
 }
+// Everything advertised is invented: [large words, small words, board, ink, stripe]
+const ADS = [['MANGO COLA', 'cold since forever', 0xd8432e, 0xfff4dc, 0xf2b632], ['LAGARTO AIR', 'Havana, Nassau, nowhere else', 0x1d5f8a, 0xf7f7f2, 0xf0894a], ['DOLORES LAW', 'Somebody hit you? Call Dolores', 0x14202e, 0xf3d36b, 0xb3202a], ['TIDEWATER BEER', 'for when it is this hot', 0xf3efe2, 0x1c6b5c, 0xe39a2c], ['CAFE ABUELO', 'small cup, loud morning', 0x5a2a1c, 0xf9e9c8, 0xd9a24a], ['SUNSPOOL 97.3', 'all coast, no talk', 0xe8558a, 0xfff7f0, 0x35b7c4], ['GATOR MATTRESS', 'you will not get up', 0x2f7a3e, 0xfdf6d8, 0xf0c23a], ['PERLA CONDOS', 'from the low nine hundreds', 0xe9e4d8, 0x2c4a66, 0xc9a25a]];
+/** Big boards on a steel column along the main roads of the working districts. busy: is there anything in the way here */
+export function billboards(r, k, clear) {
+  if (r.lev || !(rank(r) >= 3 || r.kind === 'motorway')) return; const p = r.pts; let s = hash1(r.id * 13) * 380;
+  for (let i = 0; i + 3 < p.length; i += 2) { const dx = p[i + 2] - p[i], dz = p[i + 3] - p[i + 1], l = Math.hypot(dx, dz); while (s < l) { const t = s / l, x = p[i] + dx * t, z = p[i + 1] + dz * t, ux = dx / l, uz = dz / l, v = hash1(r.id * 7 + (x | 0) * 3 + (z | 0)); s += 380; if (!k.own(x, z) || k.boards) continue; // one to a cell at most
+      for (const o of [1, -1].flatMap(a => [7, 11, 15, 20].map(b => a * (r.w / 2 + b)))) { const X = x - uz * o, Z = z + ux * o; if (!clear(X, Z)) continue; const h = Math.atan2(-ux, uz) + (o > 0 ? -.28 : .28), n = [Math.sin(h), -Math.cos(h)], A = ADS[v * ADS.length | 0], put = (up, w, hh, b, ink, t2, d) => { k.signs.push(X + n[0] * d, up, Z + n[1] * d, h, w, hh, b, ink, 1); k.texts.push(t2); }; k.boards = 1; k.props.push(X, 0, Z, h, 1, P.BILLBOARD, 0); put(10.3, 14.1, 4.25, A[2], A[2], '', .03); put(8.75, 14.1, .5, A[4], A[4], '', .05); put(11.0, 12.6, 2.1, -1, A[3], A[0], .07); put(9.45, 9.5, .75, -1, A[3], A[1], .07); k.lamps.push(X + n[0] * 3, 8, Z + n[1] * 3, .9, .9, .85, 12, 1); break; } } s -= l; }
+}
 /** Small white plate on its own post: 2 or 3 rows of words, the last one large */
 function plate(k, [x, z], h, rows, ink = BLACK) {
   k.props.push(x, KERB, z, h, 1, P.PLATE, 0); const n = [Math.sin(h), -Math.cos(h)]; rows.forEach((t, i) => { const big = i === rows.length - 1 && /^\d+$/.test(t); k.signs.push(x + n[0] * .045, KERB + 2.48 - i * .15 - (big ? .07 : 0), z + n[1] * .045, h, .42, big ? .27 : .13, -1, ink, 0); k.texts.push(t); });
