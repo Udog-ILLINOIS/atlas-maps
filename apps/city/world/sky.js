@@ -115,7 +115,7 @@ void main(){
       U.uAmbGnd.value.set(sky[0] * .50 + su[0] * k2 * .24, sky[1] * .47 + su[1] * k2 * .215, sky[2] * .40 + su[2] * k2 * .17);
       U.uGlow.value.set(.026, .017, .013).multiplyScalar(night);
       const lum = v => v[0] * .25 + v[1] * .6 + v[2] * .15, key = this.key = lum(su) * Math.max(.18, Math.sqrt(k2)) + lum(sky) * 1.25;
-      U.uExposure.value = Math.min(7.5, 1.34 * (.72 + .28 * THREE.MathUtils.smoothstep(Math.abs(s.y - .02), 0, .25)) / Math.pow(key + .012, .80));
+      U.uExposure.value = Math.min(7.5, 1.58 * (.72 + .28 * THREE.MathUtils.smoothstep(Math.abs(s.y - .02), 0, .25)) / Math.pow(key + .012, .80));
       const old = this.r.getRenderTarget(); this.r.setRenderTarget(this.rt); this.r.render(this.lutScene, this.cam); this.r.setRenderTarget(old);
     }
   }
