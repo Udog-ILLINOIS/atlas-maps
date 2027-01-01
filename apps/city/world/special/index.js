@@ -1,8 +1,8 @@
-// Buildings of which there is only one. A general recipe cannot draw them, so each is made by hand in its own file, which nobody downloads until they come near.
+// Buildings of which there is only one. A general recipe cannot draw them, so each is made by hand in its own file (models.js), which only the mesh workers hold and only run when somebody comes near.
 //
 // An entry: { id, name, type (as in live/identity.js), at: [lon, lat] (its origin), near: metres at which the full version replaces the distant one, reach: metres at which the distant one is fetched,
 //   h: height of its solid body, outline: ring [[x, z], ...] in metres about the origin (x east, z south), ground: [[x, z, y], ...] heights of the real ground around it in
-//   the height system of its own drawing, load: () => import(its file) }. The file exports build(near) -> Geo (world/geo.js, style S.SPECIAL), drawn in the same system.
+//   the height system of its own drawing }. Its file exports build(near) -> Geo (world/geo.js, style S.SPECIAL), drawn in the same system.
 //
 // What happens: claim() takes everything the map has inside the outline out of a tile as it is read, so neither the near city, the distant one, the colliders nor the
 // photo fronts ever see the generic building, and puts one plain solid in its place, which walls off the site and draws nothing. world.js draws the real thing.
@@ -10,7 +10,7 @@ import { toLocal } from '../../../../core/geo.js';
 import { inPoly, ringBox, ringArea } from '../worlddata.js';
 
 export const SPECIALS = [
-  { id: 'wrigley', name: 'Wrigley Field', type: 'stadium', at: [-87.6556, 41.9484], near: 330, reach: 2600, h: 16, load: () => import('./wrigley.js'),
+  { id: 'wrigley', name: 'Wrigley Field', type: 'stadium', at: [-87.6556, 41.9484], near: 330, reach: 2600, h: 16,
     outline: [[-87.6, -54], [-75, -54], [-75, -64.4], [-31, -66.8], [10, -67.1], [40, -68.2], [71.9, -69], [79.9, -66.9], [86.8, -62.2], [92.9, -55.4], [97.6, -46.7], [99.4, -38.5], [99.9, 42.4], [99, 80], [91.6, 86], [91.9, 91.3], [87.2, 93.2], [87.2, 117.5], [26.6, 117.5], [12.8, 120.4], [4.6, 121.9], [-11.6, 122.8], [-27.7, 122.3], [-35.8, 121.5], [-44.4, 119.2], [-52.6, 116.4], [-60.9, 112.2], [-69.2, 104.4], [-77.3, 92.2], [-83.1, 79], [-85.4, 62], [-85.5, 50.2], [-88.9, 50.2], [-88.9, 39.5], [-93.4, 39.5], [-93.4, 3], [-88.9, 3], [-88.9, -7.8], [-84.2, -7.8], [-82.4, -28.5], [-87.6, -28.5]],
     ground: [[-96, 12, 1.6], [-96, 60, 1.7], [-85.6, 105.5, 1.8], [-50, 124, 1.4], [0, 126, 1.05], [45, 122, .6], [-9, -71, .3], [25, -72, -.1], [95, -66, -1.1], [104, -2, -1.1], [104, 29, -.9]] },
 ];
@@ -50,10 +50,4 @@ export function tidy(box, g, trees) {
   for (const p of SPECIALS.map(placed)) { const b = [p.box[0] - 10, p.box[1] - 10, p.box[2] + 10, p.box[3] + 10]; if (!over(box, b)) continue; const P = g.p, near = (x, z, m) => { for (let i = 0; i < 8; i++) if (inPoly([p.ring], x + Math.cos(i * .785) * m, z + Math.sin(i * .785) * m)) return true; return false; }, deep = (x, z) => inPoly([p.ring], x, z) && [[1.2, 0], [-1.2, 0], [0, 1.2], [0, -1.2]].every(([a, e]) => inPoly([p.ring], x + a, z + e));
     for (const t of g.t) { let n = 0; for (let i = 0; i < t.length; i += 3) { const [a, c, e] = [t[i], t[i + 1], t[i + 2]], x = (P[3 * a] + P[3 * c] + P[3 * e]) / 3, z = (P[3 * a + 2] + P[3 * c + 2] + P[3 * e + 2]) / 3; if (over([x, z, x, z], p.box) && deep(x, z)) continue; t[n++] = a; t[n++] = c; t[n++] = e; } t.length = n; }
     let n = 0; for (let i = 0; i < trees.length; i += 7) { if ([10, 6.5, 3].some(m => near(trees[i], trees[i + 2], m))) continue; for (let k = 0; k < 7; k++) trees[n++] = trees[i + k]; } trees.length = n; }
-}
-
-/** Worker job: both versions in the metres of the map, standing on its ground. surf(x, z): height of the ground there */
-export async function make(id, near, surf) {
-  const e = SPECIALS.find(q => q.id === id), { build } = await e.load(), [x, z] = placed(e).origin, D = e.ground.map(g => surf(x + g[0], z + g[1]) - g[2]).sort((a, b) => a - b), y = D[D.length >> 1];
-  const r = build(near).done(true), p = r.pos; for (let i = 0; i < p.length; i += 3) { p[i] += x; p[i + 1] += y; p[i + 2] += z; } r.lift = y; return r;
 }

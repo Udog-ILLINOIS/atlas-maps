@@ -3,7 +3,8 @@ import { identifyG } from '../live/identity.js';
 import { rebrand } from './brands.js';
 import { drain, setLook, MIAMI, D, district, hash1, WorldData, buildCellPhysG, parseTile, tileBox, ringBox, resetRelief, surf } from './worlddata.js';
 import { buildCellMeshG, buildFarG } from './mesher.js';
-import { SPECIALS, placed, make } from './special/index.js';
+import { SPECIALS, placed } from './special/index.js';
+import { make } from './special/models.js';
 import { LiveSource } from '../live/tiles.js';
 import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
 import { terrainReady } from '../live/ground/terrain.js'; // sets hooks.terrain
