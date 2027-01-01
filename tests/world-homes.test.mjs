@@ -6,6 +6,7 @@ import { auditBuilding } from '../apps/city/world/audit-fronts.js';
 import { setLook } from '../apps/city/world/worlddata.js';
 import { lookOf } from '../apps/city/live/tiles.js';
 import { S } from '../apps/city/world/geo.js';
+import { overgrown } from '../apps/city/world/jobs.js';
 import { drawShape } from '../apps/city/live/shapes/draw.js';
 
 const road = (x0, z0, x1, z1) => ({ pts: [x0, z0, x1, z1], w: 9, kind: 'residential', lev: 0 });
@@ -34,4 +35,9 @@ test('measured walls stand exactly on the outline, so no window sinks into them'
   const ring = [0, 0, 8, 0, 8, 12, 0, 12], v = Float32Array.from([0, 0, 4, -.07, 8, 0, 8, 12, 0, 12]), face = { p: [0, 0, 9], lo: 9, hi: 9, t: [0, 1, 2, 0, 2, 3, 0, 3, 4], A: 96 }, edges = Float32Array.from([[0, 1, -1, 0, 0, 0, .5], [1, 2, -1, 0, 0, .5, 1], [2, 3, -1, 0, 1, 0, 1], [3, 4, -1, 0, 2, 0, 1], [4, 0, -1, 0, 3, 0, 1]].flat());
   const P = [], b = { n: 0, t: [[]], v: (...a) => (P.push(a), b.n++) }; drawShape({ rings: [ring], use: { type: 'house' }, shape: { v, faces: [face], edges, open: 0, h: 9, mark: [4, 0, 0] } }, b, b, { S, st: S.BRICK, seed: 1, nf: 3, fh: 3, A: 96, col: [1, 2, 3], r2: .5, r3: .5 });
   assert.ok(P.length); for (const [x, , z] of P) if (Math.abs(x - 4) < .01) assert.ok(Math.abs(z) < 1e-4, `wall ${z} m off its line`);
+});
+test('a tree over a small house does not make it a tower', () => {
+  const q = (A, h, s, o, type = 'flats') => ({ A, h, mh: 0, o, use: { type }, shape: s ? { h: s } : undefined });
+  assert.ok(overgrown(q(34, 6.6, 20.2, {}, 'garage'))); const two = q(96, 12.8, 13.3, { floors: 2 }); assert.ok(overgrown(two)); assert.ok(two.h < 8.5); assert.ok(overgrown(q(140, 7, 15, { floors: 2 })));
+  for (const a of [[150, 11.2, 11.4, { rec: { floors: 3 } }], [150, 11.7, 11.4, { rec: { floors: 2 } }], [96, 12.8, 13.3, {}], [90, 30, 31, { floors: 2 }, 'church'], [700, 15, 14.5, { floors: 2 }], [70, 8, 8.5, {}]]) { const b = q(...a); assert.ok(!overgrown(b), JSON.stringify(a)); assert.equal(b.h, a[1]); }
 });

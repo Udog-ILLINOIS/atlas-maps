@@ -30,7 +30,13 @@ const ask = (x, y) => { x = +x; y = +y; if (fell.get(x + '/' + y) !== 'hold') re
 export async function go(x, y) { if (!starting) return; starting = false; const l = [...fell].filter(e => e[1] === 'hold').map(e => e[0].split('/').map(Number)).filter(a => Math.max(Math.abs(a[0] - x), Math.abs(a[1] - y)) < 1.6).sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y)); (async () => { while (l.length) await Promise.all(l.splice(0, 2).map(([i, j]) => ask(i, j))); })(); }
 /** Is the better version of this tile, neighbours included, in? 1 yes, 0 not yet, -1 nothing to wait for */
 /** A garage or cottage that the laser scan makes much higher than it is wide, and than the map says, is a tree over its roof */
-const overgrown = q => q.A < 75 && q.shape.h > 9 && q.shape.h > q.h * 1.5 && q.shape.h > Math.sqrt(q.A) * 1.9 && !q.shape.loft && !q.fac?.bare && (!q.use || /^(garage|shed|house|row|flats|apartments)$/.test(q.use.type));
+const HOMES = /^(garage|shed|house|row|flats|apartments)$/;
+/** Known storeys tell it too: two of them do not reach thirteen metres. Then neither the scan nor the height on the map, which comes from a scan as well, is worth anything */
+export function overgrown(q) {
+  if (q.fac?.bare || q.shape?.loft || q.use && !HOMES.test(q.use.type) || q.A > 400 || q.mh > 1) return false; const n = q.o?.rec?.more ? 0 : q.o?.rec?.floors || q.o?.floors || 0, most = n * 4 + 4.4;
+  if (n && Math.min(q.h, q.shape?.h ?? 99) > most) { q.h = n * 3.3 + 1.2; return true; }
+  return !!q.shape && (n ? q.shape.h > most + 2 : q.A < 75 && q.shape.h > 9 && q.shape.h > q.h * 1.5 && q.shape.h > Math.sqrt(q.A) * 1.9);
+}
 export const late = async (x, y) => { const s = around(x, y).map(k => fell.get(k)); return s.some(open) ? 0 : s.includes('ready') ? 1 : -1; };
 const renew = (x, y) => { const l = around(x, y); if (l.some(k => open(fell.get(k)))) return; for (const k of l) if (fell.get(k) === 'ready') { fell.delete(k); W.raw.delete(k); for (const n of around(...k.split('/').map(Number))) W.done.delete(n); } };
 const near = (a, b, m = 120) => a[0] < b[2] + m && a[2] > b[0] - m && a[1] < b[3] + m && a[3] > b[1] - m;
@@ -55,7 +61,7 @@ async function cellNow(cx, cy, known) {
   if (!starting) for (const k of around(cx >> 3, cy >> 3)) ask(...k.split('/')); renew(cx >> 3, cy >> 3); const T = await W.tile(cx >> 3, cy >> 3), b = tileBox(17, cx, cy); if (hooks.terrain) await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]);
   for (const t of T.around) if (t === T.tile || near(t.box, b)) await named(t, run);
   const shapes = unpack(known?.shapes);
-  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (q.shape && overgrown(q)) q.shape = undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known;
+  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (overgrown(q)) q.shape = undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known;
   const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, soft: around(cx >> 3, cy >> 3).some(k => fell.has(k)), ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };
