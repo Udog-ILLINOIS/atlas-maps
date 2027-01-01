@@ -1,6 +1,7 @@
 // Ground, building, water and sprite materials. Everything is procedural: no image files.
 import * as THREE from 'three';
 import { U, material, depthMaterial } from './glsl.js';
+import { BLIND_FS, PANE_FS, APRON_FS } from './blind-glsl.js';
 
 const FADE = `out vec2 vFd; // x: cross-fade 0..1, y: 1 = fading out against a replacement
 `;
@@ -101,11 +102,12 @@ vec3 shade(vec3 P){
     if(N.y<-.5) c*=.75; float t=vK.x*255.; if(t>1.5&&t<2.5){ em=vec3(1.,.86,.62)*step(.8,fract(vUV.x/6.))*smoothstep(.3,.0,abs(fract(P.y*.2)-.6))*1.5/uExposure+c*.25/uExposure; } spec=.03; }
   else if(m==22){ c=vec3(.23,.215,.20)*(.6+.8*nz(p*.9).g); float y=vUV.y; float ty=smoothstep(.55,.45,abs(fract(vUV.x/.7)-.5)*2.)*step(abs(y),1.25); c=mix(c,vec3(.26,.22,.18),ty*.8); float ra=line(abs(y)-.72,.05,fwidth(y)+1e-3); c=mix(c,vec3(.42,.34,.30),ra); }
   else if(m==26){ vec4 a=nz(vec2(vUV.x*.11,P.y*.3)); c=mix(vec3(.17,.16,.145),vec3(.28,.17,.10),smoothstep(.5,.85,a.r))*(.75+.45*a.g); vec2 q=vec2(vUV.x*3.2,P.y*3.2),fw=fwidth(q)+1e-3; float rv=smoothstep(.16,.10,length(fract(q)-.5))*smoothstep(.4,.1,max(fw.x,fw.y)); c*=1.+.35*rv; rough=.6; spec=.08; }
+  ${APRON_FS.trim()}
   else if(m==23){ c=vec3(.46,.17,.12)*(.85+.25*nz(p*.5).g); }
   else c=vec3(.4);
   c*=mix(.88+.24*big.a,1.,smoothstep(300.,900.,d)); // large-scale variation against tiling
   if(d>450.&&N.y>.6&&m!=6&&m!=19){ vec3 fl=m==2||m==3||m==15||m==16||m==21||m==24?vec3(.095):m==10?vec3(.075,.10,.045):m==4||m==25?vec3(.62,.55,.42):m==7||m==8||m==9?vec3(.125,.175,.06):m==0?mix(vec3(.13,.17,.065),vec3(.30,.29,.27),clamp(vK.x,0.,1.)):c; c=mix(c,fl,smoothstep(450.,1000.,d)); } // far away: land cover only, a texture would show its repeat
-  if(uTintX.w>.5&&N.y>.6&&m!=6&&m!=19&&m!=17&&m!=20&&m!=22&&m!=26&&m!=15&&m!=16&&m!=21&&m!=24){ // measured colour from the air; our texture stays as grain around it
+  if(uTintX.w>.5&&N.y>.6&&m!=30&&m!=6&&m!=19&&m!=17&&m!=20&&m!=22&&m!=26&&m!=15&&m!=16&&m!=21&&m!=24){ // measured colour from the air; our texture stays as grain around it
     vec4 T=texture(uTint,(p-uTintX.xy)*uMaskX.zw*8.); vec2 q0=abs(p-uEye.xz)*uMaskX.zw*128.; float tr=T.a*smoothstep(7.4,6.4,max(q0.x,q0.y)); if(uWideX.z>0.&&tr<.98&&d>250.){ vec2 wq=(p-uWideX.xy)*uWideX.zw; vec2 we=min(wq,1.-wq); vec4 Wd=texture(uWide,wq); float wt=Wd.a*smoothstep(0.,.04,min(we.x,we.y))*smoothstep(250.,700.,d); if(m!=2&&m!=3||d>900.){ float s2=tr+(1.-tr)*wt; T.rgb=mix(Wd.rgb,T.rgb,tr/max(s2,1e-3)); tr=s2; } }
     if(m==1||m==2||m==3||m==5||m==14||m==18) tr*=1.-.9*smoothstep(.97,1.05,T.g/(max(T.r,T.b)+1e-4)); // leaf colour over paving is a crown or the lawn beside it
     if(tr>.01){ float grn=smoothstep(-.002,.018,T.g-max(T.r*.97,T.b*1.12)); vec3 l=vec3(.3,.6,.1); vec3 base=c; float mean=dot(c,l); if(m==0){ float lt=dot(T.rgb,l); grn=max(grn,.85*(1.-smoothstep(.10,.17,lt))*(1.-smoothstep(.55,.8,vK.x))); } // a dark spot between houses is a lawn in the shade far more often than paving
@@ -210,6 +212,8 @@ vec3 shade(vec3 P){
       if(s==2||s==4) warm=mix(warm,vec3(.82,.92,1.),.65*step(.35,h2)); float late=shop?1.:.92; gl+=in_*warm*amt*br*on*late*2.0*iE; gl+=shop?in_*warm*.42*(1.-on)*uAmbSky:vec3(0.);
       gl=mix(gl,s==0||s==18||s==20||s==21||s==24&&sz.x<2.||s==6?frame*.5*(uAmbSky+uSunCol*.10):vec3(.10),mull*.8); float sh=SHD; vec3 k=lit(c,N,P,rough,spec,1.,sh); vec3 H=normalize(V+uSunDir); gl+=uSunCol*sh*min(pow(max(dot(Ng,H),0.),420.)*12.*F,1.2); return mix(k,gl,m*(1.-0.)); }
   }
+  ${BLIND_FS.trim()}
+  ${PANE_FS.trim()}
   else if(s==22){ // shop front: painted timber and glass with a room behind it that shows the trade
     float W=max(nf*.1,1.),x=uv.x,y=uv.y; int k=int(nb+.5); vec2 px=fwidth(uv)+1e-3; float blur=smoothstep(.05,.35,max(px.x,px.y));
     if(k==8){ float dr=box1(x,.12,W-.12,px.x)*box1(y,-1.,3.35,px.y); float n=max(1.,floor(W/3.+.5)),pn=y/3.35*4.; float gr=max(box1(abs(fract(pn)-.5),.46,.6,fwidth(pn)),box1(abs(fract(x/W*n)-.5),.485,.6,fwidth(x/W*n))); c=mix(vec3(.62,.60,.56)*mix(vC,vec3(1.),.4),vC*(.9+.12*step(.5,fract(y*5.))*(1.-blur)),dr); c*=1.-.45*gr*dr*(1.-blur); float wn=dr*box1(pn,2.18,2.82,fwidth(pn))*box1(abs(fract(x/W*n*3.)-.5),-1.,.36,fwidth(x/W*n*3.))*step(.5,W-1.5)*step(.35,seed); c=mix(c,vec3(.03,.04,.05)+.35*envR(reflect(-V,N),.1),wn); return lit(c,N,P,.7,.04,1.,SHD)+wn*vec3(1.,.8,.5)*on*.5*iE*step(.6,seed); }

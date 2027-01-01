@@ -12,7 +12,7 @@ import { inPoly } from '../apps/city/world/worlddata.js';
 let id = 1; const box = (x, z, w, d, h, o, mh = 0) => ({ rings: [[x, z, x + w, z, x + w, z + d, x, z + d]], box: [x, z, x + w, z + d], cx: x + w / 2, cz: z + d / 2, h, mh, A: w * d, id: id++, kind: '', o });
 const poi = (x, z, c, s, name = '') => ({ x, z, c, s, name }), road = (x0, z0, x1, z1, w = 12, kind = 'secondary') => ({ pts: [x0, z0, x1, z1], box: [Math.min(x0, x1), Math.min(z0, z1), Math.max(x0, x1), Math.max(z0, z1)], kind, lev: 0, w });
 const draw = q => { const b = new Geo(), d = new Geo(), o = { dist: 0, lamps: [], signs: [], texts: [], props: [], trees: [], at: () => 0 }; building(q, b, d, o); const st = new Set(); for (let i = 0; i < b.n; i++) st.add(b.b[i * 4]); let top = -9; for (let i = 0; i < b.n; i++) top = Math.max(top, b.p[i * 3 + 1]); for (const g of [b, d]) for (let i = 0; i < g.n * 3; i++) assert.ok(Number.isFinite(g.p[i])); return { b, d, o, st, top }; };
-const PLAIN = new Set([S.PLAIN, S.NEON, S.METAL]), noWindows = r => [...r.st].every(s => PLAIN.has(s));
+const PLAIN = new Set([S.PLAIN, S.NEON, S.METAL]), noWindows = r => [...r.st].every(s => PLAIN.has(s) || s === S.PANE && [...Array(r.b.n).keys()].every(i => r.b.b[i * 4] !== S.PANE || r.b.b[i * 4 + 2] >= 10)); // panes from 10 on are lit panels, no windows
 
 test('a mapped sight inside a footprint is a monument without windows; an office with a sculpture in front is not', () => {
   const B = [box(0, 0, 22, 8, 20, { subtype: 'entertainment', name: 'Arco Nuovo' }), box(60, 0, 40, 40, 60, { class: 'office' }), box(140, 0, 20, 12, 9, {}), box(200, 0, 30, 30, 60, {})];
