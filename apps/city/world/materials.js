@@ -84,7 +84,15 @@ vec3 shade(vec3 P){
     vec4 a=nz(p*.05),b=nz(p*.8); c=mix(vec3(.47,.455,.42),vec3(.38,.37,.345),a.r)*(.86+.2*b.g+.1*(a.a-.5)); float t=vK.x*255.; 
     if(m==5&&t>.5&&t<1.5) c*=vec3(1.10,.86,.80); if(m==5&&t>1.5) c*=vec3(.96,.96,.99);
     if(m==18&&t>.5) c=mix(c,vec3(.135,.13,.125),.75);
-    if(m!=14){ vec2 q=p/1.52,fw=fwidth(q)+1e-4,f=abs(fract(q)-.5); float j=max(line(f.x-.5,.014,fw.x),line(f.y-.5,.014,fw.y))*smoothstep(.55,.12,max(fw.x,fw.y)); c*=1.-.42*j; float tone=h21(floor(q)); c*=mix(1.,.9+.2*tone,smoothstep(.6,.2,max(fw.x,fw.y))); }
+    if(m!=14){ vec2 q=p/1.52,fw=fwidth(q)+1e-4,f=abs(fract(q)-.5); float j=max(line(f.x-.5,.014,fw.x),line(f.y-.5,.014,fw.y))*smoothstep(.55,.12,max(fw.x,fw.y)); c*=1.-.42*j; float tone=h21(floor(q)); c*=mix(1.,.9+.2*tone,smoothstep(.6,.2,max(fw.x,fw.y)));
+#ifndef LITE
+      if(d<38.){ float nk=smoothstep(38.,22.,d); vec2 ce=floor(q),lf=fract(q); float hs=h21(ce+7.3); vec4 w1=nz(p*.33),w2=nz(p*2.1); 
+        c*=1.-nk*.30*smoothstep(.56,.78,w1.r*.6+w1.a*.5); c=mix(c,c*vec3(1.10,.94,.78),nk*.55*smoothstep(.62,.80,nz(p*.17+.31).a)); // old spills, rust
+        if(hs>.80){ float a1=hs*91.; vec2 cd=vec2(cos(a1),sin(a1)); float cw=abs(dot(lf-.5,cd)+(w1.g-.5)*.55+(w2.r-.5)*.05); c*=1.-nk*.55*smoothstep(.011+fw.x,.002,cw); } // a slab that has cracked
+        vec2 gq=p/.31,gc=floor(gq); float gh=h21(gc*1.7+3.); if(gh>.90&&d<16.){ vec2 gp=fract(gq)-.5-(vec2(h21(gc+1.),h21(gc+2.))-.5)*.6; c*=1.-.42*smoothstep(.10,.06,length(gp*vec2(1.,1.2+gh)))*smoothstep(16.,10.,d); } // trodden chewing gum
+        c*=1.-nk*.22*smoothstep(.40,.5,max(f.x,f.y))*(.4+w2.a); N=normalize(N+vec3(w2.r-.5,0.,w2.g-.5)*.10*nk); }
+#endif
+      }
     else c*=.92; spec=.035; if(uWet>.01) pud=smoothstep(.62,.72,nz(p*.05+.4).a)*.7; }
   else if(m==6||m==19){ // pool / canal: flat water
     vec2 q=p*(m==6?.35:.06); vec3 n=normalize(vec3((nz(q+uTime*.02).r-.5)*.16+(nz(q*2.3-uTime*.03).a-.5)*.10,1.,(nz(q*1.1-uTime*.017).a-.5)*.2)); float ca=nz(p*.22+uTime*.02).b*nz(p*.29-uTime*.017).b; 
@@ -93,6 +101,11 @@ vec3 shade(vec3 P){
   else if(m==8){ c=grass(p,1.)*vec3(.92,1.06,.85); vec2 q=p/9.; float s=step(.5,fract(q.x+q.y)); c*=.93+.14*s; }
   else if(m==9) c=vec3(.10,.235,.062)*(.9+.2*nz(p*.4).r);
   else if(m==10) c=mix(vec3(.060,.075,.030),vec3(.10,.085,.05),nz(p*.08).r)*(.7+.5*nz(p*.7).g), c=mix(c,grass(p,.6)*.85,smoothstep(.35,.7,nz(p*.05+.3).a));
+  else if(m==27){ // iron in the street: a round cover, a small valve box, the grating of a drain
+    int t=int(vK.x*255.+.5); vec2 q=vUV; float e=max(fwidth(q.x),fwidth(q.y))+1e-3,rr=length(q),al; vec3 ir=vec3(.085,.078,.070)*(.75+.6*nz(p*1.9).g); 
+    if(t>200){ float b=abs(fract(q.x*5.)-.5); al=1.; float fr=step(.86,max(abs(q.x),abs(q.y))); c=mix(ir*1.5,vec3(.006),smoothstep(.30-e*3.,.30+e*3.,b)*(1.-fr)*smoothstep(1.,.3,e*3.)); if(fr>.5) c=ir*1.3; }
+    else { al=smoothstep(1.+e,1.-e,rr); float ring=smoothstep(.10,.05,abs(rr-.92)),tr=step(.5,fract((q.x+q.y)*3.))*step(.5,fract((q.x-q.y)*3.)); c=ir*(1.+.5*tr*smoothstep(.5,.15,e*3.)*step(rr,.84)); c=mix(c,vec3(.02),ring); c=mix(c,ir*1.7,smoothstep(.05,.02,abs(rr-.80))); }
+    float rg; if(al<.5) c=asphalt(p,d,rg)*.8; rough=.5; spec=.12; }
   else if(m==11){ float f=vUV.x*3.; vec4 g=nz(vec2(floor(f)*.13,vUV.y*.06)); c=mix(vec3(.36,.29,.22),vec3(.52,.45,.36),g.r)*(.75+.35*nz(vec2(f*.05,vUV.y*.7)).g); float fw=fwidth(f)+1e-3; c*=1.-.55*line(abs(fract(f)-.5)-.5,.05,fw)*smoothstep(.8,.2,fw); }
   else if(m==12){ float h=vK.x; vec3 a=h<.33?vec3(.10,.28,.42):h<.66?vec3(.12,.34,.20):vec3(.44,.20,.13); c=h>.85?grass(p,1.)*1.1:a*(.88+.2*nz(p*.3).r); spec=.03; }
   else if(m==13) c=mix(vec3(.42,.35,.26),vec3(.33,.28,.21),nz(p*.05).r)*(.75+.45*nz(p*.6).g);
@@ -107,7 +120,7 @@ vec3 shade(vec3 P){
   else c=vec3(.4);
   c*=mix(.88+.24*big.a,1.,smoothstep(300.,900.,d)); // large-scale variation against tiling
   if(d>450.&&N.y>.6&&m!=6&&m!=19){ vec3 fl=m==2||m==3||m==15||m==16||m==21||m==24?vec3(.095):m==10?vec3(.075,.10,.045):m==4||m==25?vec3(.62,.55,.42):m==7||m==8||m==9?vec3(.125,.175,.06):m==0?mix(vec3(.13,.17,.065),vec3(.30,.29,.27),clamp(vK.x,0.,1.)):c; c=mix(c,fl,smoothstep(450.,1000.,d)); } // far away: land cover only, a texture would show its repeat
-  if(uTintX.w>.5&&N.y>.6&&m!=30&&m!=6&&m!=19&&m!=17&&m!=20&&m!=22&&m!=26&&m!=15&&m!=16&&m!=21&&m!=24){ // measured colour from the air; our texture stays as grain around it
+  if(uTintX.w>.5&&N.y>.6&&m!=30&&m!=6&&m!=19&&m!=17&&m!=20&&m!=22&&m!=26&&m!=15&&m!=16&&m!=21&&m!=24&&m!=27){ // measured colour from the air; our texture stays as grain around it
     vec4 T=texture(uTint,(p-uTintX.xy)*uMaskX.zw*8.); vec2 q0=abs(p-uEye.xz)*uMaskX.zw*128.; float tr=T.a*smoothstep(7.4,6.4,max(q0.x,q0.y)); if(uWideX.z>0.&&tr<.98&&d>250.){ vec2 wq=(p-uWideX.xy)*uWideX.zw; vec2 we=min(wq,1.-wq); vec4 Wd=texture(uWide,wq); float wt=Wd.a*smoothstep(0.,.04,min(we.x,we.y))*smoothstep(250.,700.,d); if(m!=2&&m!=3||d>900.){ float s2=tr+(1.-tr)*wt; T.rgb=mix(Wd.rgb,T.rgb,tr/max(s2,1e-3)); tr=s2; } }
     if(m==1||m==2||m==3||m==5||m==14||m==18) tr*=1.-.9*smoothstep(.97,1.05,T.g/(max(T.r,T.b)+1e-4)); // leaf colour over paving is a crown or the lawn beside it
     if(tr>.01){ float grn=smoothstep(-.002,.018,T.g-max(T.r*.97,T.b*1.12)); vec3 l=vec3(.3,.6,.1); vec3 base=c; float mean=dot(c,l); if(m==0){ float lt=dot(T.rgb,l); grn=max(grn,.85*(1.-smoothstep(.10,.17,lt))*(1.-smoothstep(.55,.8,vK.x))); } // a dark spot between houses is a lawn in the shade far more often than paving
