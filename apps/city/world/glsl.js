@@ -86,7 +86,7 @@ float ggx(vec3 N,vec3 H,float r){ float a=r*r,n=max(dot(N,H),0.),d=n*n*(a*a-1.)+
 // Direct sun/moon + hemisphere + street-light map. ao darkens only the ambient part.
 vec3 lit(vec3 alb,vec3 N,vec3 P,float rough,float spec,float ao,float sh){
   vec3 V=normalize(uEye-P); float nl=max(dot(N,uSunDir),0.); vec3 sun=uSunCol*nl*sh;
-  vec3 amb=mix(uAmbGnd,uAmbSky,N.y*.5+.5); amb=mix(vec3(dot(amb,vec3(.3,.55,.15))),amb,.72)*1.30; vec2 sh2=normalize(uTrueSun.xz+1e-4); amb+=uAmbHor*.35*max(0.,dot(N.xz,sh2));
+  vec3 amb=mix(uAmbGnd,uAmbSky,N.y*.5+.5); amb=mix(vec3(dot(amb,vec3(.3,.55,.15))),amb,.50)*1.34+uSunCol*vec3(1.,.90,.76)*(.050-.018*N.y); /* sunlit walls and pavement across the street light the shade: it is not as blue as the sky */ vec2 sh2=normalize(uTrueSun.xz+1e-4); amb+=uAmbHor*.35*max(0.,dot(N.xz,sh2));
   vec3 loc=localLight(P)*(.72+.28*N.y);
   vec3 c=alb*(sun+amb*ao+loc+uFlash*vec3(.8,.9,1.2)*(.4+.6*max(N.y,0.)));
   if(spec>0.){ vec3 H=normalize(V+uSunDir); float F=spec+(1.-spec)*pow(1.-max(dot(V,H),0.),5.); c+=uSunCol*nl*sh*min(ggx(N,H,max(rough,.08)),30.)*F*.8; }
