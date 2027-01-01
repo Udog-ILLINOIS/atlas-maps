@@ -32,7 +32,7 @@ export class Traffic {
   detach(v) { const n = v._npc; if (!n) return; if (n.state === 'rail') { this.leave(n); this.release(n); } removeOf(this.cars, n); v._npc = null; if (v._mode === RAIL) v._mode = LOOSE; }
   despawn(n) { this.stats.despawns++; const v = n.v; this.detach(v); this.sim.vehicles.remove(v); }
   /** rail → rigid body */
-  knock(v) { const n = v._npc; v._mode = LOOSE; if (!n || n.state !== 'rail') return; this.leave(n); this.release(n); n.state = 'loose'; n.stun = this.sim.rng.range(0.8, 2.2); n.drv = null; n.stuck = 0; v._sleep = 0; v._surfT = 0; v.w = 0; v._cx = 1e9; v._gy = v.y; }
+  knock(v) { const n = v._npc; v._mode = LOOSE; if (!n || n.state !== 'rail') return; this.leave(n); this.release(n); n.state = 'loose'; n.ax = undefined; n.tryT = 0; n.stun = this.sim.rng.range(0.8, 2.2); n.drv = null; n.stuck = 0; v._sleep = 0; v._surfT = 0; v.w = 0; v._cx = 1e9; v._gy = v.y; }
 
   w(c) { return (c.step ? 0.004 : 1) * EDGE_WEIGHT[this.net.cls[c.to.edge]] * (c.turn === 0 ? 2.2 : c.turn === 2 ? 0.05 : 1) * (this.net.next(c.to.edge).length ? 1 : 0.02); }
   /** A one-way street that leads nowhere we know of: nobody turns into it who has a choice. */
@@ -212,6 +212,8 @@ export class Traffic {
   looseThink(n, dt) {
     const v = n.v, sim = this.sim, net = this.net; if (n.stun > 0) { n.stun -= dt; v._thr = 0; v._brk = Math.abs(v.speed) > 0.4 ? 0.8 : 0; v._str = 0; v._stay = true; return; } v._stay = false;
     if (v._limp && v.health < v.maxHealth * 0.12) { this.bail(n, 'flee'); return; }
+    // getting somewhere is what counts: a wedged car that rocks to and fro has speed, but stays where it is
+    if (n.ax === undefined || dist(v.x, v.z, n.ax, n.az) > 12 /* past whatever it is stuck on */) { n.ax = v.x; n.az = v.z; n.atT = 0; } else if ((n.atT += dt) > 12) { n.stuck = Math.max(n.stuck, 9); /* out of sight it goes */ if (sim.live && n.atT > 32) { this.bail(n, 'park'); return; } /* the driver gives up and walks */ if (n.atT - (n.tryT ?? 0) > 10 || n.atT < (n.tryT ?? 0)) { n.tryT = n.atT; n.freeT = 7; n.drv = null; } } // another way, and pushing
     if (!n.drv) { if (!net.nearest(v.x, v.z, 40, _n, v.heading, 5, null, v.y)) { v._brk = 1; v._stay = true; n.stuck += dt; return; } n.plan.length = 0; n.plan.push(_n.edge); for (let i = 0; i < 4; i++) { const nx = net.next(n.plan[n.plan.length - 1]); if (nx.length) n.plan.push(nx[sim.rng.int(nx.length)]); } n.drv = resetDrive(null); net.lanePoints(n.plan, n.drv.pts); }
     const left = drivePath(sim, v, n.drv, n.freeT > 0 ? 5 : 9, dt, n.freeT > 0 ? PUSH : undefined); if (Math.abs(v.speed) < 0.6) n.stuck += dt; else n.stuck = Math.max(0, n.stuck - dt * 0.5); if (left < 6) n.drv = null;
     if ((n.freeT = (n.freeT ?? 0) - dt) > 0) return; if ((n.rjT -= dt) < 0) { n.rjT = 0.25; if (v.speed > 1.5 && net.nearest(v.x, v.z, 14, _n, v.heading, 6, null, v.y)) { const e = _n.edge; for (let l = 0; l < net.lanes(e); l++) if (this.rejoin(n, net.lane(e, l))) break; } }
