@@ -135,7 +135,7 @@ export function* parseLiveG(buf, tx, ty, tz = 14, better = null, lazy = false, e
     } }
   }
   if (tz === 14) {
-    yield; yield* buildings(better || feats('building'), out, zone, loc, E); const lands = [];
+    yield; yield* buildings(better || feats('building'), out, zone, loc, E); if (tz === 14) hooks.homes?.give(out.buildings, tx, ty, loc, E); const lands = [];
     for (const F of feats('landuse')) if (F.type === 3) for (const w of rings(F.geom)) { const R = w.map(loc); lands.push({ rings: R, box: ringBox(R[0]), A: Math.abs(ringArea(R[0])), c: F.props.class, name: F.props.name }); }
     for (const F of feats('poi')) for (const g of F.geom) { if (g[0] < -200 || g[1] < -200 || g[0] > E + 200 || g[1] > E + 200) continue; const q = T(g[0], g[1]), a = F.props; out.pois.push({ x: q[0], z: -q[1], c: a.class, s: a.subclass, name: a.name || '' }); }
     askNames(out, lands); if (lazy) { out.rich = 0; out.rest = []; } else yield* out.identify();
@@ -166,7 +166,7 @@ function* buildings(fs, out, zone, loc, E) {
   const S = 80, g = new Map(), k = (x, z) => Math.floor(x / S) * 65536 + Math.floor(z / S); for (const o of known) if (!o.mh && o.h < 26) { const q = k(o.cx, o.cz), c = g.get(q); if (c) c.push(o); else g.set(q, [o]); }
   const cell = new Float64Array(64 * 5), ci = o => clamp((o.cz - out.box[1]) / H * 8 | 0, 0, 7) * 8 + clamp((o.cx - out.box[0]) / W * 8 | 0, 0, 7); for (const o of L) cell[ci(o) * 5] += o.A;
   yield; const cA = W * H / 64; for (const o of L) if (unk.has(o)) { if (!(++step & 31)) yield;
-    const r = hash1(o.id ^ 0x2f1), near = []; if (o.A < 62) { o.h = 3 + r * .6; continue; }
+    const r = hash1(o.id ^ 0x2f1), near = []; if (o.A < 62) { o.h = 3 + r * .6; o.low = true; continue; } /* low: nobody measured it */
     for (let R = 0; R < 4 && (near.length < 6 || R < 2); R++) for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) if (Math.max(Math.abs(i), Math.abs(j)) === R) for (const q of g.get(k(o.cx + i * S, o.cz + j * S)) || []) if (q.A > o.A * .55 && q.A < o.A * 1.8) near.push([(q.cx - o.cx) ** 2 + (q.cz - o.cz) ** 2, q.h]); near.sort((a, b) => a[0] - b[0]);
     const cov = cell[ci(o) * 5] / cA; o.h = o.kind === 'industrial' ? 6 + r * 3 : near.length > 2 ? near[Math.min(near.length, 6) * r | 0][1] : cov > .3 ? LOOK.wall === 'stone' ? 15 + r * 6 : LOOK.wall === 'tile' ? 6.5 + r * 7 : 7 + r * 5 : cov > .16 && o.A > 90 ? 6 + r * 2 : 4 + r * 2.4;
   }
@@ -200,7 +200,7 @@ export class LiveSource {
   }
   /** share: parts that live in one worker read a tile once */
   tile(z, x, y) { if (!this.live.share || z !== 14) return this.read(z, x, y); const k = `${this.live.tpl}|${this.live.origin}|${x}/${y}`; let p = TOGETHER.get(k); if (!p) { p = this.read(z, x, y); p.catch(() => TOGETHER.delete(k)); TOGETHER.set(k, p); if (TOGETHER.size > 8) TOGETHER.delete(TOGETHER.keys().next().value); } return p; }
-  async read(z, x, y) { const [b, f] = await Promise.all([this.raw(z, x, y), z === 14 && hooks.buildings ? hooks.buildings(x, y) : null]); return slices(this.live.lane || 'street', parseLiveG(b, x, y, z, f, this.lazy, z === 14 && hooks.places ? hooks.places(x, y) : null)); }
+  async read(z, x, y) { const [b, f] = await Promise.all([this.raw(z, x, y), z === 14 && hooks.buildings ? hooks.buildings(x, y) : null, z === 14 && hooks.homes ? hooks.homes.load(x, y) : null]); return slices(this.live.lane || 'street', parseLiveG(b, x, y, z, f, this.lazy, z === 14 && hooks.places ? hooks.places(x, y) : null)); }
   /** Moves the frame, chooses the look, finds the big water. Call before anything else, in every worker. */
   async init() {
     const [lon, lat] = this.live.origin; setOrigin(lon, lat); LOOK = lookOf(lon, lat); grid = new Map(); big = null; setLook({ ...LOOK, district });

@@ -13,6 +13,8 @@ export const hooks = {
   streets: null,
   /** (x, y) -> fields, mapped trees, lots, docks and fences of one z14 tile that are known by now, or null (live/ground/places.js) */
   places: null,
+  /** What is written down about single houses: { load: async (x, y) -> void, give: (buildings, x, y, loc, E) -> how many got o.fact } for one z14 tile (live/homes/index.js) */
+  homes: null,
   /** (field, { g, d, box, at }) -> writes markings and gear of one of tile.fields into a block's buffers (live/ground/fields.js) */
   fields: null,
 };
