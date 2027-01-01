@@ -30,6 +30,8 @@ export function frontAt(fact, E, e) {
   let f = null, best = .94; for (const g of fact.fronts) { const d = g.n[0] * e.nx + g.n[1] * e.nz; if (d > best) { best = d; f = g; } } if (!f) return null; const ux = (e.cx - e.ax) / e.l, uz = (e.cz - e.az) / e.l; let a = 1e9, b = -1e9;
   for (const g of E) if (g.nx * e.nx + g.nz * e.nz > .97 && (g === e || g.face === e.face)) for (const [x, z] of [[g.ax, g.az], [g.cx, g.cz]]) { const m = (x - e.ax) * ux + (z - e.az) * uz; a = Math.min(a, m); b = Math.max(b, m); } return { f, from: a, to: b };
 }
+/** Is wall e a front with a door (or the one front there is)? A corner house seen from two streets can have two: then the usual rule decides */
+export function leads(fact, e) { const D = fact.fronts.filter(f => f.low.some(x => x[1] === 'd')); return (D.length ? D : fact.fronts.slice(0, 1)).some(f => f.n[0] * e.nx + f.n[1] * e.nz > .94); }
 /** Walls of the front the facts name, when the map found no street there (a deep garden, a street drawn elsewhere): they face the street all the same */
 export function faceUp(fact, E) {
   const n = fact?.fronts[0]?.n; if (!n) return; const F = E.filter(e => e.nx * n[0] + e.nz * n[1] > .6), L = F.filter(e => e.nx * n[0] + e.nz * n[1] > .94); if (!L.length || L.some(e => e.face === 2)) return;

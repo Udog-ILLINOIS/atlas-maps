@@ -1,5 +1,7 @@
-// node tools/read-homes.mjs W,S,E,N name [minutes]     reads the house fronts of any place off street photos and writes tools/homes/name.auto.txt; `node tools/bake-homes.mjs` then puts them into the site's files.
-// Uses the same outlines, records and reader (live/photos/read-front.js) as the game, so what a player with a key of their own would see is there for everybody. Only facts are written, never a picture.
+// node tools/read-homes.mjs W,S,E,N name [minutes]     reads the house fronts of any place off street photos and writes a DRAFT, tools/homes/name.auto.txt.
+// Look at the houses, correct the lines and save them as name.txt; only then does `node tools/bake-homes.mjs` put them into the site. Against 15 fronts also labelled by eye (Southport, Chicago) the draft had
+// the colour right on 12, the wall on 11, the upper windows on 7, the storeys on 6, the door on 2 of 8, the kind on 1: good for places, headings and colours, not for what the house is.
+// Uses the same outlines, records and reader (live/photos/read-front.js) as the game. Only facts are written, never a picture.
 // The key comes from the environment (MAPILLARY_TOKEN) or is added by a proxy; it is never stored. Photos: Mapillary contributors, CC BY-SA 4.0.
 import { writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
