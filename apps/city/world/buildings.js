@@ -47,7 +47,7 @@ function glass(q, r) {
   const c = calm(q.fac?.col || q.col), H = q.fac?.H || q.h; let k = c ? Math.max(...c) < 90 ? 3 : c[2] > c[0] * 1.12 ? 0 : c[1] > c[0] * 1.08 ? 1 : c[0] > c[2] * 1.2 ? 2 : 4 : H > 150 ? r < .45 ? 3 : r < .7 ? 2 : r < .9 ? 0 : 1 : r < .35 ? 0 : r < .6 ? 1 : r < .7 ? 2 : r < .85 ? 3 : 4;
   return [[50, 120, 180, 235, 250][k], k === 3 ? [34, 34, 37] : k === 4 ? c || [226, 228, 228] : k === 2 ? [70, 58, 46] : [120, 134, 142]];
 }
-export const styleOf = (q, dist) => blind(q, style(q, dist)); // a wall without windows is still made of something
+export const styleOf = (q, dist) => { const s = blind(q, style(q, dist)); return s === S.GLASS && dist === D.DECO && look()?.miami && q.h < 44 && q.o?.material !== 'glass' ? S.CONDO : s; /* the old beach has no glass boxes */ }; // a wall without windows is still made of something
 function style(q, dist) {
   { const f = q.fac, H = f ? f.H : q.h, t = f ? f.type : q.use?.type || '', lk = look(), m = f?.material || q.o?.material; if (lk && f?.bare) return S.PLAIN; /* tall, in parts, and nobody mapped a use or a storey: a structure, not a house */ if (lk && H > 30 && q.A > 60 && TALL.has(t)) { const w = MAT[m], r = hash1((f ? f.id : q.id) ^ 0x3c6), home = /apartments|flats|hotel/.test(t); if (w === 'glass' || !w && cool(f?.col || q.col)) return S.GLASS; if (w === 'brick' || w === 'stone') return S.BRICK; if (w || m === 'metal') return home ? S.CONDO : S.OFFICE; const c = f?.col || q.col; if (c && Math.max(...c) < 90) return S.GLASS; if (H > 60) return home ? r < .3 ? S.GLASS : r < .5 && H < 160 ? S.BRICK : S.CONDO : r < .5 ? S.GLASS : r < .8 ? S.OFFICE : H < 160 ? S.BRICK : S.OFFICE; } }
   const h = q.h - q.mh, a = Math.abs(ringArea(q.rings[0])), r = hash1(q.id ^ 0x5bd1), k = q.kind;

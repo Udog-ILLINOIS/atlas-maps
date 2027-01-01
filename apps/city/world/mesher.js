@@ -143,10 +143,10 @@ export function* buildCellMeshG(cell, T, { detail = true } = {}) {
   yield; for (const r of roads) { yield;
     const p = r.pts, y = r.y, w = r.w / 2, svc = minor(r), lay = svc ? 5 : 6, n = p.length / 2; if (decks.length & 1) decks.push(g.n); if (r.lev) decks.push(g.n); if (r.lev < 0) { tunnel(r); decks.push(g.n); continue; }
     const L = offsetLine(p, -w), R = offsetLine(p, w), acc = [0]; for (let i = 1; i < n; i++) acc.push(acc[i - 1] + Math.hypot(p[2 * i] - p[2 * i - 2], p[2 * i + 1] - p[2 * i - 1]));
-    const lanes = clamp(r.lanes, 1, 10), mk = MARK[r.kind] ?? 0, big = r.kind === 'motorway' || r.kind === 'trunk' || r.link, side = svc ? 1 : big ? 2 : 0 /* the same for the joints: one road is one surface */; let stripes = null, cont;
+    const up = .0006 + .002 * hash1(r.id * 31 + 7); /* where two roads cross one lies on top, by less than a layer: in one plane they flicker through each other */ const lanes = clamp(r.lanes, 1, 10), mk = MARK[r.kind] ?? 0, big = r.kind === 'motorway' || r.kind === 'trunk' || r.link, side = svc ? 1 : big ? 2 : 0 /* the same for the joints: one road is one surface */; let stripes = null, cont;
     for (let i = 0; i < n - 1; i++) {
       const a = 2 * i, e = a + 2; if (!own((p[a] + p[e]) / 2, (p[a + 1] + p[e + 1]) / 2)) continue; const ya = y[i], yb = y[i + 1], el = r.lev > 0 || Math.max(ya, yb) > .35, yo = cell.hf && !el ? Math.max(0, hfAt((p[a] + p[e]) / 2, (p[a + 1] + p[e + 1]) / 2)) : 0;
-      quad([L[a], L[a + 1], R[a], R[a + 1], R[e], R[e + 1], L[e], L[e + 1]], [ya + yo, ya + yo, yb + yo, yb + yo], M.ASPHALT, lay, lanes, side, [acc[i], -w, acc[i], w, acc[i + 1], w, acc[i + 1], -w]);
+      quad([L[a], L[a + 1], R[a], R[a + 1], R[e], R[e + 1], L[e], L[e + 1]], [ya + yo + up, ya + yo + up, yb + yo + up, yb + yo + up], M.ASPHALT, lay, lanes, side, [acc[i], -w, acc[i], w, acc[i + 1], w, acc[i + 1], -w]);
       if (el) {
         const dx = p[e] - p[a], dz = p[e + 1] - p[a + 1], l = Math.hypot(dx, dz) || 1, nx = -dz / l, nz = dx / l, br = r.lev > 0, th = br ? 1.05 : 0, q = .3, A = [L[a] - nx * q, L[a + 1] - nz * q, L[e] - nx * q, L[e + 1] - nz * q], B = [R[a] + nx * q, R[a + 1] + nz * q, R[e] + nx * q, R[e + 1] + nz * q], la = br ? ya - th : -.2, lb = br ? yb - th : -.2;
         wall(A[0], A[1], A[2], A[3], ya, yb, la, lb, -nx, -nz, M.CONC, 1); wall(B[0], B[1], B[2], B[3], ya, yb, la, lb, nx, nz, M.CONC, 1);
