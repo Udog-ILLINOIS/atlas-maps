@@ -28,7 +28,8 @@ export function lookOf(lon, lat) {
   const climate = dry ? 4 : a < 24 || na && lat < 28.5 ? 0 : a < (eu ? 43 : na && lon < -115 ? 38 : 34.5) ? 1 : a < 57 ? 2 : 3;
   const uk = lon > -11 && lon < 2 && lat > 49.8 && lat < 60, wall = na && lat > 34 && lon > -100 || uk || eu && lon > 3 && lon < 9 && lat > 50.7 ? 'brick' : eu && lat > 43 && lat < 50 && lon < 8 ? 'stone' : eu ? 'plaster' : ea ? 'tile' : 'stucco';
   const region = na ? climate === 2 || climate === 3 ? 'midwest' : 'sunbelt' : uk ? 'uk' : wall === 'stone' ? 'paris' : lon > 128 && ea ? 'tokyo' : eu ? 'euro' : 'generic';
-  return { climate, wall, region, na, eu, ea, uk, left: drivesLeft(lon, lat) };
+  const home = region === 'midwest' && lon > -76.5 ? 'northeast' : region === 'midwest' && lon > -85 && lon < -74.5 && lat < 40.3 ? 'northeast' : na && lon < -116.5 && lat > 36.5 ? 'pacific' : eu && lat > 57 || lon < -52 && lat > 46 && lon > -60 ? 'nordic' : region; // how its homes are built (world/homes.js)
+  return { climate, wall, region, home, na, eu, ea, uk, left: drivesLeft(lon, lat) };
 }
 let LOOK = lookOf(-87.65, 41.94), grid = new Map(), big = null;
 /** District of a point, from the statistics of its z17 cell. */

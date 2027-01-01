@@ -10,7 +10,7 @@ export const supplier = (lon, lat) => SUPPLIERS.find(s => s.near(lon, lat)) || n
 const lonOf = (x, n) => x / n * 360 - 180, latOf = (y, n) => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
 export const stats = { asked: 0, tiles: 0, lost: 0, given: 0 };
 export const net = { ask: async u => { stats.asked++; const r = await fetch(u, { credentials: 'omit', signal: AbortSignal.timeout(20000) }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); } }; // replaced in tests
-const wait = (p, ms) => Promise.race([p, new Promise(r => { setTimeout(r, ms, null).unref?.(); })]), MONTH = 'v1';
+const wait = (p, ms) => Promise.race([p, new Promise(r => { setTimeout(r, ms, null).unref?.(); })]), MONTH = 'v2';
 
 const inRing = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
 const reach = (r, x, y) => { let d = 1e9; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const ax = r[j], ay = r[j + 1], bx = r[i] - ax, by = r[i + 1] - ay, t = Math.max(0, Math.min(1, ((x - ax) * bx + (y - ay) * by) / (bx * bx + by * by || 1))); d = Math.min(d, Math.hypot(ax + bx * t - x, ay + by * t - y)); } return d; };
