@@ -1,5 +1,5 @@
 // node tools/bake-homes.mjs            puts every list in tools/homes/*.txt into one small file per z14 tile (apps/city/live/homes/*.json), which ships with the site
-// node tools/bake-homes.mjs --read W,S,E,N name   first looks at a new place: see tools/read-homes.mjs, which writes such a list
+// For a new place `node tools/read-homes.mjs W,S,E,N name` writes such a list from street photos; a list written by hand (name.txt) wins over a read one (name.auto.txt).
 // A list holds one front per line: lon lat heading kind storeys wall colour roof base flags upper/ground. Only these facts are kept, never a picture. See apps/city/world/facts.js.
 import { readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs';
 import { parseFact } from '../apps/city/world/facts.js';

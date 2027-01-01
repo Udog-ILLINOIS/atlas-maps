@@ -9,10 +9,14 @@ export const stats = { tiles: 0, given: 0, lost: 0 };
 export const net = { tiles: TILES, get: async u => { const r = await fetch(u); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); } }; // replaced in tests
 const memo = new Map(), wait = (p, ms) => Promise.race([p, new Promise(r => { setTimeout(r, ms, null).unref?.(); })]);
 const inRing = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if ((r[i + 1] > y) !== (r[j + 1] > y) && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c; return c; };
+const edge = (r, x, y) => { let d = 1e9; for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) { const ax = r[j], ay = r[j + 1], bx = r[i] - ax, by = r[i + 1] - ay, t = Math.max(0, Math.min(1, ((x - ax) * bx + (y - ay) * by) / (bx * bx + by * by || 1))); d = Math.min(d, Math.hypot(ax + bx * t - x, ay + by * t - y)); } return d; };
 /** Gives each entry to the building its point lies in. list: [[x, z, line]] in metres like the outlines -> how many buildings got one */
 export function give(B, list) {
   const S = 32, G = new Map(), key = (x, z) => Math.floor(x / S) * 65536 + Math.floor(z / S); let n = 0; for (const e of list) { const k = key(e[0], e[1]), c = G.get(k); if (c) c.push(e); else G.set(k, [e]); }
-  for (const q of B) { if (q.o?.parent || q.mh > 1) continue; const [x0, z0, x1, z1] = q.box, hit = []; for (let i = Math.floor(x0 / S); i <= Math.floor(x1 / S); i++) for (let j = Math.floor(z0 / S); j <= Math.floor(z1 / S); j++) for (const e of G.get(i * 65536 + j) || []) if (inRing(q.rings[0], e[0], e[1])) hit.push(e[2]); if (!hit.length) continue;
+  const used = new Set(), near = new Map(), todo = []; // a point in the open court of a building, or a hair outside an outline, belongs to the nearest house
+  for (const q of B) { if (q.o?.parent || q.mh > 1) continue; const [x0, z0, x1, z1] = q.box, hit = []; for (let i = Math.floor(x0 / S); i <= Math.floor(x1 / S); i++) for (let j = Math.floor(z0 / S); j <= Math.floor(z1 / S); j++) for (const e of G.get(i * 65536 + j) || []) { if (inRing(q.rings[0], e[0], e[1])) { hit.push(e[2]); used.add(e); } else if (q.A > 42) { const far = edge(q.rings[0], e[0], e[1]), m = near.get(e); if (far < (e[2].startsWith('cy ') ? 9 : 2.5) && (!m || far < m.far)) near.set(e, { far, q }); } } if (hit.length) todo.push([q, hit]); }
+  for (const [e, { q }] of near) if (!used.has(e) && !todo.some(t => t[0] === q)) todo.push([q, [e[2]]]);
+  for (const [q, hit] of todo) {
     // a house on a corner was seen from two streets: the line that says what it is leads, the others add their fronts
     const main = hit.find(h => !h.startsWith('sd ')) || hit[0], k = parseFact(main + hit.filter(h => h !== main && h.includes(' | ')).map(h => h.slice(h.indexOf(' | '))).join('')); if (!k) continue;
     q.o = { ...q.o, fact: k }; if (k.K.use !== 'garage') q.o.rec = { ...q.o.rec, ...recordOf(k) }; n++; }
