@@ -33,7 +33,7 @@ export class AerialField {
     for (const k of this.told.keys()) if (!seen.has(k)) { this.told.delete(k); out.push([k, null, null]); } if (out.length) { this.start(); this.w?.postMessage({ blocks: out }); }
   }
   /** Things standing on the ground come by quarters of a block; handed on once all four are there */
-  gather(m) { const k = (m.x >> 1) + '/' + (m.y >> 1); let q = this.quarters.get(k); if (!q) this.quarters.set(k, q = []); q[(m.x & 1) + (m.y & 1) * 2] = m.things; if (this.quarters.size > 60) this.quarters.delete(this.quarters.keys().next().value); if (q[0] && q[1] && q[2] && q[3]) this.onthings?.(m.x >> 1, m.y >> 1, q.flat()); }
+  gather(m) { const k = (m.x >> 1) + '/' + (m.y >> 1); let q = this.quarters.get(k); if (!q) this.quarters.set(k, q = []); q[(m.x & 1) + (m.y & 1) * 2] = m; if (this.quarters.size > 60) this.quarters.delete(this.quarters.keys().next().value); if (q[0] && q[1] && q[2] && q[3]) this.onthings?.(m.x >> 1, m.y >> 1, q.flatMap(t => t.things), q.some(t => t.stones) ? q.flatMap(t => t.stones || []) : null); }
   start() { if (this.w || this.dead) return; try { const w = this.w = this.make(); w.onmessage = ({ data: m }) => m.courts ? this.found(m.courts) : this.came.push(m); w.onerror = e => { e.preventDefault?.(); this.dead = true; w.terminate(); this.w = null; }; } catch { this.dead = true; } }
   found(L) { for (const c of L) { const [x, y] = toLocal(...worldToLonLat(c.x, c.y)), z = -y; if (this.hoops.some(h => Math.hypot(h.x - x, h.z - z) < 4)) continue; const h = { x, z, ux: c.ux, uz: c.uy }; this.hoops.push(h); this.onhoop?.(h, c.L); } }
   /** Hands over what has arrived, a quarter of a piece per frame */

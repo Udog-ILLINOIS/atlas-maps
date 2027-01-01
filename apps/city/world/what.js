@@ -1,6 +1,6 @@
 // What lies at a spot. One fine raster per block, made from the very shapes the block is drawn from, and the only answer everything else asks:
 // the photo reader (what is ground, what is a roof), whatever puts a post, a car or a bench somewhere, and the check that looks for contradictions.
-export const WHAT = { OPEN: 0, HOUSE: 1, ROAD: 2, WALK: 3, WATER: 4, LOT: 5, SAND: 6, PATH: 7, GREEN: 8, WOOD: 9, PITCH: 10, PLAY: 11, CROWN: 32 /* a tree stands over it */, INNER: 64 /* land with an owner: behind a wall, a fence or a gate, not part of the street */ };
+export const WHAT = { OPEN: 0, HOUSE: 1, ROAD: 2, WALK: 3, WATER: 4, LOT: 5, SAND: 6, PATH: 7, GREEN: 8, WOOD: 9, PITCH: 10, PLAY: 11, CROWN: 32 /* a tree stands over it */, GRAVES: 128 /* burial ground, off its paths */, INNER: 64 /* land with an owner: behind a wall, a fence or a gate, not part of the street */ };
 export const STEP = .5; // metres
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
 export class What {
@@ -22,7 +22,7 @@ export function unsqueeze(r, n) { const a = new Uint8Array(n * n); let k = 0; fo
 /** The raster of one block. roads, walks, water, lus as the mesher draws them; around: tiles with buildings, paths, fields */
 export function whatOf({ patch = [], box, land, water, lus, roads, paths, walks, around, bays = [], hit }) {
   const w = new What(box), W = WHAT, keep = W.INNER; w.a.fill(W.WATER); for (const p of land) w.poly(p, W.OPEN);
-  for (const [p, c] of lus) { const v = LAND[p.kind]; if (v !== undefined) w.poly(c, v | (OWNED.has(p.kind) ? keep : 0)); }
+  for (const [p, c] of lus) { const v = LAND[p.kind]; if (v === undefined) continue; const n = v | (OWNED.has(p.kind) ? keep : 0) | (p.kind === 'cemetery' ? W.GRAVES : 0); w.poly(c, v === W.GREEN || v === W.WOOD ? o => n | o & W.GRAVES : n); }
   for (const t of around) for (const f of t.fields || []) if (hit(f.box, box, 3)) { if (f.kind === 'yard' && f.pts) w.poly([f.pts], o => (o & 63) === W.WATER ? o : o | keep); else if (f.rings && FIELD[f.kind] !== undefined) w.poly(f.rings, FIELD[f.kind] | keep); }
   for (const p of water) w.poly(p, W.WATER);
   for (const r of paths) if (r.kind !== 'rail' && !r.bridge && !r.tunnel) w.band(r.pts, r.side ? 1 : 1.3, o => o & keep | (r.side ? W.WALK : W.PATH));
