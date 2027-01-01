@@ -6,7 +6,7 @@ import { parseFact, layoutOf, recordOf, KINDS } from '../apps/city/world/facts.j
 import { spy } from '../apps/city/world/homes.js';
 import { auditBuilding } from '../apps/city/world/audit-fronts.js';
 import { setLook } from '../apps/city/world/worlddata.js';
-import { unshed, standing } from '../apps/city/world/jobs.js';
+import { unshed, standing, trading } from '../apps/city/world/jobs.js';
 import { lookOf } from '../apps/city/live/tiles.js';
 import { identify } from '../apps/city/live/identity.js';
 import { give, covers, CREDIT } from '../apps/city/live/homes/index.js';
@@ -28,6 +28,13 @@ test('the house that is built is the one that was written down', () => {
   assert.ok(Math.abs(a.doors[0] - .22) < .08 && Math.abs(a.bays[0] - .75) < .1, `door ${a.doors} bay ${a.bays}`); assert.ok(Math.abs(b.doors[0] - .78) < .08 && Math.abs(b.bays[0] - .25) < .1, `mirrored: door ${b.doors} bay ${b.bays}`);
   const c = built('fh 2 w 8ea3b3 G 8 - | 0 20s50s80s/20d65t', 'house'); assert.equal(c.H.wall, 'siding'); assert.equal(c.n, 2); assert.equal(c.bays.length, 0); const up = [...new Set(c.seen.filter(s => s[1] > c.H.floor(1) && s[1] < c.H.floor(2)).map(s => Math.round(s[0] * 100)))].sort((x, y) => x - y); assert.equal(up.length, 3, `windows upstairs at ${up}`); up.forEach((v, i) => assert.ok(Math.abs(v - [20, 50, 80][i]) < 6));
   for (const n of [1, 2, 3]) assert.equal(built(`3f ${n} b 8c4f40 F 8 - | 0 30s70t/30d70t`).n, n, `${n} storeys`);
+});
+test('the front is the side the fact names, also where the map shows no street there', () => chicago(() => {
+  const far = { solved: { near: () => [] } }, q = house(0, 7.2, 20, 8); give([q], [[3.6, .8, '2f 2 b 6f5344 F 10 c | 0 30s/30s70d']]); let r; spy.home = (_, H, k) => { r = { l: k.best.l, nz: k.best.nz, face: k.best.face, door: H.F.door }; }; try { auditBuilding(q, far); } finally { spy.home = null; } assert.ok(r.nz < -.9 && Math.abs(r.l - 7.2) < .01, `front of ${r.l} m looks ${r.nz}`); assert.equal(r.face, 2); assert.equal([].concat(r.door).length, 1);
+}));
+test('flats over a shop have the shop, each where it was seen', () => {
+  const A = house(0, 7, 18, 11), B = house(20, 7, 18, 11), C = house(40, 7, 18, 11), l = 'mx 3 b a8604a F - - | 0 30p62p/'; give([A, B, C], [[3, 1, l], [23, 1, l], [43, 1, '3f 3 b - F - -']]); for (const q of [A, B, C]) trading(q); assert.equal(A.use.type, 'shop'); assert.deepEqual([A.use.shops[0].x, B.use.shops[0].x], [3, 23]); assert.equal(A.use.shops[0].name, '', 'no name is made up'); assert.equal(C.use.type, 'flats');
+  const D = house(0, 7, 18, 11); D.use.shops = [{ t: 'bar', name: 'X', x: 1, z: 0 }]; give([D], [[3, 1, l]]); trading(D); assert.equal(D.use.shops[0].name, 'X', 'a mapped shop stays');
 });
 test('without a fact nothing is claimed to be known', () => chicago(() => { const q = house(0, 7.2, 18); assert.equal(give([q], [[40, 5, 'gs 2 s - F - -']]), 0); let H; spy.home = (_, h) => { H = h; }; auditBuilding(q, T); spy.home = null; assert.ok(!H.fact && !H.F.known); assert.equal(layoutOf(null, [], {}), null); }));
 test('a fact goes to its own house only; two streets make one corner house; a court belongs to the building round it', () => {

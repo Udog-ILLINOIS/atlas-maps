@@ -41,6 +41,8 @@ export function overgrown(q) {
 }
 /** What is as tall as a house is no garage. A row of narrow town houses whose height nobody mapped looks like garages from above; the scan shows how tall they stand. -> the use it has then, or null */
 export function unshed(q) { const u = q.use0 || q.use, h = q.shape?.h || 0; return u?.type === 'garage' && u.source === 'guess' && q.A > 36 && !q.fac?.bare && h > 6.4 && h < 24 ? { type: u.att > .1 ? 'row' : 'house' } : null; }
+/** Flats over a shop that no map knows about: the shop is there, only its name is not */
+export function trading(q) { const at = q.o?.till; if (at && q.use && !q.use.shops?.length && /^(flats|apartments|row|house|)$/.test(q.use.type || '')) q.use = { ...q.use, type: 'shop', above: true, shops: [{ t: 'shop', name: '', x: at[0], z: at[1] }] }; }
 /** A house that is written down has the height of its storeys until the scan says better */
 export function standing(q) { const f = q.o?.fact; if (!f?.floors || q.shape || q.mh > 1 || f.K.use === 'garage') return; const r = q.rings[0]; let l = 1; for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; l = Math.max(l, Math.hypot(r[j] - r[i], r[j + 1] - r[i + 1])); } const pitched = q.o.rec?.pitched, want = q.mh + (f.base ?? .8) + f.floors * (f.K.old ? 3.15 : 3) + (pitched ? .15 + Math.min(q.A / l, l) * .21 * .9 : .75); q.h = want; }
 // A block waits for the tiles it touches and for no others: the street one starts on must not wait for a district two kilometres away.
@@ -78,7 +80,7 @@ async function cellNow(cx, cy, known) {
   if (!starting) for (const k of touch(cx, cy)) ask(...k.split('/')); renew(cx, cy); made.set(cx + '/' + cy, turn); const T = await W.tile(cx >> 3, cy >> 3), b = tileBox(17, cx, cy); if (hooks.terrain) await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]);
   for (const t of T.around) if (t === T.tile || near(t.box, b)) await named(t, run);
   const shapes = unpack(known?.shapes);
-  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (overgrown(q)) q.shape = undefined; standing(q); q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id] || unshed(q); if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known;
+  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (overgrown(q)) q.shape = undefined; standing(q); q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id] || unshed(q); if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; trading(q); } T.known = known;
   const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, soft: touch(cx, cy).some(k => fell.has(k)), ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };

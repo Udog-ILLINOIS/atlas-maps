@@ -30,6 +30,11 @@ export function frontAt(fact, E, e) {
   let f = null, best = .94; for (const g of fact.fronts) { const d = g.n[0] * e.nx + g.n[1] * e.nz; if (d > best) { best = d; f = g; } } if (!f) return null; const ux = (e.cx - e.ax) / e.l, uz = (e.cz - e.az) / e.l; let a = 1e9, b = -1e9;
   for (const g of E) if (g.nx * e.nx + g.nz * e.nz > .97 && (g === e || g.face === e.face)) for (const [x, z] of [[g.ax, g.az], [g.cx, g.cz]]) { const m = (x - e.ax) * ux + (z - e.az) * uz; a = Math.min(a, m); b = Math.max(b, m); } return { f, from: a, to: b };
 }
+/** Walls of the front the facts name, when the map found no street there (a deep garden, a street drawn elsewhere): they face the street all the same */
+export function faceUp(fact, E) {
+  const n = fact?.fronts[0]?.n; if (!n) return; const F = E.filter(e => e.nx * n[0] + e.nz * n[1] > .6), L = F.filter(e => e.nx * n[0] + e.nz * n[1] > .94); if (!L.length || L.some(e => e.face === 2)) return;
+  const out = e => e.mx * n[0] + e.mz * n[1], far = Math.max(...L.map(out)); for (const e of F) if (out(e) > far - 3.5) e.face = 2;
+}
 /** Columns and doors of wall e from the facts, in metres from its start -> { C, door, decks, gates, known: true } or null. slim: the kind of window a plain opening gets */
 export function layoutOf(fact, E, e, slim = W.SASH) {
   const t = fact && frontAt(fact, E, e); if (!t || !t.f.up.length && !t.f.low.length) return null; const L = t.to - t.from, C = [], door = [], decks = [], gates = [], k = Math.min(1.12, Math.max(.72, L / 7.5)), { up, low } = t.f, one = !up.length || !low.length;
