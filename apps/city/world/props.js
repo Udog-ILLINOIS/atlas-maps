@@ -48,7 +48,8 @@ function pine(lod) { // spruce: drooping skirts of needle cards
 function broad(kind, lod) { // oak/ficus-like shade tree or bush: leaf cards on blobs, shaded with the blob normal
   rs = 99 + kind; const k = new Kit(), bush = kind === 4; const blobs = bush ? [[0, .55, 0, .85]] : kind === 5 ? [[0, 6.6, 0, 2.5], [1.6, 5.6, .7, 1.9], [-1.5, 6.0, .8, 1.9], [.4, 5.5, -1.7, 1.8], [-.2, 8.6, -.1, 1.8]] : [[0, 4.9, 0, 2.3], [1.7, 4.3, .6, 1.7], [-1.5, 4.5, .9, 1.8], [.3, 4.2, -1.7, 1.75], [-.6, 5.9, -.3, 1.5]];
   if (!bush) { const tk = kind === 5 ? .68 : .52; /* as thick as a street tree of that height is: about a thirtieth of it */ k.paint(0x6e6256, F.BARK).tube([[0, 0, 0, .34 * tk], [.05, 1.4, .05, .24 * tk, .05], [0, kind === 5 ? 5 : 3.2, 0, .2 * tk, .15]], lod ? 4 : 8, false); if (!lod) for (const b of blobs.slice(1)) k.tube([[0, kind === 5 ? 3 : 1.9, 0, .15 * tk, .1], [b[0] * .55, kind === 5 ? 4.3 : 3.1, b[2] * .55, .1 * tk, .2], [b[0], b[1], b[2], .04, .4]], 5, false); }
-  const N = bush ? [16, 7, 3][lod] : [30, 9, 3][lod], sz = bush ? [.62, .8, 1.15][lod] : [1.25, 2.0, 3.0][lod];
+  if (!bush && lod < 2) for (const b of blobs.slice()) for (let i = 0; i < 2; i++) { const a = rnd() * 6.2832, e = rnd() * 1.1 - .3, r = b[3] * .8; blobs.push([b[0] + Math.cos(a) * Math.cos(e) * r, b[1] + Math.sin(e) * r, b[2] + Math.sin(a) * Math.cos(e) * r, b[3] * (.42 + .2 * rnd())]); } // boughs that stand out
+  const N = bush ? [26, 7, 3][lod] : [34, 6, 3][lod], sz = bush ? [.72, .8, 1.15][lod] : [1.35, 2.0, 3.0][lod];
   for (const [bx, by, bz, br] of blobs) for (let i = 0; i < N; i++) { const y = 1 - 2 * (i + .5) / N, r = Math.sqrt(1 - y * y), a = i * 2.39996 + rnd(), d = [Math.cos(a) * r, y * .82, Math.sin(a) * r], R = br * (.72 + .3 * rnd()), px = bx + d[0] * R, py = by + d[1] * R, pz = bz + d[2] * R; if (py < .05) continue; const g = rnd(); k.paint([0x4c6e2c, 0x5a7d34, 0x456529, 0x688a3d][g * 4 | 0], F.LEAF); const t = new THREE.Vector3(rnd() - .5, rnd() - .5, rnd() - .5).normalize(), n = new THREE.Vector3(...d).lerp(t, .55).normalize(), u = new THREE.Vector3().crossVectors(n, new THREE.Vector3(.3, 1, .2)).normalize(), v = new THREE.Vector3().crossVectors(n, u), s = sz * (.75 + .5 * rnd()) * .5, id = k.p.length / 3, c0 = [px, py, pz], o = (a2, b2, q, w) => k.v(c0[0] + u.x * a2 * s + v.x * b2 * s, c0[1] + u.y * a2 * s + v.y * b2 * s, c0[2] + u.z * a2 * s + v.z * b2 * s, d[0], d[1] + .35, d[2], q, w, bush ? .15 : .35); o(-1, -1, 0, i); o(1, -1, 1, i); o(1, 1, 1, i + 1); o(-1, 1, 0, i + 1); k.i.push(id, id + 1, id + 2, id, id + 2, id + 3); }
   return k;
 }
@@ -118,8 +119,11 @@ void main(){
 #endif
 }`;
 const CUT = /* glsl */`
+// single leaves on a twig: two layers of turned ovals, thinner towards the rim. x: on a leaf (or -1), y: a number of its own, z: along it
+vec3 leafAt(vec2 u){ float s=floor(u.y)*17.3; vec2 f=fract(u); float d=length(f-.5)*2.; for(int l=0;l<2;l++){ vec2 p=f*7.+(l==0?vec2(0.):vec2(.5,.43)),c=floor(p); float h=fract(sin(dot(c+float(l)*9.7+s,vec2(12.99,78.23)))*43758.5),g=fract(h*57.31); if(h<.10+.95*d*d*d) continue; float a=h*6.283+d*1.3; vec2 q=p-c-.5-(vec2(g,fract(h*91.7))-.5)*.42; q=vec2(q.x*cos(a)+q.y*sin(a),q.y*cos(a)-q.x*sin(a)); float w=.30*(1.-q.x*q.x*2.6); if(abs(q.x)<.62&&abs(q.y)<w) return vec3(1.-abs(q.y)/.3,g,q.x+.5); } return vec3(-1.,0.,0.); }
 bool leafCut(int f,vec2 u,float px){ if(f==3){ float a=abs(u.x-.5)*2.; float r=fract(u.y*17.+a*2.2); float w=mix(.88,.16,a*a); if(px>.5) return false; return a>.08&&r>w+.18*(1.-u.y)*0.+px*.5; } 
- if(f==4){ vec2 q=fract(u)-.5; vec4 n=texture(uNoise,u*vec2(.31,.31)+.13*floor(u.y)); float d=length(q)*1.9; return n.b*.55+n.r*.75+.15<d*.95+.02+px*0.; } return false; }`;
+ if(f==4){ vec2 q=fract(u)-.5; float d=length(q)*2.; if(px>2.2){ vec4 n=texture(uNoise,u*vec2(.31,.31)+.13*floor(u.y)); return n.b*.55+n.r*.75+.15<d*.95+.02; }
+   return leafAt(u).x<0.; } return false; }`;
 const FS = CUT + /* glsl */`
 in vec2 vUV; flat in int vFl; in vec3 vP,vN,vC; flat in float vSt,vSd;
 void main(){
@@ -131,7 +135,7 @@ void main(){
   if(vFl==2){ put(fogIt(c*(mix(.35,5.5,on))*mix(1.,iE,on)+c*uAmbSky*.4,P),1.); return; }
   if(vFl>=5&&vFl<=7){ bool a=int(vSt+.5)==vFl-5; float r=smoothstep(1.,.4,length(vUV-.5)); put(fogIt(a?c*c*iE*7.:c*.035*uAmbSky,P),1.); return; }
   float sh=shadow(P,leaf?uSunDir*2.:N)*cloudShade(P);
-  if(leaf){ float sss=pow(clamp(dot(-V,uSunDir)*.5+.5,0.,1.),3.)*.9; if(vFl==3) c*=mix(.72,1.15,vUV.y)*(1.-.35*smoothstep(.06,.0,abs(vUV.x-.5))); float nl=dot(N,uSunDir); vec3 k=c*(uSunCol*sh*(max(nl*.6+.4,0.)*.80+sss*vec3(.72,.70,.26))+mix(uAmbGnd,uAmbSky,N.y*.5+.5)*(.55+.45*N.y)+localLight(P)*.9); k+=uSunCol*sh*.035*pow(max(dot(N,normalize(V+uSunDir)),0.),18.); if(uWet>.1) k*=.82; put(fogIt(k,P),1.); return; }
+  if(leaf){ if(vFl==4){ vec3 f=leafAt(vUV); if(f.x>=0.){ float far=smoothstep(2.2,.6,fwidth(vUV.y)*8.); N=normalize(N+vec3(f.y-.5,fract(f.y*7.3)-.5,fract(f.y*13.7)-.5)*.9*far); c*=mix(1.,(.72+.62*fract(f.y*3.7))*(1.-.22*smoothstep(.75,1.,f.x)),far); } } float sss=pow(clamp(dot(-V,uSunDir)*.5+.5,0.,1.),3.)*.9; if(vFl==3) c*=mix(.72,1.15,vUV.y)*(1.-.35*smoothstep(.06,.0,abs(vUV.x-.5))); float nl=dot(N,uSunDir); vec3 k=c*(uSunCol*sh*(max(nl*.6+.4,0.)*.80+sss*vec3(.72,.70,.26))+mix(uAmbGnd,uAmbSky,N.y*.5+.5)*(.55+.45*N.y)+localLight(P)*.9); k+=uSunCol*sh*.035*pow(max(dot(N,normalize(V+uSunDir)),0.),18.); if(uWet>.1) k*=.82; put(fogIt(k,P),1.); return; }
   float rough=.75,spec=.04; vec3 em=vec3(0.); if(vFl==11) c*=.62+.55*nz(vec2(vUV.x*.6,vUV.y*.9+P.y*.35)).r; if(vFl==9) c*=.9; if(vFl==12){ float u=vUV.x*22.,wu=fwidth(u); c*=mix(.86,.72+.28*smoothstep(.2,.45,abs(fract(u)-.5)),smoothstep(1.,.3,wu)); c*=.85+.3*nz(P.xz*.21+P.y*.3).r; } if(vFl==8){ rough=.4; spec=.3; em=mirror(N,P,.35,.25,.6); } if(vFl==10){ c=vec3(.03,.045,.05); em=mirror(N,P,.05,.10,1.); }
   if(uWet>.01&&N.y>.4){ c*=1.-.35*uWet; em+=mirror(N,P,.3,.03,uWet*.6); }
   put(fogIt(lit(c,N,P,rough,spec,1.,sh)+em,P),1.);

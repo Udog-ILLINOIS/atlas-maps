@@ -9,6 +9,7 @@ export const TYPES = {
   sedan: T({ name: 'Merit 4', mass: 1450, a: 1.25, b: 1.5, width: 1.84, length: 4.7, P: 135e3, F: 6200, top: 56, drive: 0, value: 6500, muF: 0.95, muR: 0.99 }),
   sports: T({ name: 'Comet GT', mass: 1320, a: 1.32, b: 1.22, width: 1.86, length: 4.5, height: 1.28, hcg: 0.46, P: 250e3, F: 8600, top: 70, drive: 0, muF: 1.08, muR: 1.02, stiff: 10, steer: 0.68, seats: 2, value: 21000 }),
   super: T({ name: 'Velaza S', mass: 1380, a: 1.45, b: 1.2, width: 1.98, length: 4.45, height: 1.15, hcg: 0.4, P: 460e3, F: 12500, top: 92, drive: 0.35, muF: 1.24, muR: 1.28, stiff: 12, seats: 2, value: 88000 }),
+  concept: T({ name: 'Vantor C', mass: 1480, a: 1.25, b: 1.55, width: 2.1, length: 4.36, height: 1.15, hcg: 0.42, P: 330e3, F: 10800, top: 78, drive: 0.25, muF: 1.18, muR: 1.22, stiff: 11, seats: 2, value: 64000 }),
   suv: T({ name: 'Ridge Runner', mass: 2150, a: 1.4, b: 1.55, width: 2.0, length: 4.95, height: 1.85, hcg: 0.72, P: 190e3, F: 9000, top: 53, drive: 0.45, muF: 0.9, muR: 0.93, stiff: 7.5, off: 0.92, value: 11500 }),
   van: T({ name: 'Hauler Van', mass: 1900, a: 1.2, b: 1.9, width: 2.0, length: 5.1, height: 2.1, hcg: 0.78, P: 110e3, F: 6400, top: 43, drive: 1, muF: 0.84, muR: 0.94, stiff: 7, value: 5400 }),
   pickup: T({ name: 'Longbed 1500', mass: 2050, a: 1.45, b: 1.95, width: 2.02, length: 5.6, height: 1.85, hcg: 0.7, P: 205e3, F: 9200, top: 52, drive: 0, muF: 0.9, muR: 0.88, stiff: 7.5, off: 0.9, seats: 2, value: 9800 }),
@@ -26,6 +27,8 @@ for (const k in TYPES) { const t = TYPES[k]; t.key = k; t.drag = t.P / t.top ** 
 export const MIX = [['sedan', 26], ['compact', 20], ['suv', 20], ['pickup', 9], ['van', 8], ['taxi', 6], ['sports', 5], ['truck', 3], ['bus', 2], ['super', 1], ['moto', 4], ['scooter', 3]];
 const MIXT = MIX.reduce((s, m) => s + m[1], 0);
 export const COLORS = [0xf2efe8, 0x1c1e22, 0x9aa0a6, 0x5b6168, 0xc23b2e, 0x2458a6, 0x1f7a78, 0xe7b23c, 0xf08a5d, 0x7fc8c2, 0xd96c8f, 0x3f5d3a];
+/** As common as on a real street: white, black, grey and silver are three cars in four, pink is not one in a hundred */
+export const STREET = [26, 22, 15, 14, 8, 9, 1, 1, 1, 1, 0, 2].flatMap((n, i) => Array(n).fill(COLORS[i]));
 export function pickType(rng, wealthy = false) { let r = rng.next() * MIXT; for (const [k, w] of MIX) { r -= w; if (r <= 0) return wealthy && k === 'compact' && rng.chance(0.5) ? 'super' : k; } return 'sedan'; }
 
 export const RAIL = 0, LOOSE = 1, PARKED = 2, WRECK = 3;
@@ -35,7 +38,7 @@ export class VehicleSys {
   constructor(sim) { this.sim = sim; this.list = sim.state.vehicles; this.hash = new Hash(14, 256, 9); this.nid = 1; this.maxHalf = 6.2; this.loose = []; this.awake = []; /* loose ones that are not parked */ }
   create(type, x, z, heading, y = null) {
     const t = TYPES[type], s = this.sim, v = {
-      id: this.nid++, type, x, y: 0, z, heading, pitch: 0, roll: 0, steer: 0, wheelSpin: 0, speed: 0, health: t.hp, maxHealth: t.hp, color: s.rng.pick(COLORS), siren: false, driver: null, brake: false, reversing: false, indicator: 0, horn: 0, smoke: 0, fire: 0, wreck: false, lights: false, rpm: 0, gear: 1, slip: 0, surface: 'road', occupants: 0, dents: [0, 0, 0, 0],
+      id: this.nid++, type, x, y: 0, z, heading, pitch: 0, roll: 0, steer: 0, wheelSpin: 0, speed: 0, health: t.hp, maxHealth: t.hp, color: s.rng.pick(STREET), siren: false, driver: null, brake: false, reversing: false, indicator: 0, horn: 0, smoke: 0, fire: 0, wreck: false, lights: false, rpm: 0, gear: 1, slip: 0, surface: 'road', occupants: 0, dents: [0, 0, 0, 0],
       // internals (underscored fields are private to the sim)
       _t: t, _mode: LOOSE, vx: 0, vz: 0, vy: 0, w: 0, _ax: 0, _ay: 0, _thr: 0, _brk: 0, _str: 0, _hb: false, _rev: false, _cx: 1e9, _cz: 1e9, _polys: null, _sleep: 0, _level: 0, _npc: null, _cop: null, _hitT: -99, _stolen: false, _plate: s.rng.int(1e6), _own: null, _surfT: 0, _mu: 1, _lastHitBy: null, _air: false, _mission: false, _rollv: 0, _pitchv: 0, _gf: 0, _gr: 0, _gp: 0, _gq: 0,
       // set later: declared here so that every car keeps one layout (each new layout throws the compiled code for all cars away)

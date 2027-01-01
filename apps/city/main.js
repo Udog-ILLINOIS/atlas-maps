@@ -24,6 +24,7 @@ import { Pacer, Fences, GpuTimer, probe, stepsOf } from './ui/pace.js';
 import { probeScene } from './ui/probe-scene.js';
 import { Health } from './ui/health.js';
 import { setPressure } from './live/budget.js';
+import { CREDIT as CAR } from './world/cars/index.js';
 import { Bot } from './ui/bot.js';
 import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
 import { openLive, LIVE_CREDIT } from '../../core/source.js';
@@ -68,7 +69,7 @@ const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(60, innerW
 const touchy = matchMedia('(pointer: coarse)').matches;
 // Automatic quality: starts low, measures this machine with our own street, then up or down by measured time (ui/governor.js, ui/pace.js).
 const gpuName = () => { try { const g = renderer.getContext(), x = g.getExtension('WEBGL_debug_renderer_info'); return String(g.getParameter(x ? x.UNMASKED_RENDERER_WEBGL : g.RENDERER)); } catch { return 'unknown'; } };
-const chip = gpuName(), software = isSoftware(chip), health = new Health(), before = health.open(chip), TOP = touchy ? 6 : LADDER.length - 1;
+const chip = gpuName(), software = isSoftware(chip), health = new Health(), before = health.open(chip), TOP = touchy ? 5 : LADDER.length - 1;
 const auto = new Governor({ level: startOf({ trouble: before.trouble, software, saved: before.saved, max: TOP }), max: TOP, wary: !!before.trouble }), gpu = renderer && new GpuTimer(renderer.getContext()), pacer = new Pacer(), fences = renderer && new Fences(renderer.getContext());
 const isAuto = () => settings.quality === 'auto' || G.simple, fpsOf = l => (G.simple ? 20 : settings.frameRate === 'auto' ? l.fps : settings.frameRate === 'max' ? 1000 : +settings.frameRate);
 auto.wantOf = l => 1000 / pacer.hz * stepsOf(pacer.hz, fpsOf(l));
@@ -149,7 +150,7 @@ function toTitle() { if (AT) return toMap(); save(); G.mode = 'title'; overlay(n
 const lostBox = new Drop(ui), netBox = new Drop(ui), slowBox = new Drop(ui); for (const b of [lostBox, netBox, slowBox]) b.el.setAttribute('role', 'alert');
 const drop = new Drop(ui), mapLink = document.getElementById('map-link');
 /** Credits for everything the picture is made of right now (live/credits.js). On the map, in the pause menu, and for a few seconds after arriving. */
-function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, fronts: !!w.facades?.drawn, air: w.aerial?.stats.source, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return L.flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
+function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, fronts: !!w.facades?.drawn, air: w.aerial?.stats.source, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return [...L, CAR].flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
 const crd = AT && h('p', { class: 'arrcredit', hidden: true }); if (crd) ui.append(crd);
 /** Shown for 10 s of play after arriving, and again when a new source comes in while driving. */
 function showCredit() { if (!crd || G.hold) return; const n = credit(), k = n.map(x => x.textContent ?? x).join(''); if (k === G.creditKey) return; G.creditKey = k; crd.replaceChildren(...n); crd.hidden = false; ui.classList.add('credits'); ui.style.setProperty('--cr', crd.offsetHeight + 'px'); clearTimeout(G.creditT); G.creditT = setTimeout(() => { crd.hidden = true; ui.classList.remove('credits'); }, 10000); }

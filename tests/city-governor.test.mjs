@@ -19,8 +19,8 @@ test('one gap of more than a second drops straight to the floor and makes climbi
 });
 test('a pause or a hidden tab (hold) is not a stall', () => { const g = new Governor({ level: 5 }); g.hold(1); for (let i = 0; i < 300; i++) g.frame(16.7, 4, 9); assert.equal(g.stalls, 0); assert.ok(g.level >= 5); });
 test('rare hitches do not lower the picture', () => { const g = new Governor(); run(g, 3, 90, { hitch: 50 }); assert.ok(g.level >= START.best); });
-test('slow code of our own does not shrink the picture to the floor, it asks for 30', () => { const g = new Governor({ level: 8 }); run(g, 20, 60, { cpu: 25 }); assert.equal(g.now.q, 'low'); assert.equal(g.now.fps, 30); });
-test('a chip that is busy most of the frame steps down although frames are still on time', () => { const g = new Governor({ level: 7 }); for (let i = 0; i < 200; i++) g.frame(16.7, 4, 13.5); assert.ok(g.level < 7); });
+test('slow code of our own does not shrink the picture to the floor, it asks for 30', () => { const g = new Governor({ level: 8 }); run(g, 20, 60, { cpu: 25 }); assert.equal(g.now.fps, 30); assert.ok(g.now.mp >= .8 && g.level > 2); });
+test('a chip that is busy most of the frame steps down although frames are still on time', () => { const g = new Governor({ level: 8 }); for (let i = 0; i < 200; i++) g.frame(16.7, 4, 13.5); assert.ok(g.level < 8); });
 test('picture size is capped on big screens', () => { for (const l of LADDER) { const r = ratioOf(l, 1, 3840, 2160); assert.ok(3840 * 2160 * r * r <= l.mp * 1.01e6); } });
 test('more detail waits until the car stands still, fewer pixels do not wait', () => { const g = new Governor({ level: 4 }); for (let i = 0; i < 3600; i++) g.frame(16.7, 4, 2, false); assert.equal(g.level, 5); for (let i = 0; i < 400; i++) g.frame(16.7, 4, 2, true); assert.ok(g.level > 5); for (let i = 0; i < 200; i++) g.frame(50, 4, 45, false); assert.ok(g.level < 5); });
 

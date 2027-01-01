@@ -8,6 +8,7 @@ import { shapesReady } from '../live/shapes/worker.js'; // sets live/hooks.js
 import { terrainReady } from '../live/ground/terrain.js'; // sets hooks.terrain
 import { plug } from '../live/ground/places.js'; plug(); // fields, mapped trees, docks and fences travel with the building layer
 import { plug as plugRecords } from '../live/records/index.js'; plugRecords(); // what the county knows about each house
+import { painted } from '../live/paint/index.js'; // the lines really painted on the streets
 import { hooks } from '../live/hooks.js';
 import { unpack } from '../live/shapes/pack.js';
 import { setBase, loadBin, loadJSON } from '../../../core/load.js';
@@ -73,7 +74,7 @@ async function cellNow(cx, cy, known) {
   if (!starting) for (const k of touch(cx, cy)) ask(...k.split('/')); renew(cx, cy); made.set(cx + '/' + cy, turn); const T = await W.tile(cx >> 3, cy >> 3), b = tileBox(17, cx, cy); if (hooks.terrain) await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]);
   for (const t of T.around) if (t === T.tile || near(t.box, b)) await named(t, run);
   const shapes = unpack(known?.shapes);
-  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (overgrown(q)) q.shape = undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known;
+  for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (overgrown(q)) q.shape = undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known; T.paint = live ? await painted(cx >> 3, cy >> 3) : null;
   const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, soft: touch(cx, cy).some(k => fell.has(k)), ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };

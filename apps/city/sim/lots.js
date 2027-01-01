@@ -1,7 +1,7 @@
 // Cars standing in parking lots. The world says where the marked bays are (sim.stalls(x, z, r) -> flat [x, z, heading], nose first); a hash and the hour say which are taken.
 // Far ones are plain motionless entries in state.lots; the nearest become real parked cars, sharing the cap of the kerbside ones, and go back to plain when left behind untouched.
 import { dist, hash32, removeAt } from './util.js';
-import { TYPES, COLORS, PARKED } from './vehicles.js';
+import { TYPES, STREET, PARKED } from './vehicles.js';
 
 const KINDS = ['sedan', 'sedan', 'compact', 'compact', 'suv', 'suv', 'suv', 'pickup', 'sports', 'van'], SEE = 210, DROP = 240, NEAR = 30, BACK = 42, MOST = 300, REAL = 60;
 /** Busiest hour of a lot by what stands around it: shops, work, homes. */
@@ -27,7 +27,7 @@ export class Lots {
       const [d, i, k, on] = C.pop(), X = B[i], Z = B[i + 1], old = S.get(k), h = hashOf(k), u = (h % 1000) / 1000; if (!old && !sim.env.ready(X, Z)) continue; if (old && old.on === on) continue; if (old && sim.visible(X, Z, d, DROP)) continue; /* the hour changed: only where nobody looks */ S.set(k, { x: X, z: Z, u, on });
       if (!on) { const j = L.findIndex((o) => o._spot === k); if (j >= 0) { removeAt(L, j); spots.delete(k); } continue; } if (spots.has(k)) continue; if (L.length >= most && !this.room(d + 10)) { S.delete(k); C.length = 0; break; }
       const type = KINDS[(h >>> 10) % KINDS.length], t = TYPES[type], j = ((h >>> 14) % 100) / 100 - 0.5, x1 = X + Math.cos(B[i + 2]) * j * 0.24, z1 = Z + Math.sin(B[i + 2]) * j * 0.24; let free = !sim.env.inside(x1, z1) && !sim.env.isWater(x1, z1); for (let q = 0; free && q < V.length; q++) if (V[q]._spot === undefined && dist(V[q].x, V[q].z, x1, z1) < 1.8 + V[q]._t.length / 2) free = false; if (!free || !this.bodyFree(L, x1, z1, B[i + 2], t) || !this.bodyFree(sim.traffic.parked, x1, z1, B[i + 2], t)) continue;
-      const o = { id: sim.vehicles.nid++, type, x: x1, y: 0, z: z1, heading: B[i + 2] + ((h >>> 21) % 6 === 0 ? Math.PI : 0) + j * 0.05, pitch: 0, roll: 0, steer: 0, color: COLORS[(h >>> 24) % COLORS.length], dents: [0, 0, 0, 0], _t: t, _spot: k }; o.y = sim.env.floor(o.x, o.z, sim.env.height(o.x, o.z, 0) + 0.7); sim.vehicles.lean(o); o.pitch = o._gp; o.roll = o._gq; spots.add(k); L.push(o);
+      const o = { id: sim.vehicles.nid++, type, x: x1, y: 0, z: z1, heading: B[i + 2] + ((h >>> 21) % 6 === 0 ? Math.PI : 0) + j * 0.05, pitch: 0, roll: 0, steer: 0, color: STREET[(h >>> 24) % STREET.length], dents: [0, 0, 0, 0], _t: t, _spot: k }; o.y = sim.env.floor(o.x, o.z, sim.env.height(o.x, o.z, 0) + 0.7); sim.vehicles.lean(o); o.pitch = o._gp; o.roll = o._gq; spots.add(k); L.push(o);
     }
   }
   /** At most so many plain cars: the farthest makes way for a nearer one. */

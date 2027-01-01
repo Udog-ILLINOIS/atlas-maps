@@ -12,7 +12,7 @@ test.after(async () => { await browser?.close(); server?.kill(); });
 async function open(opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 960, height: 540 }, ...opts }), page = await ctx.newPage(), errors = []; page.setDefaultTimeout(150000); page.on('console', m => { if (m.type() === 'error' || /GL_INVALID|GL ERROR/.test(m.text())) errors.push(m.text()); }); page.on('pageerror', e => errors.push(String(e.stack || e)));
   await page.addInitScript(() => { try { if (!localStorage.getItem('biscayne.settings')) localStorage.setItem('biscayne.settings', JSON.stringify({ quality: 'low', resScale: 0.5, slowOk: true })); } catch {} });
-  await page.goto(`http://127.0.0.1:${PORT}/apps/city/`); await page.waitForFunction(() => window.__city?.stats.boot.ready, null, { timeout: 180000 }); return { ctx, page, errors, ev: (f, a) => page.evaluate(f, a), shot: n => SHOTS && page.screenshot({ path: join(SHOTS, n + '.jpg'), type: 'jpeg', timeout: 120000 }) };
+  await page.goto(`http://127.0.0.1:${PORT}/apps/city/?full`); await page.waitForFunction(() => window.__city?.stats.boot.ready, null, { timeout: 180000 }); return { ctx, page, errors, ev: (f, a) => page.evaluate(f, a), shot: n => SHOTS && page.screenshot({ path: join(SHOTS, n + '.jpg'), type: 'jpeg', timeout: 120000 }) };
 }
 const landed = p => p.waitForFunction(() => __city.G.mode === 'play' && !__city.G.hold && !__city.rig.busy && __city.G.playT > 0.3, null, { timeout: 120000 });
 const settle = p => p.waitForFunction(() => { const n = __city.G.frame; return new Promise(r => { const f = () => (__city.G.frame > n + 3 ? r(true) : setTimeout(f, 50)); f(); }); }, null, { timeout: 60000 });

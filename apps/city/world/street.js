@@ -19,7 +19,7 @@ export function stopArms(arms) {
 export function dressRoad(r, k) {
   const { own, quad, strip, outside, near, minor, props, signs, texts, street, hfAt, cell, sigNear } = k; if (r.lev || r.link || minor(r) || rank(r) < 0 || r.w < 3.8) return;
   const p = r.pts, w = r.w / 2, dd = k.dist, [pl, pr] = r.parking || [0, 0]; let s = 0; const seed = hash1(r.id) * 40 | 0;
-  const G = [-1, 1].map(q => walkWidth(r, dd, q) ? offsetLine(p, q * (w - .2)) : null), B = [pl > 1.4 ? offsetLine(p, -w + pl) : null, pr > 1.4 ? offsetLine(p, w - pr) : null];
+  const G = [-1, 1].map(q => walkWidth(r, dd, q) ? offsetLine(p, q * (w - .2)) : null), B = k.painted ? [null, null] /* somebody looked: bays are marked only where that was seen */ : [pl > 1.4 ? offsetLine(p, -w + pl) : null, pr > 1.4 ? offsetLine(p, w - pr) : null];
   const edge = r.oneway && r.w > 3.9 && !k.striped(r) ? [[-w + .65, r.oneway > 0 ? M.YELLOW : M.WHITE, pl], [w - .65, r.oneway > 0 ? M.WHITE : M.YELLOW, pr]].filter(e => !(e[2] > 1.4)).map(([o, m]) => [offsetLine(p, o), m]) : [];
   for (let i = 0; i + 3 < p.length; i += 2) {
     const ax = p[i], az = p[i + 1], dx = p[i + 2] - ax, dz = p[i + 3] - az, l = Math.hypot(dx, dz); if (l < .2) { s += l; continue; } const ux = dx / l, uz = dz / l, mx = ax + dx / 2, mz = az + dz / 2; if (r.y[i / 2] > .3 || r.y[i / 2 + 1] > .3) { s += l; continue; }

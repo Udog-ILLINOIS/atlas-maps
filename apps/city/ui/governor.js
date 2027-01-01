@@ -2,12 +2,13 @@
 // Rules: start low and climb only on proof; step down fast; a step that did not hold is not tried again soon; a stall goes straight to the bottom.
 // Pure logic: no DOM, no WebGL (measuring is in pace.js).
 export const LADDER = [ // q: the world's quality (world.js QUALITY); px: largest pixel ratio; mp: largest picture in megapixels; fps: frames a second
+  // detail and sharpness first at a steady 30, as on a console; 60 only where all of it fits
   { q: 'min', px: 0.5, mp: 0.3, fps: 30 }, { q: 'min', px: 0.75, mp: 0.45, fps: 30 }, { q: 'low', px: 0.75, mp: 0.6, fps: 30 }, { q: 'low', px: 1, mp: 0.8, fps: 30 },
-  { q: 'low', px: 0.8, mp: 0.55, fps: 60 }, { q: 'low', px: 1, mp: 0.8, fps: 60 }, { q: 'med', px: 1, mp: 1.1, fps: 60 }, { q: 'med', px: 1.25, mp: 1.45, fps: 60 },
-  { q: 'high', px: 1.25, mp: 1.45, fps: 60 }, { q: 'high', px: 1.5, mp: 2, fps: 60 }, { q: 'high', px: 1.75, mp: 2.5, fps: 60 }];
+  { q: 'med', px: 1, mp: 1.1, fps: 30 }, { q: 'med', px: 1.25, mp: 1.45, fps: 30 }, { q: 'high', px: 1.25, mp: 1.45, fps: 30 }, { q: 'high', px: 1.5, mp: 2, fps: 30 },
+  { q: 'high', px: 1.5, mp: 2, fps: 60 }, { q: 'high', px: 1.75, mp: 2.5, fps: 60 }, { q: 'ultra', px: 2, mp: 4, fps: 60 }], CALM = LADDER.findLastIndex(l => l.fps === 30);
 /** Where to begin: floor after trouble or on software graphics, unknown when nothing was measured, best = as far as a measurement alone may take the start. */
-export const START = { floor: 0, unknown: 2, best: 6 }, STALL = 1000;
-const WEIGHT = { min: 0.7, low: 1, med: 1.5, high: 2.3 }, FULL = [0.5, 0.65, 0.8]; // cost of a pixel; how full the streets are on the lowest rungs (the menu says so)
+export const START = { floor: 0, unknown: 2, best: 7 }, STALL = 1000;
+const WEIGHT = { min: 0.7, low: 1, med: 1.5, high: 2.3, ultra: 3.4 }, FULL = [0.5, 0.65, 0.8]; // cost of a pixel; how full the streets are on the lowest rungs (the menu says so)
 export const loadOf = level => FULL[level] ?? 1;
 /** Drawn by the processor, without a graphics chip. The only thing a name is trusted for: size and speed are measured. */
 export const isSoftware = name => /swiftshader|llvmpipe|softpipe|software|basic render/i.test(name || '');
@@ -37,7 +38,7 @@ export class Governor {
     if (this.sum < 1000 || this.gaps.length < 4) return false;
     const g = mid(this.gaps), c = mid(this.cpus), u = this.gpus.length > 2 ? mid(this.gpus) : null, B = this.wantOf(this.now); this.last = { g, c, u }; this.clear();
     if (g > B * 1.18 || u != null && u > B * 0.75) { // most frames late: a single hitch does not move the median
-      this.good = 0; const ours = c > B * 0.85 && (u == null || u < B * 0.6); if (ours) return this.wantOf(this.now) < 25 && this.wantOf(LADDER[3]) > 25 ? this.to(3) : false; // our own code is late: fewer pixels would not help, fewer frames do
+      this.good = 0; const ours = c > B * 0.85 && (u == null || u < B * 0.6); if (ours) return this.wantOf(this.now) < 25 && this.wantOf(LADDER[CALM]) > 25 ? this.to(CALM) : false; // our own code is late: fewer pixels would not help, fewer frames do
       const over = Math.max(g, u || 0) / B; if (over > 4) return this.fall(g, u); return this.go(-(over > 2.4 ? 3 : over > 1.5 ? 2 : 1));
     }
     // up: only where the next rung would still leave room, measured; without any measure of the chip it takes longer
