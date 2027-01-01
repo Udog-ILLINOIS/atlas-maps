@@ -33,9 +33,18 @@ vec3 grass(vec2 p,float lush){ vec4 a=nz(p*.021),b=nz(p*.13);
 #else
   vec4 c=nz(p*.9);
 #endif
-  vec3 g=mix(vec3(.170,.225,.065),vec3(.090,.155,.042),a.r); g=mix(g,vec3(.25,.24,.10),smoothstep(.55,.85,b.a)*(1.-lush)*.7); g*=.72+.42*c.g+.25*(b.r-.5); return g; }
+  vec3 g=mix(vec3(.170,.225,.065),vec3(.090,.155,.042),a.r); g=mix(g,vec3(.25,.24,.10),smoothstep(.55,.85,b.a)*(1.-lush)*.7); g*=.72+.42*c.g+.25*(b.r-.5);
+#ifndef LITE
+  float fp=max(fwidth(p.x),fwidth(p.y)),nk=smoothstep(.045,.008,fp); if(nk>0.){ // from close by: blades lying every way, clover, dead tips, earth showing through
+    vec2 w=p+(c.rg-.5)*.5; float b1=nz(vec2(w.x*1.3+w.y*.3,w.y*.33)).g,b2=nz(vec2(w.x*.36-w.y*.16,w.y*1.4)+.37).g,bl=max(b1,b2); g*=1.+nk*((bl-.58)*2.1); g=mix(g,vec3(.30,.27,.12),nk*.35*smoothstep(.70,.86,b2)*(1.-lush*.5)); vec4 e=nz(p*.37+.2); g=mix(g,vec3(.060,.135,.050)*(.7+bl*.7),nk*.55*smoothstep(.60,.70,e.a)); g=mix(g,vec3(.17,.125,.08)*(.7+.5*b1),nk*.7*smoothstep(.72,.80,e.r*.7+c.b*.25)*(1.-lush*.6)); }
+#endif
+  return g; }
 vec3 yard(vec2 p){ vec4 a=nz(p*.017),b=nz(p*.11),c=nz(p*1.1); vec3 k=mix(vec3(.255,.248,.232),vec3(.335,.322,.295),a.r)*(.76+.34*c.g+.16*b.a); float w=smoothstep(.60,.80,b.r*.55+a.a*.45)*.45; return w>0.?mix(k,grass(p,.2),w):k; } // open ground nobody mapped: worn asphalt, gravel, weeds
-vec3 paving(vec2 p){ vec4 a=nz(p*.017),c=nz(p*.55); vec3 k=mix(vec3(.40,.385,.355),vec3(.31,.30,.285),a.r); vec2 q=p/1.2; vec2 fw=fwidth(q)+1e-4,f=abs(fract(q)-.5); float j=max(line(f.x-.5,.010,fw.x),line(f.y-.5,.010,fw.y)); return k*(.86+.24*c.r)*(1.-.35*j*smoothstep(.5,.1,max(fw.x,fw.y))); }
+vec3 paving(vec2 p){ vec4 a=nz(p*.017),c=nz(p*.55); vec3 k=mix(vec3(.40,.385,.355),vec3(.31,.30,.285),a.r); vec2 q=p/1.2; vec2 fw=fwidth(q)+1e-4,f=abs(fract(q)-.5); float j=max(line(f.x-.5,.010,fw.x),line(f.y-.5,.010,fw.y)); float near1=smoothstep(.5,.1,max(fw.x,fw.y)); k*=(.90+.14*c.r)*(1.-.45*j*near1);
+#ifndef LITE
+  if(near1>0.){ vec4 s=nz(p*.13),t=nz(p*2.3); float h=h21(floor(q)+.5); k*=1.+near1*((h-.5)*.16-.20*smoothstep(.56,.74,s.a*.6+s.r*.4)+(t.g-.5)*.10-.45*smoothstep(.80,.84,nz(p*1.9+.3).a*.55+nz(p*4.1).r*.45)*step(.35,h)); k=mix(k,k*vec3(.93,.84,.72),near1*.5*smoothstep(.66,.78,nz(p*.31+.7).g)); } // slab by slab, drinks spilled, gum trodden in, rust
+#endif
+  return k; }
 vec3 asphalt(vec2 p,float d,out float rough){ rough=.86; vec4 a=nz(p*.011);
 #ifdef LITE
   float g=.092+.05*(a.r-.5)+.03*(a.a-.5);
@@ -58,7 +67,7 @@ vec3 shade(vec3 P){
   vec3 N=normalize(vN); vec2 p=P.xz,agx=dFdx(p),agy=dFdy(p); float d=length(uEye-P),rough=.9,spec=.03,ao=1.; vec3 c; float wetK=uWet,pud=0.,emi=0.; vec3 em=vec3(0.);
   float r; vec4 big=nz(p*.0031); int m=vMat;
   if(m==0){ float u=vK.x+(nz(p*.045).r-.5)*.35*step(.12,vK.x); u=smoothstep(.46,.54,u); c=u<=0.?grass(p,.35):u>=1.?yard(p):mix(grass(p,.35),yard(p),u); wetK*=mix(.3,1.,u); }
-  else if(m==25){ float hgt0=P.y+1.2; float s=(vK.y*255.-128.)/10.; if(abs(s)<2.2) s+=(nz(p*.09).r-.5)*3.; float land=smoothstep(.6,-.6,s); vec3 l=vec3(0.); if(land>0.){ float u=smoothstep(.42,.55,vK.x+(nz(p*.045).r-.5)*.45); l=u<=0.?grass(p,.35):u>=1.?paving(p):mix(grass(p,.35),paving(p),u); } vec3 sd=sand(p); if(hgt0>-.05) N=dimple(p,N,d); 
+  else if(m==25){ float hgt0=P.y+1.2; float s=(vK.y*255.-128.)/10.; if(abs(s)<2.2) s+=(nz(p*.09).r-.5)*3.; float land=smoothstep(.6,-.6,s); vec3 l=vec3(0.); if(land>0.){ float u=smoothstep(.42,.55,vK.x+(nz(p*.045).r-.5)*.45); l=u<=0.?grass(p,.35):u>=1.?paving(p):mix(grass(p,.35),paving(p),u); } vec3 sd=sand(p); if(hgt0>-.05&&land<1.) N=normalize(mix(dimple(p,N,d),N,land)); /* footprints belong in the sand, not on the paving behind it */ 
     // dune grass near the back, footprints, damp band and foam line driven by the swell
     bool shore=P.y<-.6; float swell=shore?.16*sin(uTime*.55+p.y*.021+nz(p*.004).r*7.)+.07*sin(uTime*.93-p.y*.05):0.; float wl=-1.3+swell; float hgt=P.y-wl; // no wave reaches higher than that
     if(shore) sd*=mix(.52,1.,smoothstep(.02,.42,hgt+.1*nz(p*.05).r)); rough=mix(.25,.92,smoothstep(.0,.35,hgt)); spec=.04; 
@@ -297,7 +306,7 @@ vec3 shade(vec3 P){
       else if(k==3&&i==0){ r=mix(r,mix(.2+.5*h23(vec2(floor(m.x/.2),floor(m.y/.3))+seed*3.),vec3(.42,.39,.36),.4+.6*blur),step(m.y,1.15)*step(.12,fract(m.x/.2))*step(.1,fract(m.y/.3))*step(.35,rn)); }
     }
 #endif
-    float F=.05+.95*pow(1.-clamp(dot(N,V),0.,1.),5.); vec3 rf=envR(reflect(-V,normalize(N+(h23(vec2(floor(mu),seed*50.))-.5)*.014)),.05); vec3 gl=r*warm*br*(uAmbSky*.62+uSunCol*.05)+(r*warm*br*1.5+glow*1.1)*on*iE+glow*.55*(uAmbSky+.12)*(1.-on)+rf*F*.9; float sh=SHD;
+    float F=.09+.91*pow(1.-clamp(dot(N,V),0.,1.),5.); vec3 rf=envR(reflect(-V,normalize(N+(h23(vec2(floor(mu),seed*50.))-.5)*.014)),.05); vec3 gl=r*warm*br*(uAmbSky*.62+uSunCol*.05)+(r*warm*br*1.5+glow*1.1)*on*iE+glow*.55*(uAmbSky+.12)*(1.-on)+rf*F*.9; float sh=SHD;
     vec3 kk=lit(c,N,P,.55,.05,1.,sh); return mix(kk,gl,g); }
   else if(s==23&&wall){ // place of worship: tall pointed coloured windows between buttresses
     bool pale=dot(vC,vec3(.33))>.38; vec2 bq=vec2(vUV.x*3.4*(pale?1.4:4.4),P.y*(pale?2.4:13.)); bq.x+=.5*step(1.,mod(floor(bq.y),2.)); vec2 bw=fwidth(bq)+1e-3,bf=abs(fract(bq)-.5); float n1=smoothstep(.9,.25,max(bw.x,bw.y)); c*=(.86+.2*a.r)*mix(1.,.84+.3*h21(floor(bq)),n1); c=mix(c,vec3(.44,.41,.36),max(box1(bf.x,.465,.6,bw.x),box1(bf.y,.43,.6,bw.y))*n1*.45);
