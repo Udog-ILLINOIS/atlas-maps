@@ -10,6 +10,9 @@ export const FINE = 6;
 export function opening(d, ax, az, cx, cz, m0, m1, y0, y1, { kind = W.SASH, trim = TRIM.STONE, arch = 0, seed = 0, frame = [236, 234, 228], out = .03 } = {}) {
   const l = Math.hypot(cx - ax, cz - az) || 1, ux = (cx - ax) / l, uz = (cz - az) / l, nx = uz, nz = -ux, w = Math.min(5.1, m1 - m0), h = Math.min(5.1, y1 - y0), k = kind | arch << 3 | trim << 5, dw = Math.round(w * 50), dh = Math.round(h * 50), door = kind === W.DOOR;
   const Q = (a, b, lo, hi, o = out) => { const V = (u, v) => d.v(ax + ux * (m0 + u) + nx * o, y0 + v, az + uz * (m0 + u) + nz * o, nx, 0, nz, u, v, S.SASH, seed, k, dw, frame[0], frame[1], frame[2], dh), i = V(a, lo); V(b, lo); V(b, hi); V(a, hi); d.t[0].push(i, i + 2, i + 1, i, i + 3, i + 2); };
+  if (arch > 1) { // round head (2) or full circle (3): the pane itself has that shape, so no corner has to be hidden
+    const R = w / 2, c = arch === 3 ? h / 2 : h - R, n = 14, o = d.n, V = (u, v) => d.v(ax + ux * (m0 + u) + nx * out, y0 + v, az + uz * (m0 + u) + nz * out, nx, 0, nz, u, v, S.SASH, seed, k, dw, frame[0], frame[1], frame[2], dh); V(R, c); const P = []; if (arch === 2) P.push([0, 0], [w, 0]); for (let i = 0; i <= (arch === 3 ? n * 2 - 1 : n); i++) { const a = Math.PI * i / n; P.push([R + R * Math.cos(a), c + (arch === 3 ? h / 2 : R) * Math.sin(a)]); }
+    for (const [u, v] of P) V(u, v); for (let i = 0; i < P.length; i++) d.t[0].push(o, o + 1 + (i + 1) % P.length, o + 1 + i); if (arch === 2 && !door) Q(-.09, w + .09, -.13, 0, out + .03); return; }
   if (trim === TRIM.WOOD || trim === TRIM.FULL) { Q(-.12, w + .12, door ? 0 : -.13, h + (trim === TRIM.WOOD ? .16 : .21)); return; }
   if (trim === TRIM.SILL && !door) { Q(0, w, -.13, h); return; }
   Q(0, w, 0, h); if (!door && trim !== TRIM.METAL) Q(-.09, w + .09, -.13, 0, out + .03); if (trim === TRIM.STONE || trim === TRIM.BRICK) Q(-.12, w + .12, h, h + .21, out + .01);

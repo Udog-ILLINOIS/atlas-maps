@@ -82,7 +82,15 @@ export const D = { HOUSES: 0, DECO: 1, DOWNTOWN: 2, EDGE: 3, ARTS: 4, HAVANA: 5,
 /** Outside Miami the look comes from the map data (live/tiles.js): { climate, wall, district(lon, lat) }. null = our Miami table. */
 let LOOK = null; export const setLook = v => { LOOK = v; }; export const look = () => LOOK;
 export function district(x, z) {
-  const [lon, lat] = fromLocal(x, -z); if (LOOK) return LOOK.district(lon, lat);
+  const [lon, lat] = fromLocal(x, -z); return LOOK ? LOOK.district(lon, lat) : miamiDistrict(lon, lat);
+}
+/** Is this greater Miami, where the streets follow the rules in tropic.js? */
+export const inMiami = (lon, lat) => lon > -80.5 && lon < -80.05 && lat > 25.4 && lat < 26.4;
+/** The part of it whose neighbourhoods we know by name */
+export const miamiKnown = (lon, lat) => lon > -80.3 && lon < -80.1 && lat > 25.69 && lat < 25.88;
+/** The look of the story's own map. Real places elsewhere get theirs from live/tiles.js */
+export const MIAMI = { climate: 0, wall: 'stucco', region: 'sunbelt', home: 'miami', na: true, miami: true, district: (lon, lat) => miamiDistrict(lon, lat) };
+export function miamiDistrict(lon, lat) {
   if (lon > -80.1465) { if (lat < 25.7985 && lat > 25.757 && lon > -80.1435) return D.DECO; if (lat < 25.757) return D.ISLAND; return D.BEACHN; }
   if (lon > -80.1835 && lat > 25.763 && lat < 25.7815 && lon < -80.15) return D.PORT;
   if (lon > -80.1835 && lat > 25.7815) return D.ISLAND;
@@ -137,7 +145,7 @@ export function parseTile(buf, tx, ty, tz = TZ) {
   }
   for (const F of feats('buildings')) if (F.type === 3) for (const rings of polys(F.geom, f('buildings'))) {
     const p = F.props, b = ringBox(rings[0]); if (Math.abs(ringArea(rings[0])) < 6) continue;
-    out.buildings.push({ rings, box: b, cx: (b[0] + b[2]) / 2, cz: (b[1] + b[3]) / 2, h: p.h || 4.5, mh: p.mh || 0, kind: p.kind || '', id: (F.id ?? p.id ?? 0) >>> 0 });
+    out.buildings.push({ rings, box: b, cx: (b[0] + b[2]) / 2, cz: (b[1] + b[3]) / 2, h: p.h || 4.5, mh: p.mh || 0, kind: p.kind || '', id: (F.id ?? p.id ?? 0) >>> 0, A: Math.abs(ringArea(rings[0])) });
   }
   for (const n of ['trees', 'lamps', 'signals', 'pois']) for (const F of feats(n)) for (const g of F.geom) for (let i = 0; i < g.length; i += 2) { const q = f(n)(g[i], g[i + 1]), x = q[0], z = -q[1]; if (inBox(x, z)) out[n].push(n === 'pois' ? { x, z, name: F.props.name, cat: F.props.cat, rank: F.props.rank } : { x, z }); }
   return out;

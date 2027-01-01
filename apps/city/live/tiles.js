@@ -3,8 +3,9 @@
 // the feature itself and its surroundings, never at random, so every client sees the same city. No three.js, no DOM: runs in Node too.
 import { decodeTileG } from '../../../core/mvt.js';
 import { tileToLocal, setOrigin, lonLatToTile, fromLocal } from '../../../core/geo.js';
-import { D, WorldData, tileBox, clipLine, clipPoly, ringBox, ringArea, inPoly, hash1, clamp, setLook, drain } from '../world/worlddata.js';
+import { D, WorldData, tileBox, clipLine, clipPoly, ringBox, ringArea, inPoly, hash1, clamp, setLook, drain, inMiami, miamiKnown, miamiDistrict } from '../world/worlddata.js';
 import { identifyG } from './identity.js';
+import { rebrand } from '../world/brands.js';
 import { hooks } from './hooks.js';
 import { slices } from './budget.js';
 import { mapTile } from './cache.js';
@@ -29,11 +30,11 @@ export function lookOf(lon, lat) {
   const uk = lon > -11 && lon < 2 && lat > 49.8 && lat < 60, south = na && lon > -103 && lat > 28.5 && lat <= 37, wall = na && lat > 34 && lon > -100 || south || uk || eu && lon > 3 && lon < 9 && lat > 50.7 ? 'brick' : eu && lat > 43 && lat < 50 && lon < 8 ? 'stone' : eu ? 'plaster' : ea ? 'tile' : 'stucco';
   const region = na ? climate === 2 || climate === 3 ? 'midwest' : 'sunbelt' : uk ? 'uk' : wall === 'stone' ? 'paris' : lon > 128 && ea ? 'tokyo' : eu ? 'euro' : 'generic';
   const home = south && region === 'sunbelt' ? 'south' : region === 'midwest' && lon > -76.5 ? 'northeast' : region === 'midwest' && lon > -85 && lon < -74.5 && lat < 40.3 ? 'northeast' : na && lon < -116.5 && lat > 36.5 ? 'pacific' : eu && lat > 57 || lon < -52 && lat > 46 && lon > -60 ? 'nordic' : region; // how its homes are built (world/homes.js)
-  return { climate, wall, region, home, na, eu, ea, uk, left: drivesLeft(lon, lat) };
+  const miami = inMiami(lon, lat); return { climate, wall, region, home: miami ? 'miami' : home, miami, na, eu, ea, uk, left: drivesLeft(lon, lat) };
 }
 let LOOK = lookOf(-87.65, 41.94), grid = new Map(), big = null;
 /** District of a point, from the statistics of its z17 cell. */
-const district = (lon, lat) => { const n = 131072, wx = Math.floor((lon / 360 + .5) * n), s = Math.sin(lat * Math.PI / 180), wy = Math.floor((.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n), g = grid.get((wx >> 3) * 65536 + (wy >> 3)); return g ? g[(wy & 7) * 8 + (wx & 7)] : D.HOUSES; };
+const district = (lon, lat) => { if (LOOK.miami && miamiKnown(lon, lat)) return miamiDistrict(lon, lat); const n = 131072, wx = Math.floor((lon / 360 + .5) * n), s = Math.sin(lat * Math.PI / 180), wy = Math.floor((.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n), g = grid.get((wx >> 3) * 65536 + (wy >> 3)); return g ? g[(wy & 7) * 8 + (wx & 7)] : D.HOUSES; };
 
 // ---------- land = tile minus water ----------
 /** inPoly for many points in one polygon: the corners are sorted into bands of y, so a long shore costs no more than what lies at that height. The same answer, to the bit. */
@@ -141,7 +142,7 @@ export function* parseLiveG(buf, tx, ty, tz = 14, better = null, lazy = false, e
   } return out;
 }
 /** Out here on purpose: a function made inside parseLiveG would keep the whole decoded tile in memory for as long as nobody asks for the names. */
-function askNames(out, lands) { out.identify = function* () { out.identify = null; const r = yield* identifyG(out.buildings, out.pois, lands, out.roads); out.rich = r.rich; out.rest = r.rest; }; }
+function askNames(out, lands) { out.identify = function* () { out.identify = null; const r = yield* identifyG(out.buildings, out.pois, lands, out.roads); if (LOOK.miami) rebrand(out.buildings); out.rich = r.rich; out.rest = r.rest; }; }
 function* buildings(fs, out, zone, loc, E) {
   const B = 64, L = [], W = out.box[2] - out.box[0], H = out.box[3] - out.box[1], known = [], outer = [], ids = new Set(), unk = new Set(); /* height not known. Sets, not marks on the building: taking a property off an object makes it three times as large and slow to read */
   let step = 0; for (const F of fs) { if (!(++step & 31)) yield;
