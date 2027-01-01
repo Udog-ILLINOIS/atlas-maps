@@ -17,7 +17,7 @@ let lane = 'street', W, base, live = null, run = inWorker ? g => slices(lane, g)
 /** Give the main thread a sliced runner: setRunner(g => promise). Workers share two lanes with all other workers. */
 export const setRunner = f => { run = f; if (W) W.run = f; };
 export async function init(url, lv) {
-  if (lv) { if (hooks.buildings && hooks.buildings !== patient) { layer = hooks.buildings; hooks.buildings = patient; } starting = !!(lv.start && layer && hooks.late); live = await new LiveSource(lv).init(); live.lazy = true; W = new WorldData({ tile: slowTile, run, keep: 16, solved: 4 }); /* a street corner where four tiles meet needs 16 and 4; a real tile holds 5 MB and more */ fell.clear(); resetRelief(); frame = [REV, lv.origin.join(), lv.tpl, lv.terrain === false ? 'flat' : ''].join('|'); if (lv.terrain === false) hooks.terrain = null; else await hooks.terrain?.init(lv.origin, live.big); return; }
+  if (lv) { if (hooks.buildings && hooks.buildings !== patient) { layer = hooks.buildings; hooks.buildings = patient; } starting = !!(lv.start && layer && hooks.late); live = await new LiveSource(lv).init(); live.lazy = true; W = new WorldData({ tile: slowTile, run, keep: 16, solved: 4 }); /* a street corner where four tiles meet needs 16 and 4; a real tile holds 5 MB and more */ fell.clear(); better.clear(); made.clear(); resetRelief(); frame = [REV, lv.origin.join(), lv.tpl, lv.terrain === false ? 'flat' : ''].join('|'); if (lv.terrain === false) hooks.terrain = null; else await hooks.terrain?.init(lv.origin, live.big); return; }
   live = null; hooks.terrain = null; setLook(null); base = url; if (url) setBase(url); W = new WorldData({ read: loadBin, run }); W.index = new Set((await loadJSON('tiles/index.json')).tiles); await W.init(); }
 // The building layer is large and can be slow. The first street is built from the plain map without asking for it (lv.start); go() then loads it,
 // and any later tile waits PATIENCE at most. Tiles built without it are remembered here and read again once the layer is in.
@@ -28,7 +28,6 @@ async function slowTile(x, y) { const held = starting, t = await live.tile(14, x
 const ask = (x, y) => { x = +x; y = +y; if (fell.get(x + '/' + y) !== 'hold') return; fell.set(x + '/' + y, 'wait'); return Promise.resolve(layer(x, y, 20000)).then(f => f ? fell.set(x + '/' + y, 'ready') : follow(x, y)).catch(() => fell.delete(x + '/' + y)); };
 /** The first street stands: load the building layer now, tiles nearest to x, y first, two at a time. */
 export async function go(x, y) { if (!starting) return; starting = false; const l = [...fell].filter(e => e[1] === 'hold').map(e => e[0].split('/').map(Number)).filter(a => Math.max(Math.abs(a[0] - x), Math.abs(a[1] - y)) < 1.6).sort((a, b) => Math.hypot(a[0] - x, a[1] - y) - Math.hypot(b[0] - x, b[1] - y)); (async () => { while (l.length) await Promise.all(l.splice(0, 2).map(([i, j]) => ask(i, j))); })(); }
-/** Is the better version of this tile, neighbours included, in? 1 yes, 0 not yet, -1 nothing to wait for */
 /** A garage or cottage that the laser scan makes much higher than it is wide, and than the map says, is a tree over its roof */
 const HOMES = /^(garage|shed|house|row|flats|apartments)$/;
 /** Known storeys tell it too: two of them do not reach thirteen metres. Then neither the scan nor the height on the map, which comes from a scan as well, is worth anything */
@@ -37,8 +36,11 @@ export function overgrown(q) {
   if (n && Math.min(q.h, q.shape?.h ?? 99) > most) { q.h = n * 3.3 + 1.2; return true; }
   return !!q.shape && (n ? q.shape.h > most + 2 : q.A < 75 && q.shape.h > 9 && q.shape.h > q.h * 1.5 && q.shape.h > Math.sqrt(q.A) * 1.9);
 }
-export const late = async (x, y) => { const s = around(x, y).map(k => fell.get(k)); return s.some(open) ? 0 : s.includes('ready') ? 1 : -1; };
-const renew = (x, y) => { const l = around(x, y); if (l.some(k => open(fell.get(k)))) return; for (const k of l) if (fell.get(k) === 'ready') { fell.delete(k); W.raw.delete(k); for (const n of around(...k.split('/').map(Number))) W.done.delete(n); } };
+// A block waits for the tiles it touches and for no others: the street one starts on must not wait for a district two kilometres away.
+const better = new Map(), made = new Map(); let turn = 0; /* when a tile got better, when a block was built here */ const touch = (cx, cy) => { const s = new Set(); for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) s.add((cx + a >> 3) + '/' + (cy + b >> 3)); return [...s]; };
+/** Is the better version of what this block touches in? 1 yes: build it again, 0 not yet, -1 nothing to wait for */
+export const late = async (cx, cy) => { const l = touch(cx, cy), s = l.map(k => fell.get(k)); return s.some(open) ? 0 : s.includes('ready') || l.some(k => better.get(k) > (made.get(cx + '/' + cy) ?? -1)) || !made.has(cx + '/' + cy) ? 1 : -1; };
+const renew = (cx, cy) => { const l = touch(cx, cy); if (l.some(k => open(fell.get(k)))) return; for (const k of l) if (fell.get(k) === 'ready') { fell.delete(k); better.set(k, ++turn); W.raw.delete(k); for (const n of around(...k.split('/').map(Number))) W.done.delete(n); } };
 const near = (a, b, m = 120) => a[0] < b[2] + m && a[2] > b[0] - m && a[1] < b[3] + m && a[3] > b[1] - m;
 /** known: { shapes, roofs, types: { [building id]: ... }, trees } measured for this cell (API.md, Real data), or nothing */
 export function cell(cx, cy, known, kind = 'street', have = null) { const p = queue.then(() => cellKept(cx, cy, known, kind, have)); queue = p.catch(() => {}); return p; }
@@ -58,11 +60,11 @@ async function cellKept(cx, cy, known, kind, have) {
 }
 let queue = Promise.resolve(); // one at a time: neighbouring cells share the tile's buildings, and each build writes its own measurements on them
 async function cellNow(cx, cy, known) {
-  if (!starting) for (const k of around(cx >> 3, cy >> 3)) ask(...k.split('/')); renew(cx >> 3, cy >> 3); const T = await W.tile(cx >> 3, cy >> 3), b = tileBox(17, cx, cy); if (hooks.terrain) await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]);
+  if (!starting) for (const k of touch(cx, cy)) ask(...k.split('/')); renew(cx, cy); made.set(cx + '/' + cy, turn); const T = await W.tile(cx >> 3, cy >> 3), b = tileBox(17, cx, cy); if (hooks.terrain) await hooks.terrain.load([b[0] - 700, b[1] - 700, b[2] + 700, b[3] + 700]);
   for (const t of T.around) if (t === T.tile || near(t.box, b)) await named(t, run);
   const shapes = unpack(known?.shapes);
   for (const t of T.around) for (const q of t.buildings) if (q.box[0] < b[2] && q.box[2] > b[0] && q.box[1] < b[3] && q.box[3] > b[1]) { q.shape = shapes?.[q.id] || undefined; if (overgrown(q)) q.shape = undefined; q.roof = known?.roofs?.[q.id] || 0; const u = known?.types?.[q.id]; if (u && !q.use0) q.use0 = q.use; if (q.use0) q.use = u ? { ...q.use0, ...u, source: 'data', why: 'measured' } : q.use0; } T.known = known;
-  const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, soft: around(cx >> 3, cy >> 3).some(k => fell.has(k)), ms: performance.now() - t0 };
+  const t0 = performance.now(), phys = await run(buildCellPhysG(cx, cy, T)), mesh = await run(buildCellMeshG(phys, T)); return { phys, mesh, soft: touch(cx, cy).some(k => fell.has(k)), ms: performance.now() - t0 };
 }
 const read = async (z, x, y) => { const k = `${z}/${x}/${y}`; if (!W.index.has(k)) return parseTile(null, x, y, z); try { return parseTile(await loadBin(`tiles/${k}.bin`), x, y, z); } catch { return parseTile(null, x, y, z); } };
 /** live only: one distant street-level tile (tall buildings first, then low ones as boxes), or the coarse ground out to the horizon */

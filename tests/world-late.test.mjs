@@ -12,10 +12,10 @@ test('a late building layer replaces the plain map', async () => {
   hooks.terrain = null; hooks.buildings = async (x, y) => { asked.push([x, y]); return inTime ? [] : null; }; hooks.late = () => inTime ? Promise.resolve(false) : gate;
   try {
     await jobs.init(null, { origin: [-87.65, 41.94], tpl: 'https://example.invalid/{z}/{x}/{y}', terrain: false });
-    const [e, n] = toLocal(-87.655, 41.945), [cx, cy] = cellAt(e, -n), a = await jobs.cell(cx, cy); assert.equal(a.soft, true); assert.equal(await jobs.late(cx >> 3, cy >> 3), 0); const n0 = asked.length;
+    const [e, n] = toLocal(-87.655, 41.945), [cx, cy] = cellAt(e, -n), a = await jobs.cell(cx, cy); assert.equal(a.soft, true); assert.equal(await jobs.late(cx, cy), 0); const n0 = asked.length;
     const again = await jobs.cell(cx, cy); assert.equal(asked.length, n0, 'nothing is read again while waiting'); assert.equal(again.soft, true);
-    inTime = true; open(true); await new Promise(r => setTimeout(r)); assert.equal(await jobs.late(cx >> 3, cy >> 3), 1);
-    const b = await jobs.cell(cx, cy); assert.equal(b.soft, false); assert.ok(asked.length > n0); assert.ok(b.phys.bh.length <= a.phys.bh.length); assert.equal(await jobs.late(cx >> 3, cy >> 3), -1);
+    inTime = true; open(true); await new Promise(r => setTimeout(r)); assert.equal(await jobs.late(cx, cy), 1);
+    const b = await jobs.cell(cx, cy); assert.equal(b.soft, false); assert.ok(asked.length > n0); assert.ok(b.phys.bh.length <= a.phys.bh.length); assert.equal(await jobs.late(cx, cy), -1);
   } finally { globalThis.fetch = get; Object.assign(hooks, was); }
 });
 test('the first street does not even ask the building layer; go() does', async () => {
@@ -24,11 +24,21 @@ test('the first street does not even ask the building layer; go() does', async (
   try {
     await jobs.init(null, { origin: [-87.65, 41.94], tpl: 'https://example.invalid/{z}/{x}/{y}', terrain: false, start: true });
     const [e, n] = toLocal(-87.655, 41.945), [cx, cy] = cellAt(e, -n), a = await jobs.cell(cx, cy); assert.equal(asked.length, 0); assert.equal(a.soft, true);
-    await jobs.go(cx / 8 - .5, cy / 8 - .5); for (let i = 0; i < 50 && await jobs.late(cx >> 3, cy >> 3) < 1; i++) await new Promise(r => setTimeout(r, 5)); assert.deepEqual(asked[0], [cx >> 3, cy >> 3], 'the tile of the player first'); assert.equal(await jobs.late(cx >> 3, cy >> 3), 1);
+    await jobs.go(cx / 8 - .5, cy / 8 - .5); for (let i = 0; i < 50 && await jobs.late(cx, cy) < 1; i++) await new Promise(r => setTimeout(r, 5)); assert.deepEqual(asked[0], [cx >> 3, cy >> 3], 'the tile of the player first'); assert.equal(await jobs.late(cx, cy), 1);
     const b = await jobs.cell(cx, cy); assert.equal(b.soft, false);
   } finally { globalThis.fetch = get; Object.assign(hooks, was); }
 });
 
+test('a block waits only for the tiles it touches, not for districts further on', async () => {
+  const get = globalThis.fetch, was = { ...hooks }; globalThis.fetch = async u => { const m = String(u).match(/(\d+)\/(\d+)\/(\d+)$/); return new Response(await tile(+m[1], +m[2], +m[3])); };
+  hooks.terrain = null; const [e, n] = toLocal(-87.655, 41.945), c = cellAt(e, -n), cx = (c[0] >> 3) * 8 + 4, cy = (c[1] >> 3) * 8 + 4, home = (x, y) => x === cx >> 3 && y === cy >> 3; let come = false;
+  hooks.buildings = async (x, y) => home(x, y) && come ? [] : null; hooks.late = (x, y) => home(x, y) ? come ? Promise.resolve(false) : new Promise(r => { const f = () => come ? r(true) : setTimeout(f, 5); f(); }) : new Promise(() => {}); // the others never come
+  try {
+    await jobs.init(null, { origin: [-87.65, 41.94], tpl: 'https://example.invalid/{z}/{x}/{y}', terrain: false });
+    const a = await jobs.cell(cx, cy); assert.equal(a.soft, true); assert.equal(await jobs.late(cx, cy), 0); come = true; await new Promise(r => setTimeout(r, 40)); assert.equal(await jobs.late(cx, cy), 1); const b = await jobs.cell(cx, cy); assert.equal(b.soft, false); assert.equal(await jobs.late(cx, cy), -1);
+    const edge = await jobs.cell(cx - 4, cy); assert.equal(edge.soft, true, 'a block on the border waits for the tile next door'); assert.equal(await jobs.late(cx - 4, cy), 0);
+  } finally { globalThis.fetch = get; Object.assign(hooks, was); }
+});
 test('what the map says about the use beats the guess from the size, and masonry is never blue', async () => {
   const { styleOf } = await import('../apps/city/world/buildings.js'), { setLook, look, D } = await import('../apps/city/world/worlddata.js'), { S } = await import('../apps/city/world/geo.js'), was = look();
   setLook({ climate: 2, wall: 'brick', region: 'midwest', na: true });
