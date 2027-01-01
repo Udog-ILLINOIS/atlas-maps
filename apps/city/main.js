@@ -29,7 +29,7 @@ import { fromLocal, toLocal, setOrigin } from '../../core/geo.js';
 import { openLive, LIVE_CREDIT } from '../../core/source.js';
 import { wardrobe } from './world/entities.js';
 import { Finder } from './live/find.js';
-import { parseAt, frameOf, mapHref, explain, pack, unpack, Drop, KeyCard, REFRAME } from './live/session.js';
+import { parseAt, frameOf, mapHref, explain, pack, unpack, Drop, REFRAME } from './live/session.js';
 
 const STEP = 1 / 60, MAX_STEPS = 6, T0 = performance.now();
 const ui = document.getElementById('ui'), canvas = document.getElementById('view');
@@ -145,7 +145,7 @@ function start(fresh) {
 function toTitle() { if (AT) return toMap(); save(); G.mode = 'title'; overlay(null); hud.el.hidden = true; touch.hide(true); input.enabled = false; input.unlock(); radio.play(false); phone.show(false); fade.style.opacity = 0; title.ready(); title.show(true); }
 
 // ------------------------------------------------------------------ free roam: anywhere on earth, on live tiles
-const lostBox = new Drop(ui), netBox = new Drop(ui), slowBox = new Drop(ui); for (const b of [lostBox, netBox, slowBox]) b.el.setAttribute('role', 'alert'); const keyBox = new KeyCard(ui, k => { setSetting('keyAsked', true); if (k) setSetting('photoKey', k); if (G.overlay === 'key') overlay(null); });
+const lostBox = new Drop(ui), netBox = new Drop(ui), slowBox = new Drop(ui); for (const b of [lostBox, netBox, slowBox]) b.el.setAttribute('role', 'alert');
 const drop = new Drop(ui), mapLink = document.getElementById('map-link');
 /** Credits for everything the picture is made of right now (live/credits.js). On the map, in the pause menu, and for a few seconds after arriving. */
 function credit() { const w = G.world, l = w && here(), m = w?.measured?.stats, q = w?.shapes?.stats, L = w && G.credits ? G.credits({ photos: m?.source, scans: q?.source, measured: q?.on, fronts: !!w.facades?.drawn, air: w.aerial?.stats.source, lon: l.lon, lat: l.lat }) : LIVE_CREDIT; return L.flatMap(([t, u], i) => [i ? ', ' : '', u ? h('a', { href: u, target: '_blank', rel: 'noopener' }, t) : t]); }
@@ -181,7 +181,7 @@ async function enter(at, own, heat = false) {
     let best = 0; const t1 = performance.now(), slow = setInterval(() => { if (id !== G.entering) return clearInterval(slow); if (w.stats.tileError) drop.progress(0, undefined, 'The street map is not answering. Trying again.'); else if (performance.now() - t1 > 12000) drop.progress(0, undefined, 'Still raising the buildings. This takes longer on slow graphics.'); }, 1000); await breathe(); build(id, p);
     try { await w.whenReady(p.x, p.z, NEAR, f => { if (f > best) best = f; drop.progress(0.4 + 0.6 * f); }); await warmed; } finally { clearInterval(slow); } if (id !== G.entering) return;
     await breathe(); G.sim.step(STEP, {}); G.view = interp.view(S(), 1); mark('ready'); await breathe(); w.options.cheap = false; await presented(id);
-    drop.show(false); input.enabled = true; input.edges.clear(); hud.el.hidden = false; touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true }); if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; } rig.release(); G.hold = false; G.acc = 0; w.facades?.setToken(settings.photoKey); /* only now: the first street comes first */ auto.hold(2); G.sim.setLoad?.(isAuto() ? loadOf(auto.level) : 1); if (before.trouble && !G.told) { G.told = 1; hud.toast('Last time the picture got stuck, so it starts simple and grows only while it runs well.', 6000); } if (w.facades && !settings.photoKey && !settings.keyAsked) setTimeout(() => { if (G.mode === 'play' && !G.overlay && !G.halt && !settings.photoKey) overlay('key'); }, 800); stats.boot.ready ??= Math.round(performance.now() - T0);
+    drop.show(false); input.enabled = true; input.edges.clear(); hud.el.hidden = false; touch.hide(false); hud.resize(); canvas.focus({ preventScroll: true }); if (touchy || settings.touch === 'on') { touch.enable(settings.touch !== 'off'); if (touch.on) input.device = 'touch'; } rig.release(); G.hold = false; G.acc = 0; w.facades?.setToken(settings.photoKey); /* only now: the first street comes first */ auto.hold(2); G.sim.setLoad?.(isAuto() ? loadOf(auto.level) : 1); if (before.trouble && !G.told) { G.told = 1; hud.toast('Last time the picture got stuck, so it starts simple and grows only while it runs well.', 6000); } if (w.facades && !settings.photoKey && !settings.keyAsked) { setSetting('keyAsked', true); hud.toast('For real windows and shopfronts, add a street photo key: pause menu, Display.', 6000); } /* said once; the game never waits for it */ stats.boot.ready ??= Math.round(performance.now() - T0);
   } catch (e) { ok = false; if (id !== G.entering) return; console.warn('free roam', e); G.mode = 'failed'; const [a, b] = explain(e); drop.fail(a, b, [e.code !== 'NO_ROADS' && !e.blocked && ['Try again', () => enter(at, own, heat)], G.prev && ['Back to where I was', () => { const q = G.prev; G.prev = null; enter(q, own, true); }], ['Back to map', backHref()]].filter(Boolean)); }
   return ok;
 }
@@ -225,7 +225,7 @@ function overlay(name) {
   panel.hide(); if (map.open) map.show(false); if (shop.open) shop.show(false); if (was === 'photo') photoUi.hidden = true;
   if (wheel.isOpen) wheel.close();
   if (name) { input.release(); input.unlock(); input.enabled = false; phone.show(false); } else { input.enabled = G.mode === 'play'; if (was && G.mode === 'play') { canvas.focus({ preventScroll: true }); if (input.device === 'keys' && was !== 'photo') input.lock(); } }
-  if (name === 'pause') { save(); panel.show(); } if (name === 'map') map.show(true); if (name === 'shop') shop.show(true); if (name === 'photo') photoUi.hidden = false; keyBox.show(name === 'key');
+  if (name === 'pause') { save(); panel.show(); } if (name === 'map') map.show(true); if (name === 'shop') shop.show(true); if (name === 'photo') photoUi.hidden = false;
   hud.el.classList.toggle('off', !!name); touch.hide(!!name || G.mode !== 'play'); audio.setDuck(name ? 0.15 : 1);
   if (name) audio.uiSound('ok'); else if (was) audio.uiSound('back');
 }

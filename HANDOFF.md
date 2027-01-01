@@ -20,4 +20,4 @@ Weak (new): windows read from photos about 87 % right, 60-70 % found, doors 6 of
 Weak (new): about 60 % of the cars in a lot are found; narrow bike-lane dividers are not built; a few cut windows in measured Chicago; a dark patch may stay in a park; blue-black cars look like shadow.
 Weak: walls without photos are guessed (side and back walls, any place without a key); some fronts keep trees, cars or a traffic light; Los Angeles photos are badly placed; Mapillary's terms do not mention games; the county photo states no licence; 2-star escape 11/17/12 of 20 (target 65 %); cars with drivers cannot be pushed (loop/push-occupied-cars.patch, but a truck then jumped 1.8 m).
 Open for user: approve removing 446 cached tiles (85 MB, data/cache, open data) from main and its history; build a key into the public site or not (it would be public).
-Next: user pastes the photo key, tries it on the Mac and sends the performance report (pause menu).
+Next: publish the no-key-card version (needs a yes); user may add the key in pause menu > Display, and send the performance report.
