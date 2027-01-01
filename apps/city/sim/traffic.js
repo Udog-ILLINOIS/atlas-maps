@@ -8,7 +8,7 @@ import { Lots } from './lots.js';
 const EDGE_WEIGHT = [6, 6, 5, 3.5, 2, 0.7, 0.05];
 const _p = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 }, _q = { seg: 0, px: 0, pz: 0, py: 0, ph: 0 }, _lead = { gap: 0, v: 0, npc: null }, _n = {};
 export const SPAWN_MAX = 270, DESPAWN = 330, HELD = 1e12;
-const PARK_TYPES = ['sedan', 'compact', 'suv', 'pickup', 'sports', 'sedan', 'compact', 'scooter', 'moto', 'van'], SIG = ['r', 'y', 'g'];
+const PARK_TYPES = ['sedan', 'compact', 'suv', 'pickup', 'sports', 'sedan', 'compact', 'scooter', 'moto', 'van'], KERB = ['sedan', 'suv', 'compact', 'suv', 'sedan', 'suv', 'compact', 'pickup', 'sedan', 'suv'], SIG = ['r', 'y', 'g'];
 
 const PUSH = { pushy: true, grip: 0.5 };
 export class Traffic {
@@ -262,15 +262,15 @@ export class Traffic {
     const L = this.parked, V = this.sim.vehicles; for (let i = L.length - 1; i >= 0; i--) { const v = L[i]; if (v._gone || v._mode !== PARKED) { L.splice(i, 1); continue; } if (dist(v.x, v.z, x, z) > 190) { this.spots.delete(v._spot); V.remove(v); L.splice(i, 1); } }
     if (L.length <= this.kerbCap() || this.sim.warp) return; let far = -1, fd = 60; for (let i = 0; i < L.length; i++) { const d = dist(L[i].x, L[i].z, x, z); if (d > fd && !this.sim.visible(L[i].x, L[i].z, d, 1e9)) { fd = d; far = i; } } if (far >= 0) { const v = L[far]; this.spots.delete(v._spot); V.remove(v); L.splice(far, 1); } // less load asked for: one at a time, out of sight
   }
-  kerbCap() { return Math.round((this.net.g.edgePark ? 60 : 34) * (0.4 + 0.6 * this.sim.load)); }
+  kerbCap() { return Math.round((this.net.g.edgePark ? (this.sim.solo ? 130 : 60) : 34) * (0.4 + 0.6 * this.sim.load)); }
   parkedCars(x, z, some) {
     const net = this.net, sim = this.sim, L = this.parked, V = sim.vehicles, E = this.edges, warp = sim.warp;
     const G = net.g.edgePark, CAP = this.kerbCap(); let made = 0; for (let k = 0; k < Math.min(E.length, some) && L.length < CAP; k++) {
-      const e = E[(this.kerbI = ((this.kerbI ?? 0) + 1) % E.length)], c = net.cls[e]; if ((c < 4 && !(G && G[e])) || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const strip = G ? G[e] : 0; if (G && !strip && net.g.edgeHalf[e] > 0 && c < 6) continue; /* measured, and no room to park */ const w = warp ? net.walk(e) : net._walk.get(e); if (!w || w.path.stale) continue; const p = w.path, n = Math.floor(p.len / 8);
+      const e = E[(this.kerbI = ((this.kerbI ?? 0) + 1) % E.length)], c = net.cls[e]; if ((c < 4 && !(G && G[e])) || net.g.edgeLen[e] < 40 || net.g.edgeLevel[e] !== 0) continue; const strip = G ? G[e] : 0; if (G && !strip && net.g.edgeHalf[e] > 0 && c < 6) continue; /* measured, and no room to park */ const w = warp ? net.walk(e) : net._walk.get(e); if (!w || w.path.stale) continue; const p = w.path, full = sim.solo && strip > 0, gap = full ? 6.6 : 8, n = Math.floor(p.len / gap); /* nothing moves but the player: kerbs as full as they are in life, four places in five */
       for (let j = 1; j < n && L.length < CAP; j++) {
-        const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > (strip ? 48 : 13) || this.spots.has(key)) continue; _p.seg = 0; p.at(j * 8, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
-        const inn = strip ? 1.5 + strip / 2 : 0.75, X = _p.px - Math.cos(_p.ph) * inn * net.sd, Z = _p.pz - Math.sin(_p.ph) * inn * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < 6.5) ok = false; if (!ok) continue;
-        const v = V.create(PARK_TYPES[(h >>> 8) % 10], X, Z, _p.ph, this.sim.env.floor(X, Z, _p.py + 0.7)); v._mode = PARKED; v._sleep = 99; v._spot = key; v._stay = true; this.spots.add(key); L.push(v); if (++made > (warp ? 99 : 3)) return;
+        const key = e * 64 + (j & 63); let h = Math.imul(key ^ 0x9e37, 0x45d9f3b) >>> 0; h = (h ^ (h >>> 15)) >>> 0; if (h % 100 > (full ? 79 : strip ? 48 : 13) || this.spots.has(key)) continue; _p.seg = 0; p.at(j * gap, _p); const d = dist(_p.px, _p.pz, x, z); if (d > 170 || d < (warp ? 6 : 50) || (!warp && sim.visible(_p.px, _p.pz, d, 130))) continue;
+        const inn = strip ? 1.5 + strip / 2 : 0.75, X = _p.px - Math.cos(_p.ph) * inn * net.sd, Z = _p.pz - Math.sin(_p.ph) * inn * net.sd; let ok = !sim.env.inside(X, Z) && !sim.env.isWater(X, Z); for (const o of V.list) if (ok && dist(o.x, o.z, X, Z) < (full ? 5.9 : 6.5)) ok = false; if (!ok) continue;
+        const v = V.create((full ? KERB : PARK_TYPES)[(h >>> 8) % 10], X, Z, _p.ph, this.sim.env.floor(X, Z, _p.py + 0.7)); v._mode = PARKED; v._sleep = 99; v._spot = key; v._stay = true; this.spots.add(key); L.push(v); if (++made > (warp ? 99 : 3)) return;
       }
     }
   }

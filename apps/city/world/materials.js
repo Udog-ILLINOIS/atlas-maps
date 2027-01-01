@@ -49,7 +49,7 @@ vec3 asphalt(vec2 p,float d,out float rough){ rough=.86; vec4 a=nz(p*.011);
 #ifdef LITE
   float g=.092+.05*(a.r-.5)+.03*(a.a-.5);
 #else
-  vec4 b=nz(p*.067); float g=.092+.05*(a.r-.5)+.03*(b.a-.5); if(d<70.) g*=mix(.80+.40*nz(p*1.7).g,1.,smoothstep(50.,70.,d)); if(d<45.&&a.a>.52){ float cr=smoothstep(.085,.0,nz(p*.052+a.rg*.03).b)*smoothstep(.52,.72,a.a)*smoothstep(45.,30.,d); g*=1.-.38*cr; }
+  vec4 b=nz(p*.067); float g=.092+.05*(a.r-.5)+.03*(b.a-.5); if(d<70.) g*=mix(.80+.40*nz(p*1.7).g,1.,smoothstep(50.,70.,d)); if(d<45.&&a.a>.52){ vec2 w=(nz(p*.31).rg-.5)*.022; float cr=smoothstep(.030,.0,nz(p*.071+a.rg*.03+w).b)*smoothstep(.56,.74,a.a)*smoothstep(.38,.56,nz(p*.13+.4).r)*smoothstep(45.,25.,d); g*=1.-.34*cr; }
 #endif
   return vec3(g,g*.985,g*.96); }
 vec3 sand(vec2 p){ vec4 a=nz(p*.03),b=nz(p*.23),c=nz(p*1.3); return mix(vec3(.78,.69,.53),vec3(.66,.565,.42),a.r)*(.84+.14*b.a+.16*c.g); }

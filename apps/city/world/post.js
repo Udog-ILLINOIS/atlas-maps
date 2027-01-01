@@ -31,7 +31,7 @@ void main(){vec2 v=u;vec3 c=samp(v);
  else if(sharp>0.){ vec3 lo=min(c,min(min(a,d),min(e,f))),hi=max(c,max(max(a,d),max(e,f))); c=clamp(c+(c*4.-a-d-e-f)*sharp,lo,hi); }
  if(aoOn>0.){ float k=texture(ao,v).r; c*=mix(1.,k,aoOn*smoothstep(6.,1.2,dot(c,vec3(.3,.6,.1))*ex)); } c=c*ex+texture(b,v).rgb*bl; vec2 q=u-.5;q.x*=rs.x/rs.y*.8;c*=1.-.42*smoothstep(.25,1.05,length(q)); 
  c=aces(c*1.02); float l=dot(c,vec3(.25,.6,.15)); 
- vec3 sh=mix(mix(vec3(.985,1.,1.02),vec3(.94,.98,1.10),dusk),vec3(.93,.97,1.12),night),hl=mix(vec3(1.02,1.,.975),mix(vec3(1.05,.995,.93),vec3(1.03,.99,1.0),night),max(dusk,night)); c*=mix(sh,hl,smoothstep(.05,.75,l)); c=mix(vec3(dot(c,vec3(.25,.6,.15))),c,1.10); c=c+(c*c*(3.-2.*c)-c)*.10;
+ vec3 sh=mix(mix(vec3(.95,1.,1.05),vec3(.94,.98,1.10),dusk),vec3(.93,.97,1.12),night),hl=mix(vec3(1.045,1.,.94),mix(vec3(1.05,.995,.93),vec3(1.03,.99,1.0),night),max(dusk,night)); c*=mix(sh,hl,smoothstep(.05,.75,l)); c=mix(vec3(dot(c,vec3(.25,.6,.15))),c,1.06); c=c+(c*c*(3.-2.*c)-c)*.16;
  c=srgb(clamp(c,0.,1.)); c+=(n21(gl_FragCoord.xy+fract(tm)*97.)-.5)*(.012+.010*night); o=vec4(c,1.);}`, { b: { value: null }, ao: { value: null }, aoOn: { value: 0 }, ex: U.uExposure, bl: { value: .5 }, night: U.uNight, dusk: { value: 0 }, tm: U.uTime, rain: U.uRain, rs: U.uRes, sharp: { value: 0 }, aa: { value: 1 } });
     this.w = this.h = 0; this.fmt = small(r) ? { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat } : { type: THREE.HalfFloatType, format: THREE.RGBAFormat };
   }

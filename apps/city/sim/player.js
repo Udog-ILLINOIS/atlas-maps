@@ -102,12 +102,12 @@ export class Player {
   }
 
   // ---- vehicles ---------------------------------------------------------------------------------
-  nearestCar(p, r = 3.4) {
+  nearestCar(p, r = 3.4, only = null) {
     const H = this.sim.vehicles.hash, c = H.query(p.x, p.z, r + 7); let b = null, bd = 1e9;
-    for (let i = 0; i < c; i++) { const v = H.out[i]; if (v.wreck || v.driver === 'player' || v._sunk || Math.abs(v.y - p.y) > (v._t.boat ? 4 : 2.5) || Math.abs(v.speed) > 7) continue; const sh = Math.sin(v.heading), ch = Math.cos(v.heading), dx = p.x - v.x, dz = p.z - v.z, d = Math.hypot(Math.max(0, Math.abs(dx * sh - dz * ch) - v._t.length / 2), Math.max(0, Math.abs(dx * ch + dz * sh) - v._t.width / 2)) - (v._target ? 1.5 : 0); if (d < r && d < bd) { bd = d; b = v; } } return b;
+    for (let i = 0; i < c; i++) { const v = H.out[i]; if (only && v !== only || v.wreck || v.driver === 'player' || v._sunk || Math.abs(v.y - p.y) > (v._t.boat ? 4 : 2.5) || Math.abs(v.speed) > 7) continue; const sh = Math.sin(v.heading), ch = Math.cos(v.heading), dx = p.x - v.x, dz = p.z - v.z, d = Math.hypot(Math.max(0, Math.abs(dx * sh - dz * ch) - v._t.length / 2), Math.max(0, Math.abs(dx * ch + dz * sh) - v._t.width / 2)) - (v._target ? 1.5 : 0); if (d < r && d < bd) { bd = d; b = v; } } return b;
   }
   tryEnter(p) {
-    const v = this.nearestCar(p); if (!v || this.sim.solo && v !== this.sim.lastCar) return false; /* alone in the city: your own car */ const j = v.driver === 'npc' || v.driver === 'cop'; if (v._npc) { this.sim.traffic.knock(v); v._npc.stun = 3; } if (!j) v._stay = true;
+    const own = this.sim.solo ? this.sim.lastCar : null; if (this.sim.solo && !own) return false; const v = this.nearestCar(p, 3.4, own); if (!v) return false; /* alone in the city: your own car, also when a parked one is nearer */ const j = v.driver === 'npc' || v.driver === 'cop'; if (v._npc) { this.sim.traffic.knock(v); v._npc.stun = 3; } if (!j) v._stay = true;
     const lock = !j && this.locked(v), T = j ? 1.0 : lock ? 1.5 + (hash32(v.id * 13) % 1000) / 1000 : 0.55; p._enter = { v, t: T, T, j, lock, x: p.x, z: p.z, out: false }; p.anim = 'enter'; p.crouch = p.aiming = false; return true;
   }
   entering(p, dt, inp) {
@@ -120,7 +120,7 @@ export class Player {
   }
   exit(p, thrown = false) {
     const sim = this.sim, v = sim.playerVehicle; if (!v) return; const sp = Math.abs(v.speed), sh = Math.sin(v.heading), ch = Math.cos(v.heading), L = v._t.width / 2 + 0.55; let x = v.x - ch * L, z = v.z - sh * L; if (sim.env.inside(x, z)) { x = v.x + ch * L; z = v.z + sh * L; if (sim.env.inside(x, z)) { x = v.x - sh * (v._t.length / 2 + 0.6); z = v.z + ch * (v._t.length / 2 + 0.6); } }
-    p.x = x; p.z = z; p.y = v.y; p.vx = v.vx * 0.6; p.vz = v.vz * 0.6; p.vehicle = null; p.mode = 'foot'; p._air = !!v._t.boat; p.vy = 0; p._cx = 1e9; if (v.driver === 'player') v.driver = null; v.occupants = 0; v._thr = v._str = 0; v._hb = false; v._brk = sp < 4 ? 1 : 0; v._stay = true; v._left = sim.t; sim.playerVehicle = null; sim.emit('exitCar', { vehicle: v.id }); if (sp > 8 && !thrown) { p._air = true; p.vy = 1.5; this.hurt((sp - 8) * 4, null); } sim.police.look();
+    p.x = x; p.z = z; p.y = v.y; p.vx = v.vx * 0.6; p.vz = v.vz * 0.6; p.vehicle = null; p.mode = 'foot'; p._air = !!v._t.boat; p.vy = 0; p._cx = 1e9; if (v.driver === 'player') v.driver = null; v.occupants = 0; v._thr = v._str = 0; v._hb = false; v._brk = sp < 4 ? 1 : sim.solo ? .4 : 0; /* alone, the one car there is does not roll out of sight */ v._stay = true; v._left = sim.t; sim.playerVehicle = null; sim.emit('exitCar', { vehicle: v.id }); if (sp > 8 && !thrown) { p._air = true; p.vy = 1.5; this.hurt((sp - 8) * 4, null); } sim.police.look();
   }
   drive(p, inp, dt) {
     const sim = this.sim, v = sim.playerVehicle, st = sim.state.stats; if (!v || v._gone) { p.vehicle = null; p.mode = 'foot'; return; }
