@@ -92,7 +92,7 @@ function wing(q, T) {
 }
 /** A detached American house has a pitched roof unless something says otherwise; adobe country is flat. The height on the map is that of its ridge */
 export function gabled(q, lk) {
-  const f = q.fac?.id ?? q.id; if (!lk?.na || lk.miami || q.use?.type !== 'house' || q.shape || q.mh > 1 || q.h > 11 || q.A > 420 || q.A < 42 || q.rings.length > 1 || q.o?.rec?.pitched !== undefined || q.o?.roof?.shape === 'flat') return false;
+  const f = q.fac?.id ?? q.id; const t = q.use?.type; if (!lk?.na || lk.miami || !(t === 'house' || t === 'row' && q.A > 110 && q.h < 8.6 && lk.home !== 'northeast' /* a pair of houses, not a terrace */) || q.shape || q.mh > 1 || q.h > 11 || q.A > 420 || q.A < 42 || q.rings.length > 1 || q.o?.rec?.pitched !== undefined || q.o?.roof?.shape === 'flat') return false;
   return hash1(f * 7 + 5) < (lk.adobe ? .25 : .95);
 }
 /** A sparse scan makes a flat box, or steps and towers out of the crowns above, of a small house: where it found no slope the roof is built by the rule */
