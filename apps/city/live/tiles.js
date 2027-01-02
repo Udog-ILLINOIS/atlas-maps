@@ -96,7 +96,10 @@ export function dry(c, waters, E) {
     let n = 0; for (let k = 0; k < 256 && n < 2; k++) { const x = u0 + ((k * .618034 + .31) % 1) * (u1 - u0), y = v0 + (k + .5) / 256 * (v1 - v0); if (inC(x, y) && inW(x, y)) n++; } if (n > 1) over.push(w);
   }
   if (!over.length) return [c]; const P = 300, x0 = Math.max(0, b[0] - P), y0 = Math.max(0, b[1] - P), x1 = Math.min(E, b[2] + P), y1 = Math.min(E, b[3] + P), W = [[[-P, -P, E + P, -P, E + P, E + P, -P, E + P], c[0]], ...c.slice(1).map(h => [h]), ...over], inside = (o, x, y) => o.some(p => p(x, y));
-  const L = complement(W, E), tL = L.map(tester), tO = over.map(w => testerOf(w).in); let bad = 0; for (let k = 0; k < 400; k++) { const x = x0 + ((k * .618034 + .17) % 1) * (x1 - x0), y = y0 + (k + .5) / 400 * (y1 - y0); if (inside(tL, x, y) !== (inC(x, y) && !inside(tO, x, y))) bad++; } return bad > 1 ? complementAny(W, E) : L;
+  const L = complement(W, E), tL = L.map(tester), tO = over.map(w => testerOf(w).in); let bad = 0; for (let k = 0; k < 400; k++) { const x = x0 + ((k * .618034 + .17) % 1) * (x1 - x0), y = y0 + (k + .5) / 400 * (y1 - y0); if (inside(tL, x, y) !== (inC(x, y) && !inside(tO, x, y))) bad++; }
+  const size = P => P.reduce((a, [o, ...h]) => a + h.reduce((q, r) => q - Math.abs(ringArea(r)), Math.abs(ringArea(o))), 0), most = size([c]) * 1.05 + 50; let out = bad > 1 ? complementAny(W, E) : L;
+  if (size(out) <= most) return out; /* nothing left (a pond mapped twice) turns the sum inside out: the whole tile. What is left is never more than there was */
+  let left = 0, all = 0; for (let k = 0; k < 600; k++) { const x = b[0] + ((k * .618034 + .17) % 1) * (b[2] - b[0]), y = b[1] + (k + .5) / 600 * (b[3] - b[1]); if (inC(x, y)) { all++; if (!inside(tO, x, y)) left++; } } return left < all * .1 ? [] : [c];
 }
 const rings = geom => { const out = []; for (const g of geom) { if (g.length < 6) continue; const r = Array.from(g), a = ringArea(r); if (!a) continue; if (a > 0 || !out.length) out.push([a > 0 ? r : r.reverse()]); else out[out.length - 1].push(r); } return out; };
 
