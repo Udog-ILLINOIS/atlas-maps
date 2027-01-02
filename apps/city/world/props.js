@@ -115,7 +115,7 @@ void main(){
   float sw=max(aN.w,0.); if(sw>0.){ float g=length(uWind); vec2 wd=uWind/max(g,.01); float ph=iA.x*.11+iA.z*.13; float gu=sin(uTime*1.1+ph)*.5+sin(uTime*2.3+ph*1.7)*.25+.55; float b=sw*sw*g*gu*.16*(1.+p.y*.10); w.xz+=wd*b; int f=int(aC.a+.5); if(f==3||f==4){ float fl=sin(uTime*(3.2+g*2.)+position.x*3.+position.z*4.+ph*5.)*.045*g*sw; w.y+=fl; w.x+=fl*.6; } }
   vP=w; vUV=aUV; vFl=int(aC.a+.5); gl_Position=projectionMatrix*viewMatrix*vec4(w,1.);
 #ifndef SHADOW
-  vN=m; vC=aC.rgb/255.; vSt=iB.w; vSd=iB.y; if(vFl==1||vFl==12){ const vec3 T[8]=vec3[8](${TINTS.map(h => `vec3(${[16, 8, 0].map(b => ((h >> b & 255) / 255).toFixed(3))})`).join(',')}); int ti=int(floor(iB.y*7.99)); float mu=.82; if(vFl==12){ int L=int(255.5-aC.r); ti=(ti+L*3+int(iA.x*.07+iA.z*.31*float(L)))&7; mu=.55; } vC=mix(vec3(.6),T[ti],vFl==12?.75:1.)*mu; } vC*=vC; if(vFl==3||vFl==4){ vC*=.78+.35*fract(iB.y*13.7); vC=mix(vec3(dot(vC,vec3(.3,.6,.1))),vC,.80)*vec3(1.04,.95,.95); }
+  vN=m; vC=aC.rgb/255.; vSt=iB.w; vSd=iB.y; if(vFl==1||vFl==12){ const vec3 T[8]=vec3[8](${TINTS.map(h => `vec3(${[16, 8, 0].map(b => ((h >> b & 255) / 255).toFixed(3))})`).join(',')}); int ti=int(floor(iB.y*7.99)); float mu=.82; if(vFl==12){ int L=int(255.5-aC.r); ti=(ti+L*3+int(iA.x*.07+iA.z*.31*float(L)))&7; mu=.55; } vC=mix(vec3(.6),T[ti],vFl==12?.75:1.)*mu; } vC*=vC; if(vFl==3||vFl==4){ vC*=.78+.35*fract(iB.y*13.7); vC=mix(vec3(dot(vC,vec3(.3,.6,.1))),vC,.55)*vec3(1.72,1.70,1.66); /* crowns beside the street in photos are half as light as it, and greyer than they seem: tools/compare/tone.mjs */ }
 #endif
 }`;
 const CUT = /* glsl */`

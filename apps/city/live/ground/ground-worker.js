@@ -19,7 +19,7 @@ async function load(gx, gy, W, H) {
   for (let x = gx >> 10; x <= gx + W - 1 >> 10; x++) for (let y = gy >> 10; y <= gy + H - 1 >> 10; y++) ts.push(vec(x, y)); await Promise.all(js); const L = await Promise.all(ts), px = (x, y) => photo.get(key(x, y)) || null; return { px, tiles: L };
 }
 /** Trees measured by laser wait for the photo of their cell, which tells plants from awnings and wires; without a photo here they pass as they are. */
-async function sift(i, j) { const k = key(i, j), t = scan.get(k); if (!t || t === 1) return; scan.set(k, 1); let r = t; if (K) try { const l = await load(i * N - 16, j * N - 16, N + 32, N + 32); r = await heavy('detail', () => greenOnly(t, l.px, K)); } catch { /* as they are */ } postMessage({ cell: [i, j], patch: { trees: r } }, [r.buffer]); }
+async function sift(i, j) { const k = key(i, j), t = scan.get(k); if (!t || t === 1) return; scan.set(k, 1); let r = t; if (K) try { const l = await load(i * N - 16, j * N - 16, N + 32, N + 32); r = await heavy('detail', () => greenOnly(t, l.px, K)); stats.scanned = (stats.scanned || 0) + t.length / 5; stats.green = (stats.green || 0) + r.length / 5; } catch { /* as they are */ } postMessage({ cell: [i, j], patch: { trees: r } }, [r.buffer]); }
 /** The distance: 768 x 768 pixels over some 20 km, once, and again after 6 km of driving. */
 let wideAt = null; async function wide() {
   if (!K || wideAt && Math.hypot(focus.x - wideAt.x, focus.z - wideAt.z) < 6000) return; wideAt = { x: focus.x, z: focus.z }; const z = 12, [lon, lat] = fromLocal(focus.x, -focus.z), w = lonLatToWorld(lon, lat), n = 3, x0 = Math.floor(w[0] * 2 ** z - 1), y0 = Math.floor(w[1] * 2 ** z - 1), t = await P.wide(z, x0, y0, n); if (!t) return;

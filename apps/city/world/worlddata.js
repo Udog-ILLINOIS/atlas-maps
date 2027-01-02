@@ -3,6 +3,7 @@
 // Coordinates: x east, z south (= -north), y up, metres from the world origin.
 import { decodeTile } from '../../../core/mvt.js';
 import { hooks } from '../live/hooks.js';
+import { findFences } from './fences.js';
 import { tileToLocal, lonLatToWorld, fromLocal, tileBounds, toLocal } from '../../../core/geo.js';
 
 export const WATER_Y = -1.3, KERB = 0.13, TZ = 14, CZ = 17, DIV = 8, HF_N = 48;
@@ -344,6 +345,7 @@ export function* buildCellPhysG(cx, cy, T) {
   yield; for (const t of T.around) for (const b of t.buildings) if (hit(b.box, box, 0)) { const f = footOf(b), low = m => (m || 0) + f - (m ? 0 : b.sunk || 0); const cs = b.hull || b.shape?.colliders; if (cs) for (const c of cs) addPoly(c.ring, c.h + f, low(c.mh), 0); else addPoly(b.rings[0], b.h + f, low(b.mh), 0); }
   // parapets on elevated roads, as thin quads (same intervals as the mesh)
   yield; for (const q of T.parapets) if (hit([Math.min(q[0], q[3]), Math.min(q[2], q[5]), Math.max(q[0], q[3]), Math.max(q[2], q[5])], box, 1)) { const dx = q[3] - q[0], dz = q[5] - q[2], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .15, nz = dx / l * .15, ga = deckLift(T, q[0], q[1], q[2]), gb = deckLift(T, q[3], q[4], q[5]), lo = Math.min(q[1] + ga, q[4] + gb), hi = Math.max(q[1] + ga, q[4] + gb); addPoly([q[0] - nx, q[2] - nz, q[3] - nx, q[5] - nz, q[3] + nx, q[5] + nz, q[0] + nx, q[2] + nz], hi + 1, lo - .6, 1); }
+  for (const q of T.fences || []) if (hit([Math.min(q[0], q[2]), Math.min(q[1], q[3]), Math.max(q[0], q[2]), Math.max(q[1], q[3])], box, 1)) { const dx = q[2] - q[0], dz = q[3] - q[1], l = Math.hypot(dx, dz) || 1, nx = -dz / l * .12, nz = dx / l * .12, ya = surf(q[0], q[1]), yb = surf(q[2], q[3]); addPoly([q[0] - nx, q[1] - nz, q[2] - nx, q[3] - nz, q[2] + nx, q[3] + nz, q[0] + nx, q[1] + nz], Math.max(ya, yb) + q[4], Math.min(ya, yb) - .3, 1); }
   const land = [], wat = [], wl = [], piers = [], put = (dst, rings) => { const c = clipPoly(rings, [box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1]); if (c) dst.push(c.map(r => Float32Array.from(r))); };
   yield; for (const t of T.around) { yield; if (!hit(t.box, box, 2)) continue; for (const p of t.earth) if (hit(p.box, box)) put(land, p.rings); for (const p of t.water) if (p.kind !== 'ocean' && hit(p.box, box)) { const n = wat.length; put(wat, p.rings); if (wat.length > n) wl.push(pondOf(p)); } for (const p of t.landuse) if (p.kind === 'pier' && hit(p.box, box)) put(piers, p.rings); }
   const hf = yield* beachFieldG(box, T);
@@ -481,7 +483,7 @@ export class WorldData {
     const k = tx + '/' + ty; let p = this.done.get(k); if (p) { this.done.delete(k); this.done.set(k, p); return p; }
     p = (async () => {
       const js = []; for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) js.push(this.rawTile(tx + i, ty + j)); const around = await Promise.all(js), T = { tx, ty, box: around[4].box, tile: around[4], around }; if (hooks.terrain) { const a = around[0].box, b = around[8].box; await hooks.terrain.load([a[0], a[1], b[2], b[3]]); }
-      T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); if (T.tile.live) T.signals = guessSignals(T.solved); T.parapets = await this.run(buildParapetsG(T.solved)); return T;
+      T.solved = await this.run(solveRoadsG(around[4], around)); T.walks = await this.run(buildWalksG(T.solved)); if (T.tile.live) T.signals = guessSignals(T.solved); T.parapets = await this.run(buildParapetsG(T.solved)); T.fences = await this.run(findFences(T, { hash1, segDist, offsetLine, walkWidth, district, D, look })); return T;
     })();
     p.catch(() => this.done.delete(k)); this.done.set(k, p); if (this.done.size > this.solved) this.done.delete(this.done.keys().next().value); return p;
   }
@@ -498,6 +500,18 @@ export class WorldData {
 export async function loadWorldData({ x = 0, z = 0, r = 800, read } = {}) { const w = new WorldData({ read }); await w.init(); await w.ensure(x, z, r); return w; }
 
 /** Edges of elevated roads that need a parapet: [x0,y0,z0,x1,y1,z1,onBridge]. */
+/** Paved shoulders of a motorway, metres: on the outside, beside the median */
+export const SHOULDER = [3, 1.4];
+/** Concrete barriers of a motorway at street level: between its two carriageways where the gap is narrow, and on the outside where another street runs close by. Ramps keep their opening */
+function* motorwayWallsG(solved, out) {
+  const big = r => r.kind === 'motorway' && r.oneway && !r.link, from = (x, z, r, list) => { let b = 1e9, o = null, side = 0; for (const q of list) { if (q === r || q.lev || q.link || q.kind === 'service' || q.kind === 'track') continue; for (let k = 0; k + 3 < q.pts.length; k += 2) { const d = segDist(x, z, q.pts[k], q.pts[k + 1], q.pts[k + 2], q.pts[k + 3]) - q.w / 2; if (d < b) { b = d; o = q; side = k; } } } return [b, o, side]; };
+  yield; for (const r of solved.roads) { yield; if (!big(r) || r.lev) continue;
+    for (const s of [-1, 1]) { const inner = s * r.oneway < 0, sh = SHOULDER[+inner], P = offsetLine(r.pts, s * (r.w / 2 + sh / 2 - .1)); for (let i = 0; i + 3 < P.length; i += 2) if (Math.abs(r.y[i / 2]) < .35 && Math.abs(r.y[i / 2 + 1]) < .35) solved.patch?.push(P[i], P[i + 1], P[i + 2], P[i + 3], sh / 2 + .1); const e = offsetLine(r.pts, s * (r.w / 2 + sh + .3)); // what lies left of the traffic is the other carriageway
+      for (let i = 0; i + 3 < e.length; i += 2) { if (Math.abs(r.y[i / 2]) > .35 || Math.abs(r.y[i / 2 + 1]) > .35) continue; const dx = e[i + 2] - e[i], dz = e[i + 3] - e[i + 1], l = Math.hypot(dx, dz), n = Math.max(1, Math.round(l / 12)); if (l < .5) continue; const nx = -dz / l * s, nz = dx / l * s;
+        for (let k = 0; k < n; k++) { const ax = e[i] + dx * k / n, az = e[i + 1] + dz * k / n, bx = e[i] + dx * (k + 1) / n, bz = e[i + 1] + dz * (k + 1) / n, mx = (ax + bx) / 2, mz = (az + bz) / 2, near = solved.near(mx, mz), [gap, o, q] = from(mx, mz, r, near); if (!o || gap > (inner ? 24 : 16)) continue;
+          const back = o.kind === 'motorway' && o.oneway && ((o.pts[q + 2] - o.pts[q]) * dx + (o.pts[q + 3] - o.pts[q + 1]) * dz) * o.oneway * r.oneway < 0; if (inner !== back || back && gap < 4 && o.id < r.id) continue; /* a narrow gap holds one barrier, not two */ const m = back && gap < 4 ? Math.max(-sh, gap / 2 - .25) : 0;
+          for (const [t0, t1] of outside(ax + nx * m, az + nz * m, bx + nx * m, bz + nz * m, 0, near, r, back && gap < 4 ? -.2 : .5)) out.push([ax + nx * m + (bx - ax) * t0, 0, az + nz * m + (bz - az) * t0, ax + nx * m + (bx - ax) * t1, 0, az + nz * m + (bz - az) * t1, 0]); } } } }
+}
 export function* buildParapetsG(solved) {
   const out = [];
   yield; for (const r of solved.roads) { yield;
@@ -510,6 +524,6 @@ export function* buildParapetsG(solved) {
       }
     }
   }
-  return out;
+  yield* motorwayWallsG(solved, out); return out;
 }
 export const buildParapets = (...a) => drain(buildParapetsG(...a));

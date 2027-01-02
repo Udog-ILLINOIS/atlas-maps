@@ -35,7 +35,7 @@ vec3 finish(vec3 c,vec3 d){ // moonlit night floor, city glow, overcast
   float l=dot(c,vec3(.25,.55,.2)); vec3 g=vec3(.82,.92,1.04)*l*(.42+.35*h)*1.05; return mix(c,g,uOvercast*.92)*(1.-.35*uOvercast)+uFlash*vec3(.25,.3,.45);
 }`;
 export const WEATHER = {
-  clear: { cover: .22, over: 0, rain: 0, wet: 0, fog: 1, wind: .6 }, cloudy: { cover: .72, over: .45, rain: 0, wet: 0, fog: 1.5, wind: 1 },
+  clear: { cover: .13, over: 0, rain: 0, wet: 0, fog: 1, wind: .6 }, cloudy: { cover: .72, over: .45, rain: 0, wet: 0, fog: 1.5, wind: 1 },
   rain: { cover: 1, over: .85, rain: .65, wet: 1, fog: 4.2, wind: 1.5 }, storm: { cover: 1, over: 1, rain: 1, wet: 1, fog: 6, wind: 3 }, fog: { cover: .8, over: .75, rain: 0, wet: .25, fog: 14, wind: .3 },
 };
 export class Sky {
@@ -82,6 +82,7 @@ void main(){
   }
   c+=disc*sc*26.*(1.-uOvercast); c=c*T+cc; c+=sc*(.05*pow(max(sd,0.),180.)+.10*pow(max(sd,0.),1800.))*up*(.3+.7*T)*(1.-uOvercast);
   if(d.y<0.){ c=mix(c,uAmbGnd*.6,smoothstep(0.,-.1,d.y)*.4); }
+  c*=mix(vec3(1.),vec3(1.42,1.55,1.55),day*(1.-uOvercast)); // three times as light as the street, as a camera sees it (tools/compare/tone.mjs)
   put(c+(ign(gl_FragCoord.xy+7.)-.5)*.0015,1.);
 }`, { depthWrite: false, uniforms: { uInv: this.inv, uCl0: this.cl0, uCl1: this.cl1, uClK: this.clk } });
     this.mesh = new THREE.Mesh(tri, this.mat); this.mesh.frustumCulled = false; this.mesh.renderOrder = 50; scene.add(this.mesh);

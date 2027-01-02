@@ -145,6 +145,8 @@ vec3 shade(vec3 P){
     bool turf=m==8||m==9||m==12||m==23; if(m==8&&vK.x>.97) grn=max(grn,1.-smoothstep(.20,.30,lk)); /* the yard before a house: dark in the photo is lawn in the shade of house and tree, only what is bright is paved */  k=mix(k,gr/gl/.165*clamp(lk,.09,.24),(turf?.35:.6)*grn); /* haze takes the green out of a photo: its light and dark stay, the hue is that of grass */ k*=turf?.93+.14*nz(p*2.3).g:mix(clamp(pg,.6,1.4),clamp(gl,.45,1.7),grn);
     float pw=fwidth(pl)+.02,pt=smoothstep(.5-pw,.5+pw,pl); k=mix(k,vec3(.70)*(.88+.18*nz(p*1.1).r),pt*.88);
     c=mix(c,k,A.a*smoothstep(420.,330.,d)); } }
+  // as light next to the street as it is in street photos (tools/compare/tone.mjs: median of 75-130 photos): paving, yards and lawns were twice too bright
+  if(m!=2&&m!=15&&m!=16&&m!=21&&m!=24&&m!=4&&m!=25&&m!=6&&m!=19&&m!=17&&m!=20){ float l0=dot(c,vec3(.3,.6,.1)); c*=mix(.86,.60,smoothstep(.10,.30,l0)); if(m==0||m==7||m==8||m==9) c*=vec3(1.,1.,.86); }
   float sh=dot(N,uSunDir)>0.?shadow(P,N)*cloudShade(P):0.;
   if(wetK>.01){ c*=mix(1.,.50,wetK*step(.5,N.y)); rough=mix(rough,.34,wetK); }
   vec3 k=lit(c,N,P,rough,spec,ao,sh)+em;
@@ -174,7 +176,7 @@ export const groundMaterial = (defines, far) => material('ground', GROUND_VS, GR
 const BUILD_VS = /* glsl */`
 invariant gl_Position; in vec3 position; in vec2 aUV; in vec4 aN,aB,aC; in vec2 aCen; uniform float uFar; // aCen: middle of the building, far copies only
 out vec3 vP; out vec3 vN; out vec2 vUV; out vec3 vC; flat out ivec4 vS; flat out ivec2 vW; ${FADE}
-void main(){ vP=position; vN=aN.xyz; vUV=aUV; vC=aC.rgb/255.; vC*=vC; vW=ivec2(int(aC.a+.5),int(aN.w*127.+.5)); vS=ivec4(int(aB.x+.5),int(aB.y+.5),int(aB.z+.5),int(aB.w+.5)); vFd=vec2(modelMatrix[0][3],modelMatrix[1][3]);
+void main(){ vP=position; vN=aN.xyz; vUV=aUV; vC=aC.rgb/255.; vC*=vC*.76; /* walls beside the street in photos: tools/compare/tone.mjs */ vW=ivec2(int(aC.a+.5),int(aN.w*127.+.5)); vS=ivec4(int(aB.x+.5),int(aB.y+.5),int(aB.z+.5),int(aB.w+.5)); vFd=vec2(modelMatrix[0][3],modelMatrix[1][3]);
 gl_Position=projectionMatrix*viewMatrix*vec4(vP,1.);
 if(uFar>.5){ if(uMaskOn>.5&&textureLod(uMask,(aCen-uMaskX.xy)*uMaskX.zw,0.).r>.5) gl_Position=vec4(0.,0.,-9.,1.); } // the full building stands here
 else if(vS.x==15&&dot(vN,uEye-vP)<0.) gl_Position=vec4(0.,0.,-9.,1.); // the back of a sign
@@ -371,6 +373,11 @@ vec3 shade(vec3 P){
   else if(s==10){ vec2 q=vec2(vUV.x*1.2,vUV.y*3.2); q.x+=.5*step(.5,fract(q.y*.5)); vec2 fw=fwidth(q)+1e-3; c*=.75+.35*mix(.5,h21(floor(q)),smoothstep(.9,.3,max(fw.x,fw.y)))+.15*a.a; }
   else if(s==12){ float fl=step(.004,h11(floor(uTime*14.)+seed*90.))*.93+.07; float k=mix(.18,1.,on); vec3 n=vC*(1.8+7.5*on*mix(1.,2.2,smoothstep(30.,160.,d)))*iE*fl; /* a thin tube far away is less than a pixel: it is as bright as it was wide */ return n*k+vC*uAmbSky*.25*day; }
   else if(s==13){ float b=fract(P.y*6.); c*=.75+.25*step(.3,b)*smoothstep(1.,.3,fwidth(P.y*6.))+.05; rough=.45; spec=.25; em=mirror(N,P,.4,.2,.5); }
+  else if(s==32){ int k=vS.z; vec2 q=vUV,qw=fwidth(q)+1e-4; float fw=max(qw.x,qw.y); rough=.9;
+    if(k==2){ vec2 e=vec2(q.x+q.y,q.x-q.y)*11.,ew=fwidth(e)+1e-3; float m=max(box1(abs(fract(e.x)-.5),.43,.6,ew.x),box1(abs(fract(e.y)-.5),.43,.6,ew.y)),cov=mix(m,.26,smoothstep(.5,1.,max(ew.x,ew.y))); cov=max(cov,max(box1(abs(fract(q.x/2.6)-.5),.489,.6,qw.x/2.6),0.)); if(cov<bayer(gl_FragCoord.xy)*.9+.05) discard; return lit(c,N,P,.5,.08,1.,SHD); }
+    if(wall&&k==0){ vec2 b=vec2(q.x/.41,q.y/.205); b.x+=.5*step(1.,mod(floor(b.y),2.)); vec2 bw=fwidth(b)+1e-3,bf=abs(fract(b)-.5); float n1=smoothstep(.5,.2,max(bw.x,bw.y)); c*=mix(1.,.90+.2*h21(floor(b)),n1)*(1.-.28*n1*max(box1(bf.x,.475,.6,bw.x),box1(bf.y,.45,.6,bw.y))); }
+    if(wall&&k==1){ float b=q.x/.14,bw=fwidth(b)+1e-3,n1=smoothstep(.5,.2,bw); c*=mix(1.,.78+.4*h21(vec2(floor(b),3.)),n1)*(1.-.6*n1*box1(abs(fract(b)-.5),.455,.6,bw)); c=mix(c,vec3(dot(c,vec3(.33)))*.95,.35+.4*a.g); }
+    c*=.82+.3*nz(vec2(P.x+P.z,P.y*2.)*.13).r; c*=mix(.72,1.,smoothstep(0.,.5,q.y)); }
   else if(s==14){ vec3 rf=mirror(N,P,.08,.08,1.); float pst=box1(abs(fract(vUV.x)-.5),.475,.6,w.x)+box1(vUV.y,.93,1.1,w.y); pst=clamp(pst,0.,1.); vec3 k=mix(vec3(.15,.20,.20)*uAmbSky+rf,lit(vec3(.72),N,P,.4,.2,1.,SHD),pst); return k; }
   else if(s==15){ float sl=float(vS.z); vec2 t=sl<63.5?vec2((mod(sl,4.)+1.-uv.x)/4.,(floor(sl/4.)+1.-uv.y)*80./2048.):vec2((mod(sl,32.)+1.-uv.x)/32.,(1280.+(floor(sl/32.)-1.-uv.y)*384.)/2048.);
     vec2 tx2=t*2048.; vec4 k=textureLod(uSigns,t,clamp(log2(max(length(dFdx(tx2)),length(dFdy(tx2)))),0.,4.)); float fl=step(.006,h11(floor(uTime*11.)+sl*7.+seed*13.))*.9+.1;
