@@ -3,7 +3,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { homePlan, levels, frontYards } from '../apps/city/world/homes.js';
 import { auditBuilding } from '../apps/city/world/audit-fronts.js';
-import { setLook } from '../apps/city/world/worlddata.js';
+import { gabled, unscanned } from '../apps/city/world/buildings.js';
+import { setLook, look } from '../apps/city/world/worlddata.js';
 import { lookOf } from '../apps/city/live/tiles.js';
 import { S } from '../apps/city/world/geo.js';
 import { overgrown } from '../apps/city/world/jobs.js';
@@ -47,3 +48,13 @@ test('a wall colour that was seen decides the material where no record does, and
   for (let i = 0; i < 60; i++) { const q = () => house(7, 18, 10, 'flats', null, i * 31 + 5), red = homePlan(q(), S.BRICK, null, [150, 82, 58]), blue = homePlan(q(), S.BRICK, null, [110, 140, 170]), rec = homePlan(house(7, 18, 10, 'flats', { wall: 'brick', floors: 3, year: 1910 }, i * 31 + 5), S.BRICK, null, [110, 140, 170]); if (!red || !blue) continue; n++; assert.equal(red.sty, S.BRICK); assert.equal(red.grey, false); assert.notEqual(blue.sty, S.STONE); assert.equal(blue.wall, 'siding'); assert.equal(rec.wall, 'brick'); }
   assert.ok(n > 40);
 }));
+
+test('a detached American house has a pitched roof, adobe country a flat one, Miami and Paris keep their own rule', () => {
+  const ring = [0, 0, 12, 0, 12, 9, 0, 9], share = (lon, lat, x = {}) => { let n = 0; at(lon, lat, () => { for (let i = 0; i < 400; i++) n += gabled({ id: i * 37 + 11, rings: [ring], A: 108, h: 6, mh: 0, use: { type: 'house' }, o: {}, ...x }, look()); }); return n / 400; };
+  for (const [name, lon, lat] of [['Fresno', -119.79, 36.74], ['Salt Lake City', -111.9, 40.72], ['Colorado Springs', -104.8, 38.84], ['Detroit', -83.1, 42.4], ['Houston', -95.4, 29.8]]) assert.ok(share(lon, lat) > .88, name); assert.ok(share(-105.95, 35.68) < .4, 'Santa Fe'); assert.equal(share(-80.2, 25.79), 0); assert.equal(share(2.35, 48.86), 0);
+  assert.equal(share(-119.79, 36.74, { use: { type: 'apartments' } }), 0); assert.equal(share(-119.79, 36.74, { o: { roof: { shape: 'flat' } } }), 0, 'the map says flat');
+});
+test('a scan without any slope does not make a house flat; one with slopes, and a large building, keep theirs', () => {
+  const ring = [0, 0, 12, 0, 12, 9, 0, 9], q = (f, A = 108) => ({ id: 48, rings: [ring], A, h: 6, mh: 0, use: { type: 'house' }, o: {}, shape: { h: 5, faces: f } }); at(-119.79, 36.74, () => {
+    assert.equal(unscanned(q([{ A: 90, p: [0, 0, 5] }, { A: 12, p: null }]), look()).shape, undefined); assert.ok(unscanned(q([{ A: 54, p: [.4, 0, 5] }, { A: 54, p: [-.4, 0, 5] }]), look()).shape); assert.ok(unscanned(q([{ A: 900, p: [0, 0, 5] }], 900), look()).shape); });
+});

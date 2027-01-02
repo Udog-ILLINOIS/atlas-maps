@@ -55,6 +55,7 @@ test('one map cell: tint and cover in the agreed form, roofs by building id, tre
   const K = calibrateWindow(windowOf(cx * 128 - 64, cy * 128 - 64, 256, 256, px, tiles)), o = surveyCell(cx, cy, px, tiles, K); assert.equal(o.tint.n, 128); assert.equal(o.tint.data.length, 65536); assert.equal(o.cover.n, 64); assert.deepEqual(Object.keys(o.roofs), ['42']); const c = o.roofs[42]; assert.ok((c >> 16) > (c & 255) * 1.7, 'red roof'); const m = at(o.tint.data, 128, 64, 64); assert.ok(m[1] > m[0], 'lawn below the house'); assert.equal(surveyCell(cx, cy, () => null, tiles, K), null);
   assert.equal(greenOnly(Float32Array.from([x - 60, z - 60, 9, 3, 0, x, z, 9, 3, 0]), px, K).length, 5, 'a "tree" on the red roof goes, one on green stays');
   assert.equal(greenOnly(Float32Array.from([x - 60, z + 5, 9, 3, 0]), px, K).length, 0, 'a "tree" where the photo shows nothing but lawn goes');
+  const roof = []; for (let i = 0; i < 10; i++) roof.push(x + i * .3, z, 9, 3, 0); assert.equal(greenOnly(Float32Array.from([...roof, x, z, 4, 1, 0]), px, K).length, 50, 'where none of ten tall crowns is green the photo is a winter one: they stay, the low thing beside them goes'); assert.equal(greenOnly(Float32Array.from(roof.slice(0, 25)), px, K).length, 0, 'five are too few to say so');
   const w = wideTint({ data: new Uint8ClampedArray(64 * 64 * 4).fill(120), size: 64, trust: 1 }, K); assert.equal(w.length, 16384); assert.ok(w[3] > 0);
 });
 

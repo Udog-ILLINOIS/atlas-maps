@@ -29,10 +29,10 @@ export function lookOf(lon, lat) {
   const a = Math.abs(lat), eu = lon > -11 && lon < 32 && lat > 36 && lat < 71, na = lon < -50 && lat > 24, ea = lon > 100 && lon < 150 && lat > 20 && lat < 46;
   const dry = na && lon < -103 && lon > -119 && lat < 40 || lon > -16 && lon < 62 && lat > 14 && lat < 34 || lat < -20 && lat > -31 && lon > 118 && lon < 145;
   const climate = dry ? 4 : a < 24 || na && lat < 28.5 ? 0 : a < (eu ? 43 : na && lon < -115 ? 38 : 34.5) ? 1 : a < 57 ? 2 : 3;
-  const uk = lon > -11 && lon < 2 && lat > 49.8 && lat < 60, south = na && lon > -103 && lat > 28.5 && lat <= 37, wall = na && lat > 34 && lon > -100 || south || uk || eu && lon > 3 && lon < 9 && lat > 50.7 ? 'brick' : eu && lat > 43 && lat < 50 && lon < 8 ? 'stone' : eu ? 'plaster' : ea ? 'tile' : 'stucco';
+  const uk = lon > -11 && lon < 2 && lat > 49.8 && lat < 60, south = na && lon > -103 && lat > 28.5 && lat <= 37, mount = na && lat > 37.4 && lon <= -100 && !(lon < -119.5 && lat < 42), adobe = na && lon > -109.1 && lon < -103 && lat > 31.2 && lat < 37, wall = mount || na && lat > 34 && lon > -100 || south || uk || eu && lon > 3 && lon < 9 && lat > 50.7 ? 'brick' : eu && lat > 43 && lat < 50 && lon < 8 ? 'stone' : eu ? 'plaster' : ea ? 'tile' : 'stucco';
   const region = na ? climate === 2 || climate === 3 ? 'midwest' : 'sunbelt' : uk ? 'uk' : wall === 'stone' ? 'paris' : lon > 128 && ea ? 'tokyo' : eu ? 'euro' : 'generic';
   const home = south && region === 'sunbelt' ? 'south' : region === 'midwest' && lon > -76.5 ? 'northeast' : region === 'midwest' && lon > -85 && lon < -74.5 && lat < 40.3 ? 'northeast' : na && lon < -116.5 && lat > 36.5 ? 'pacific' : eu && lat > 57 || lon < -52 && lat > 46 && lon > -60 ? 'nordic' : region; // how its homes are built (world/homes.js)
-  const miami = inMiami(lon, lat); return { climate, wall, region, home: miami ? 'miami' : home, miami, na, eu, ea, uk, left: drivesLeft(lon, lat) };
+  const miami = inMiami(lon, lat); return { climate, adobe, wall, region, home: miami ? 'miami' : home, miami, na, eu, ea, uk, left: drivesLeft(lon, lat) };
 }
 let LOOK = lookOf(-87.65, 41.94), grid = new Map(), big = null;
 /** District of a point, from the statistics of its z17 cell. */
@@ -172,6 +172,8 @@ function* buildings(fs, out, zone, loc, E) {
     for (let R = 0; R < 4 && (near.length < 6 || R < 2); R++) for (let i = -R; i <= R; i++) for (let j = -R; j <= R; j++) if (Math.max(Math.abs(i), Math.abs(j)) === R) for (const q of g.get(k(o.cx + i * S, o.cz + j * S)) || []) if (q.A > o.A * .55 && q.A < o.A * 1.8) near.push([(q.cx - o.cx) ** 2 + (q.cz - o.cz) ** 2, q.h]); near.sort((a, b) => a[0] - b[0]);
     const cov = cell[ci(o) * 5] / cA; o.h = o.kind === 'industrial' ? 6 + r * 3 : near.length > 2 ? near[Math.min(near.length, 6) * r | 0][1] : cov > .3 ? LOOK.wall === 'stone' ? 15 + r * 6 : LOOK.wall === 'tile' ? 6.5 + r * 7 : 7 + r * 5 : cov > .16 && o.A > 90 ? 6 + r * 2 : 4 + r * 2.4;
   }
+  /* small houses with gardens around them that all stand 9 m or more: somebody entered feet (Tampa) */
+  if (LOOK.na && LOOK.region === 'sunbelt' && !LOOK.miami && LOOK.home !== 'pacific') { const S = new Map(), small = o => o.A > 60 && o.A < 300 && !(o.mh > 1); for (const o of L) if (small(o)) { const c = ci(o); if (S.has(c)) S.get(c).push(o.h); else S.set(c, [o.h]); } const feet = new Set(); for (const [c, l] of S) if (l.length > 7 && cell[c * 5] / cA < .28 && l.sort((p, q) => p - q)[l.length * .3 | 0] > 8) feet.add(c); if (feet.size) for (const o of L) if (o.A < 420 && o.h > 7.5 && o.h < 21 && !(o.mh > 1) && feet.has(ci(o))) o.h = Math.max(3.2, o.h * .3048 + 1.1); }
   for (const o of L) { const c = ci(o) * 5; if (o.A > 45) { cell[c + 1] += o.A * o.h; cell[c + 2] += o.A; } if (o.h > 45 && !o.mh) cell[c + 3]++; if (o.kind === 'industrial') cell[c + 4] += o.A; }
   const G = new Uint8Array(64); for (let i = 0; i < 64; i++) { const [a, ah, ab, tall, ind] = cell.subarray(i * 5, i * 5 + 5), cov = a / cA, hm = ab ? ah / ab : 0; G[i] = tall > 3 || hm > 32 && cov > .18 ? D.DOWNTOWN : ind > a * .5 && a > 400 ? D.INDUSTRY : cov > .17 && hm > 6.2 || cov > .3 ? D.FLATS : D.HOUSES; }
   if (grid.size > 400) grid.clear(); grid.set(out.tx * 65536 + out.ty, G); out.buildings = L; out.grid = G;

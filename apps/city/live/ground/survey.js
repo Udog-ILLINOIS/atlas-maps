@@ -56,8 +56,10 @@ function crownTest(px) {
 /** Leaves out "trees" that are not green in the photo (awnings, wires, scaffolds). trees: x, z, height, radius, kind; outlines may be off by some metres, so the best of a few shifts counts. */
 export function greenOnly(trees, px, K) {
   const out = [], one = new Float32Array(3), green = (x, z) => { const i = Math.floor(xPix(x)), j = Math.floor(zPix(z)), t = px(i >> 8, j >> 8); if (!t || t.trust < .8) return 1; const s = ((j & 255) * 256 + (i & 255)) * 4; for (let c = 0; c < 3; c++) one[c] = LIN[t.data[s + c]]; correct(one, K); return leaf(one[0], one[1], one[2]); };
-  const crown = crownTest(px);
-  for (let i = 0; i < trees.length; i += 5) { const x = trees[i], z = trees[i + 1], r = Math.max(1.2, trees[i + 3] * .6); let best = 0; for (const [a, b] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]]) { let s = 0; for (const [u, v] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) s += green(x + a + u, z + b + v); best = Math.max(best, s / 5); } if (best >= .36 && crown(x, z)) for (let k = 0; k < 5; k++) out.push(trees[i + k]); }
+  /* a photo taken in winter shows hardly any tree of a wooded block green: then it says nothing about single ones, and every tall round crown of the scan stands */
+  const crown = crownTest(px), pass = []; let big = 0, lost = 0;
+  for (let i = 0; i < trees.length; i += 5) { const x = trees[i], z = trees[i + 1], r = Math.max(1.2, trees[i + 3] * .6); let best = 0; for (const [a, b] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2]]) { let s = 0; for (const [u, v] of [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]]) s += green(x + a + u, z + b + v); best = Math.max(best, s / 5); } const ok = best >= .36 && crown(x, z), tall = trees[i + 2] >= 6 && trees[i + 3] >= 1.8; pass.push(ok ? 1 : tall ? 2 : 0); if (tall) { big++; if (best < .36) lost++; } }
+  const bare = big >= 8 && lost > big * .4; pass.forEach((p, n) => { if (p === 1 || p === 2 && bare) for (let k = 0; k < 5; k++) out.push(trees[5 * n + k]); });
   return Float32Array.from(out);
 }
 /** The land out to the horizon from coarse tiles: colours only. w: Photos.wide() result -> Uint8Array RGBA, A = 0 where there is no photo */
