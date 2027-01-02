@@ -21,7 +21,7 @@ export function compare(i, r) {
 const mean = a => a.length ? a.reduce((p, q) => p + q, 0) / a.length : NaN, pc = v => (v * 100).toFixed(1).padStart(5) + ' %';
 export function report(r, ids) { const R = ids.map(i => compare(i, r)).filter(Boolean); return R; }
 if (process.argv[1].endsWith('score.mjs')) {
-  let ids = spots.filter(s => set === 'all' || s.set === set).map(s => s.i); const B0 = base && base !== '-' ? report(base, ids) : null, R = report(run, ids.filter(i => !B0 || B0.some(b => b.i === i))), B = B0?.filter(b => R.some(q => q.i === b.i)); writeFileSync(`${dir}runs/${run}/score.json`, JSON.stringify(R));
+  let ids = spots.filter(s => !s.bridge && (set === 'all' || s.set === set)).map(s => s.i); const B0 = base && base !== '-' ? report(base, ids) : null, R = report(run, ids.filter(i => !B0 || B0.some(b => b.i === i))), B = B0?.filter(b => R.some(q => q.i === b.i)); writeFileSync(`${dir}runs/${run}/score.json`, JSON.stringify(R));
   const line = (n, f) => console.log(n.padEnd(34) + (B ? f(B) + '  ->' : '') + f(R)); console.log(`${R.length} pairs (${set})`); line('picture right', L => pc(mean(L.map(q => q.right))));
   for (const c of KEEP) { const has = L => L.filter(q => q.p[c] > .03).length; line(`  ${CLASS[c]} found where it is`, L => pc(mean(L.filter(q => q.p[c] > .03).map(q => q.ok[c]))) + ` of ${has(L)}`); }
   for (const c of KEEP) line(`  ${CLASS[c]}: missing / too much`, L => `${String(L.filter(q => q.miss.includes(CLASS[c])).length).padStart(4)} /${String(L.filter(q => q.extra.includes(CLASS[c])).length).padStart(3)}`);
